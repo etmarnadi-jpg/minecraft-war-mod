@@ -46,6 +46,8 @@ public abstract class TestMixin implements ethan.bctest.Acc {
                     sp = server.getPlayerList().getPlayers().get(0);
                     boolean kit = count(sp, ethan.warmachines.ModItems.AK) >= 1 && count(sp, ethan.warmachines.ModItems.PISTOL) >= 1 && count(sp, ethan.warmachines.ModItems.MACHINE_GUN) >= 1 && count(sp, ethan.warmachines.ModItems.TANK) >= 1 && count(sp, ethan.warmachines.ModItems.CAR) >= 1;
                     log((kit ? "PASS" : "FAIL") + " 0: starter kit given on joining the world (AK=" + count(sp, ethan.warmachines.ModItems.AK) + " tank=" + count(sp, ethan.warmachines.ModItems.TANK) + " car=" + count(sp, ethan.warmachines.ModItems.CAR) + ")");
+                    int jets = count(sp, ethan.warmachines.ModItems.FIGHTER_JET);
+                    log((jets == 1 ? "PASS" : "FAIL") + " T-J0: the starter kit has one fighter jet (" + jets + ")");
                     int rl = count(sp, ethan.warmachines.ModItems.ROCKET_LAUNCHER) + (sp.getEnderChestInventory().countItem(ethan.warmachines.ModItems.ROCKET_LAUNCHER));
                     log((rl == 0 ? "PASS" : "FAIL") + " T-G6a: after joining there is no rocket launcher in the bag or ender chest (" + rl + ")");
                     sp.setPermanentlyInvulnerable(true);
@@ -252,7 +254,7 @@ public abstract class TestMixin implements ethan.bctest.Acc {
         if (n == 325) { server.execute(() -> { sp.stopRiding(); veh.discard();
             long c = server.getRecipeManager().getRecipes().stream().filter(r -> r.id().toString().contains("warmachines")).count();
             long rr = server.getRecipeManager().getRecipes().stream().filter(r -> r.id().toString().contains("rocket_launcher")).count();
-            log((c == 8 && rr == 0 ? "PASS" : "FAIL") + " 16 (adapted): all 8 crafting recipes loaded, none for the rocket launcher (" + c + ", rocket " + rr + ")"); }); }
+            log((c == 9 && rr == 0 ? "PASS" : "FAIL") + " 16 (adapted): all 9 crafting recipes loaded (phase 3 added the fighter jet), none for the rocket launcher (" + c + ", rocket " + rr + ")"); }); }
         if (n == 335) {
             server.execute(() -> { sp.setPermanentlyInvulnerable(false); sp.getInventory().clearContent(); sp.kill(sp.level()); });
         }
@@ -819,7 +821,8 @@ public abstract class TestMixin implements ethan.bctest.Acc {
         }
         int f = fired() - mShots0;
         if (gStage == 1) {
-            if (f == 1 && mFirstShot < 0) mFirstShot = ethan.warmachines.Weapons.lastShotAt;
+            // the client can see two shots land between two of its ticks: then the first was one cooldown before the last
+            if (f >= 1 && mFirstShot < 0) mFirstShot = ethan.warmachines.Weapons.lastShotAt - (long) (f - 1) * gun.cooldownTicks;
             if (slot == 0 && f == 7 && mHud1.isEmpty()) {
                 mHud1 = ethan.warmachines.client.WarMachinesClient.hudText;
                 mHudOk1 = mHud1.startsWith("AK ") && mHud1.endsWith("/30") && System.currentTimeMillis() - ethan.warmachines.client.WarMachinesClient.hudDrawnAt < 1000;
@@ -1058,7 +1061,8 @@ public abstract class TestMixin implements ethan.bctest.Acc {
         if (vStage == CLIMB.length + 1) { craterTest(mc); return; }
         if (vStage == CLIMB.length + 2) { rocketTest(mc); return; }
         if (vStage == CLIMB.length + 3) { damageTest(mc); return; }
-        if (vStage == CLIMB.length + 4) { log("DONE"); n = -2; }
+        if (vStage == CLIMB.length + 4) { jetTests(mc); return; }
+        if (vStage == CLIMB.length + 5) { log("DONE"); n = -2; }
     }
 
     private void nextStage(Minecraft mc) {
@@ -1183,7 +1187,7 @@ public abstract class TestMixin implements ethan.bctest.Acc {
             int t = vT - 35;
             if (cv != null) {
                 vMinY = Math.min(vMinY, cv.getY());
-                if (t % 20 == 0) log("dbg crater t=" + t + " pos=" + String.format("%.2f %.2f", cv.getX() - vb.getX(), cv.getY() - vb.getY()) + " obstacle=" + ((ethan.warmachines.entity.Machine) cv).lastObstacle + " climbing=" + ((ethan.warmachines.entity.Machine) cv).climbing);
+                if (t % 20 == 0) log("dbg crater t=" + t + " pos=" + String.format("%.2f %.2f", cv.getX() - vb.getX(), cv.getY() - vb.getY()) + " obstacle=" + ((ethan.warmachines.entity.Machine) cv).lastObstacle + " climbing=" + ((ethan.warmachines.entity.Machine) cv).climbing + " blocked=" + ((ethan.warmachines.entity.Machine) cv).climbBlocked);
                 if (vTop < 0 && vFarRim > 0 && cv.getX() > vb.getX() + vFarRim + 1.5 && cv.getY() >= vb.getY() - 0.05 && cv.onGround()) vTop = t;
             }
             if (vTop >= 0 || t >= 400) {
@@ -1320,4 +1324,641 @@ public abstract class TestMixin implements ethan.bctest.Acc {
         }
         if (vT == 10) nextStage(mc);
     }
+
+    // ---------- war phase 3: the fighter jet (SPEC-03 T-J1..T-J8) ----------
+    private static int jStage = 0, jT = 0, jLift, j60, jTurnDone, jLevel, jStall, jSmoothTicks, jOv0, jRounds0, jHits0, jLand0, jHard0, jEj0, jCrash0;
+    private static BlockPos jR;                         // runway centre (floor top), 200 x 15 stone in the sky
+    private static net.minecraft.world.entity.Entity jv; // the server's jet in the current check
+    private static float jMaxDy, jMaxDp, jMaxDr, jMinRoll, jTarget, jMinPitch, jHp0, jHp1;
+    private static double jMinSpd, jMinMove, jMaxMove, jPitchStep;
+    private static long jG0, jFirst = -1;
+    private static boolean jShot, jFlag, jFlag2;
+    private static Vec3 jPrev;
+    private static net.minecraft.world.entity.monster.zombie.Husk jHusk;
+
+    private static ethan.warmachines.entity.FighterJet cj(Minecraft mc) {
+        return mc.player != null && mc.player.getVehicle() instanceof ethan.warmachines.entity.FighterJet j ? j : null;
+    }
+
+    private static ethan.warmachines.entity.FighterJet jetAt(ServerPlayer np, double x, double y, double z, boolean ride) {
+        if (np.getVehicle() != null) np.stopRiding();
+        if (jv != null) jv.discard();
+        var j = ethan.warmachines.ModEntities.FIGHTER_JET.create(np.level(), EntitySpawnReason.COMMAND);
+        j.snapTo(x, y, z, -90f, 0f);   // nose east (+x), along the runway
+        np.level().addFreshEntity(j);
+        if (ride) { np.teleportTo(x, y + 2, z); np.startRiding(j); }
+        jv = j;
+        return j;
+    }
+
+    private void jetNext(Minecraft mc) {
+        mc.options.keyUp.setDown(false);
+        mc.options.keyDown.setDown(false);
+        mc.options.keyUse.setDown(false);
+        mc.options.keyShift.setDown(false);
+        mc.options.setCameraType(net.minecraft.client.CameraType.FIRST_PERSON);
+        jStage++; jT = 0; jFlag = false; jFlag2 = false;
+    }
+
+    /** Smoothness: the biggest change of heading, pitch and bank between two ticks (T-J2b, over 600+ ticks). */
+    private static void smooth(ethan.warmachines.entity.FighterJet j) {
+        jMaxDy = Math.max(jMaxDy, Math.abs(net.minecraft.util.Mth.wrapDegrees(j.getYRot() - j.yRotO)));
+        jMaxDp = Math.max(jMaxDp, Math.abs(j.getXRot() - j.xRotO));
+        jMaxDr = Math.max(jMaxDr, Math.abs(j.roll - j.rollO));
+        jSmoothTicks++;
+    }
+
+    private void jetTests(Minecraft mc) {
+        var server = mc.getSingleplayerServer();
+        jT++;
+        switch (jStage) {
+            case 0 -> {   // the runway, daylight, a jet with the player in it
+                if (jT == 1) server.execute(() -> {
+                    var np = gp(mc);
+                    dropVehicle(np);
+                    var l = np.level();
+                    jR = va.above(25);
+                    for (int x = -100; x <= 100; x++) for (int z = -7; z <= 7; z++) {
+                        l.setBlock(jR.offset(x, -1, z), STONE, 2);
+                        for (int y = 0; y <= 6; y++) if (!l.getBlockState(jR.offset(x, y, z)).isAir()) l.setBlock(jR.offset(x, y, z), AIR, 2);
+                    }
+                    server.getCommands().performPrefixedCommand(server.createCommandSourceStack().withSuppressedOutput(), "time set 6000");
+                    np.setGameMode(net.minecraft.world.level.GameType.SURVIVAL);
+                    np.setPermanentlyInvulnerable(true);
+                    jetAt(np, jR.getX() - 89.5, jR.getY(), jR.getZ() + 0.5, true);
+                    log("jet runway at " + jR + " (" + ethan.warmachines.client.JetMesh.triangles() + " triangles in the jet mesh)");
+                });
+                if (jT == 10) { jLift = -1; j60 = -1; jMaxDy = jMaxDp = jMaxDr = 0; jSmoothTicks = 0; jetNext(mc); }
+            }
+            case 1 -> {   // T-J1: throttle up (W), look up 12 at speed 1.0, lift off, climb 60 in a gentle right-hand circle
+                var j = cj(mc);
+                if (j == null) { if (jT > 100) { log("FAIL T-J1: the player is not in the jet"); jetNext(mc); } return; }
+                if (jT == 2) { mc.options.keyUp.setDown(true); mc.player.setYRot(-90f); mc.player.setXRot(0f); }
+                if (j.throttle >= 0.999f) mc.options.keyUp.setDown(false);
+                int t = jT - 2;
+                if (jLift < 0) {
+                    mc.player.setYRot(-90f);
+                    mc.player.setXRot(j.spd >= 1.0 ? -12f : 0f);
+                    if (!j.onGround() && j.getY() > jR.getY() + 0.3) { jLift = t; log("dbg T-J1 lift-off at t=" + t + " speed " + String.format("%.2f", j.spd) + " x+" + String.format("%.1f", j.getX() - jR.getX())); }
+                } else {
+                    mc.player.setYRot(j.getYRot() + 12f);   // a gentle right turn keeps it over loaded land
+                    mc.player.setXRot(-20f);
+                    smooth(j);
+                    if (j60 < 0 && j.getY() >= jR.getY() + 60) j60 = t;
+                }
+                if (t % 40 == 0) log("dbg T-J1 t=" + t + " speed " + String.format("%.2f", j.spd) + " thr " + String.format("%.2f", j.throttle) + " height " + String.format("%.1f", j.getY() - jR.getY()) + " pitch " + String.format("%.1f", -j.getXRot()) + " roll " + String.format("%.1f", j.roll) + " chunkHolds " + ethan.warmachines.entity.FighterJet.chunkHolds);
+                if ((j60 >= 0 && t >= j60 + 5) || t >= 620) {
+                    boolean ok = jLift >= 0 && jLift <= 200 && j60 >= 0 && j60 <= 600;
+                    String hud = ethan.warmachines.client.WarMachinesClient.jetHudText;
+                    boolean hudOk = hud.contains("SPD") && hud.contains("km/h") && hud.contains("ALT") && hud.contains("THR") && hud.contains("GUN")
+                            && System.currentTimeMillis() - ethan.warmachines.client.WarMachinesClient.jetHudDrawnAt < 2000;
+                    log((hudOk && ethan.warmachines.client.WarMachinesClient.jetControlSent > 100 ? "PASS" : "FAIL") + " T-J HUD: the pilot sees \"" + hud + "\"; control messages sent " + ethan.warmachines.client.WarMachinesClient.jetControlSent);
+                    log((ok ? "PASS" : "FAIL") + " T-J1: W throttles up, lift-off " + (jLift >= 0 ? "after " + jLift + " ticks" : "NEVER") + " (want 200 or less), 60 blocks above the runway " + (j60 >= 0 ? "after " + j60 + " ticks" : "NOT reached") + " (want 600 or less)");
+                    jetNext(mc);
+                }
+            }
+            case 2 -> {   // T-J2: a 90 degree left turn banks past 40 and levels to under 5 within 3 s
+                var j = cj(mc);
+                if (j == null) { log("FAIL T-J2: not in the jet"); jetNext(mc); return; }
+                smooth(j);
+                if (jT == 1) { j.throttle = 0.7f; jMinRoll = 0; jTurnDone = -1; jLevel = -1; jShot = false; }
+                if (jT < 40) { mc.player.setYRot(j.getYRot() + 12f); mc.player.setXRot(0f); }
+                if (jT == 20) mc.options.setCameraType(net.minecraft.client.CameraType.THIRD_PERSON_BACK);
+                if (jT == 40) { jTarget = j.getYRot() - 90f; log("dbg T-J2 turn starts: speed " + String.format("%.2f", j.spd) + " roll " + String.format("%.1f", j.roll)); }
+                if (jT >= 40) {
+                    mc.player.setYRot(jTarget); mc.player.setXRot(0f);
+                    jMinRoll = Math.min(jMinRoll, j.roll);
+                    if (!jShot && j.roll <= -35f) { jShot = true; shot(mc, "jet_banking.png"); log("dbg banking picture at roll " + String.format("%.1f", j.roll)); }
+                    if (jTurnDone < 0 && Math.abs(net.minecraft.util.Mth.wrapDegrees(jTarget - j.getYRot())) < 1.5f) jTurnDone = jT;
+                    if (jTurnDone >= 0 && jLevel < 0 && Math.abs(j.roll) < 5f) jLevel = jT;
+                }
+                if ((jLevel >= 0 && jT >= jLevel + 5) || jT >= 260) {
+                    boolean ok = jMinRoll < -40f && jTurnDone >= 0 && jLevel >= 0 && jLevel - jTurnDone <= 60;
+                    log((ok ? "PASS" : "FAIL") + " T-J2: 90 degree left turn: bank peaked at " + String.format("%.1f", -jMinRoll) + " deg (want over 40), turn done after " + (jTurnDone - 40) + " ticks, level (under 5 deg) "
+                            + (jLevel >= 0 ? (jLevel - jTurnDone) + " ticks after the turn" : "NEVER") + " (want 60 or less)");
+                    jetNext(mc);
+                }
+            }
+            case 3 -> {   // T-J3: stall (throttle 0, nose level): nose drops gently, keeps moving, no jump
+                var j = cj(mc);
+                if (j == null) { log("FAIL T-J3: not in the jet"); jetNext(mc); return; }
+                smooth(j);
+                if (jT == 1) { j.throttle = 0f; jMinSpd = 9; jMinPitch = 99; jMinMove = 9; jMaxMove = 0; jPitchStep = 0; jStall = -1; jPrev = j.position(); return; }
+                mc.player.setYRot(j.getYRot() + 6f); mc.player.setXRot(0f);
+                double mv = j.position().distanceTo(jPrev); jPrev = j.position();
+                if (jStall < 0 || jT <= jStall + 80) {
+                    jMinSpd = Math.min(jMinSpd, j.spd); jMinMove = Math.min(jMinMove, mv); jMaxMove = Math.max(jMaxMove, mv);
+                    jMinPitch = Math.min(jMinPitch, -j.getXRot()); jPitchStep = Math.max(jPitchStep, Math.abs(j.getXRot() - j.xRotO));
+                }
+                if (jStall < 0 && j.spd < ethan.warmachines.entity.FighterJet.STALL) { jStall = jT; log("dbg T-J3 stall at t=" + jT + " height " + String.format("%.1f", j.getY() - jR.getY())); }
+                if (jT % 20 == 0) log("dbg T-J3 t=" + jT + " speed " + String.format("%.2f", j.spd) + " pitch " + String.format("%.1f", -j.getXRot()) + " height " + String.format("%.1f", j.getY() - jR.getY()) + " move " + String.format("%.2f", mv));
+                if (!jFlag && ((jStall >= 0 && jT >= jStall + 80) || jT >= 400)) {
+                    jFlag = true;
+                    boolean ok = jStall >= 0 && jMinPitch <= -10f && jMinMove >= 0.1 && jMaxMove <= 4.0 && jPitchStep <= 6.0;
+                    log((ok ? "PASS" : "FAIL") + " T-J3: stall at throttle 0: speed fell to " + String.format("%.2f", jMinSpd) + " (stall below 0.7), the nose dropped gently to " + String.format("%.1f", jMinPitch)
+                            + " deg (want -10 or lower, at most " + String.format("%.1f", jPitchStep) + " deg a tick), moved " + String.format("%.2f", jMinMove) + ".." + String.format("%.2f", jMaxMove) + " blocks a tick (want 0.1..4: no freeze, no jump), no error");
+                    j.throttle = 0.6f;
+                }
+                // fly on (recovered, circling) until the smoothness log has 600 ticks
+                if (jFlag && (jSmoothTicks >= 600 || jT >= 900)) {
+                    boolean ok = jSmoothTicks >= 600 && jMaxDy <= 6f && jMaxDp <= 6f && jMaxDr <= 6f;
+                    log((ok ? "PASS" : "FAIL") + " T-J2b: smoothness over " + jSmoothTicks + " flying ticks: biggest change in one tick heading " + String.format("%.2f", jMaxDy) + ", pitch " + String.format("%.2f", jMaxDp) + ", bank " + String.format("%.2f", jMaxDr) + " deg (want 6 or less each)");
+                    jetNext(mc);
+                }
+            }
+            case 4 -> {   // T-J4: cannons: 60 rounds a round a tick, overheat, 40 ticks cool, firing again; about 4 per hit
+                if (jT == 1) server.execute(() -> {
+                    var np = gp(mc);
+                    jetAt(np, jR.getX() - 89.5, jR.getY(), jR.getZ() + 0.5, true);
+                    if (jHusk != null) jHusk.discard();
+                    jHusk = net.minecraft.world.entity.EntityTypes.HUSK.create(np.level(), EntitySpawnReason.COMMAND);
+                    jHusk.snapTo(jR.getX() + 10.5, jR.getY(), jR.getZ() + 0.5, 90f, 0f);
+                    jHusk.setNoAi(true);
+                    jHusk.getAttribute(net.minecraft.world.entity.ai.attributes.Attributes.MAX_HEALTH).setBaseValue(1000.0);
+                    jHusk.setHealth(1000f);
+                    np.level().addFreshEntity(jHusk);
+                });
+                if (jHusk == null || jT < 4) return;
+                if (jT <= 200) aim(mc, new Vec3(jHusk.getX(), jHusk.getY() + 1.0, jHusk.getZ()));
+                if (jT == 20) {
+                    server.execute(() -> {
+                        jHp0 = jHusk.getHealth(); jRounds0 = ethan.warmachines.entity.FighterJet.rounds; jHits0 = ethan.warmachines.Shooting.cannonHits;
+                        jOv0 = ethan.warmachines.entity.FighterJet.overheats; jG0 = server.overworld().getGameTime();
+                        jCool0 = ethan.warmachines.entity.FighterJet.roundsWhileCooling;
+                    });
+                }
+                if (jT == 22) mc.options.keyUse.setDown(true);
+                long gt = jT > 22 ? server.overworld().getGameTime() - jG0 : -1;
+                if (jT > 22 && !jFlag && ethan.warmachines.entity.FighterJet.overheats > jOv0) {
+                    jFlag = true;
+                    log("dbg T-J4 overheat after " + (ethan.warmachines.entity.FighterJet.lastOverheatTick - jG0) + " server ticks, " + (ethan.warmachines.entity.FighterJet.roundsAtOverheat - jRounds0) + " rounds");
+                }
+                if (jFlag && !jFlag2 && server.overworld().getGameTime() >= ethan.warmachines.entity.FighterJet.lastOverheatTick + 38) {
+                    jFlag2 = true;
+                    jLand0 = ethan.warmachines.entity.FighterJet.rounds - ethan.warmachines.entity.FighterJet.roundsAtOverheat;   // rounds while cooling
+                }
+                if (jT > 22 && jFirst < 0 && ethan.warmachines.entity.FighterJet.rounds > jRounds0) jFirst = ethan.warmachines.entity.FighterJet.burstStartTick - jG0;
+                if (jT > 22 && gt >= 130) {
+                    mc.options.keyUse.setDown(false);
+                    final boolean overheated = jFlag, cooledChecked = jFlag2;
+                    final long first = jFirst;
+                    jFirst = -1;
+                    server.execute(() -> {
+                        float hp1 = jHusk.getHealth();
+                        // counted by the server in game time (rounds less than 40 ticks after the overheat), not by this thread's clock
+                        int coolingRounds = ethan.warmachines.entity.FighterJet.roundsWhileCooling - jCool0;
+                        int hits = ethan.warmachines.Shooting.cannonHits - jHits0, rounds = ethan.warmachines.entity.FighterJet.rounds - jRounds0;
+                        int before = ethan.warmachines.entity.FighterJet.roundsAtOverheat - jRounds0;
+                        long ovAt = ethan.warmachines.entity.FighterJet.lastOverheatTick - jG0 - Math.max(0, first) + 1;   // ticks from the first round to the overheat, both counted
+                        float per = hits > 0 ? (jHp0 - hp1) / hits : 0f;
+                        boolean ok = overheated && first >= 0 && before == 60 && ovAt >= 57 && ovAt <= 66 && cooledChecked && coolingRounds == 0 && rounds > 60 && hits > 0 && per >= 3.0f && per <= 4.05f;
+                        log((ok ? "PASS" : "FAIL") + " T-J4: holding the trigger fired " + before + " rounds in " + ovAt + " server ticks from the first round (first round " + first + " ticks after the press), then overheated (want 60 in about 60), " + coolingRounds + " rounds while cooling (want 0), "
+                                + (rounds - before) + " more after cooling (want some); the husk 100 blocks ahead was hit " + hits + " of " + rounds + " times, " + String.format("%.2f", per) + " per hit (want about 4; husk armour takes a little)");
+                        jHusk.discard(); jHusk = null;
+                    });
+                    jetNext(mc);
+                }
+            }
+            case 5 -> {   // T-J5a: soft landing at speed 0.9, descent about 0.2, rolls out and brakes; T-J5b: hard dive damages, does not kill
+                if (jT == 1) server.execute(() -> { jetAt(gp(mc), jR.getX() - 89.5, jR.getY() + 12, jR.getZ() + 0.5, true); jLand0 = ethan.warmachines.entity.FighterJet.landings; jHard0 = ethan.warmachines.entity.FighterJet.hardLandings; });
+                var j = cj(mc);
+                if (jT < 3) return;
+                if (j == null) { if (jT > 60) { log("FAIL T-J5: not in the jet"); jetNext(mc); } return; }
+                if (!jFlag) {   // first sight: set up the approach
+                    jFlag = true; jLevel = -1; jStall = -1;
+                    j.spd = 0.9; j.throttle = 0.133f;
+                    server.execute(() -> jHp0 = ((ethan.warmachines.entity.FighterJet) jv).getHealth());
+                }
+                mc.player.setYRot(-90f);
+                if (jLevel < 0) {
+                    mc.player.setXRot(13f);
+                    if (j.onGround()) { jLevel = jT; mc.options.keyDown.setDown(true); log("dbg T-J5a touchdown: descent " + String.format("%.3f", ethan.warmachines.entity.FighterJet.lastTouchdownDescent) + " speed " + String.format("%.2f", ethan.warmachines.entity.FighterJet.lastTouchdownSpeed) + " x+" + String.format("%.1f", j.getX() - jR.getX())); }
+                } else {
+                    mc.player.setXRot(0f);
+                    if (jStall < 0 && j.spd < 0.05) jStall = jT;
+                }
+                if (jT % 20 == 0) log("dbg T-J5a t=" + jT + " speed " + String.format("%.2f", j.spd) + " height " + String.format("%.2f", j.getY() - jR.getY()) + " pitch " + String.format("%.1f", -j.getXRot()) + " ground " + j.onGround());
+                if ((jStall >= 0 && jT >= jStall + 10) || jT >= 400) {
+                    mc.options.keyDown.setDown(false);
+                    final int stopT = jLevel >= 0 && jStall >= 0 ? jStall - jLevel : -1;
+                    server.execute(() -> {
+                        float hp = ((ethan.warmachines.entity.FighterJet) jv).getHealth();
+                        int soft = ethan.warmachines.entity.FighterJet.landings - jLand0, hard = ethan.warmachines.entity.FighterJet.hardLandings - jHard0;
+                        boolean ok = soft == 1 && hard == 0 && hp == jHp0 && ethan.warmachines.entity.FighterJet.lastTouchdownDescent < 0.35 && stopT >= 0 && stopT <= 140;
+                        log((ok ? "PASS" : "FAIL") + " T-J5a: landed at descent " + String.format("%.3f", ethan.warmachines.entity.FighterJet.lastTouchdownDescent) + " (want under 0.35), speed " + String.format("%.2f", ethan.warmachines.entity.FighterJet.lastTouchdownSpeed)
+                                + ", soft landings " + soft + ", hard " + hard + ", jet hp " + jHp0 + " -> " + hp + " (want no damage), braked to a stop with S in " + stopT + " ticks");
+                    });
+                    jetNext(mc);
+                }
+            }
+            case 6 -> {   // T-J5b: dive into stone at speed 1.3: damage, not dead
+                if (jT == 1) server.execute(() -> { jetAt(gp(mc), jR.getX() - 59.5, jR.getY() + 40, jR.getZ() + 0.5, true); jHard0 = ethan.warmachines.entity.FighterJet.hardLandings; jWall0 = ethan.warmachines.entity.FighterJet.wallHits; });
+                var j = cj(mc);
+                if (jT < 3) return;
+                if (j == null) { if (jT > 60) { log("FAIL T-J5b: not in the jet"); jetNext(mc); } return; }
+                if (!jFlag) {
+                    // a busy server moves the pilot into the new jet 40 blocks up a few ticks late: until then he still sits in
+                    // T-J5a's landed jet, whose old touchdown must not count as this dive's impact
+                    if (j.getY() - jR.getY() < 30) { if (jT > 100) { log("FAIL T-J5b: never got into the jet 40 blocks up"); jetNext(mc); } return; }
+                    jFlag = true; jLevel = -1; j.spd = 1.3; j.throttle = 0.3f; server.execute(() -> jHp0 = ((ethan.warmachines.entity.FighterJet) jv).getHealth());
+                }
+                mc.player.setYRot(-90f);
+                mc.player.setXRot(jLevel < 0 ? 55f : 0f);
+                if (jLevel < 0 && (j.onGround() || j.horizontalCollision)) { jLevel = jT; log("dbg T-J5b impact: descent " + String.format("%.3f", ethan.warmachines.entity.FighterJet.lastTouchdownDescent) + " speed " + String.format("%.2f", ethan.warmachines.entity.FighterJet.lastTouchdownSpeed) + " damage " + String.format("%.1f", ethan.warmachines.entity.FighterJet.lastImpactDamage)); }
+                if (jT % 10 == 0 && jLevel < 0) log("dbg T-J5b t=" + jT + " speed " + String.format("%.2f", j.spd) + " height " + String.format("%.1f", j.getY() - jR.getY()) + " pitch " + String.format("%.1f", -j.getXRot()));
+                if ((jLevel >= 0 && jT >= jLevel + 10) || jT >= 300) {
+                    server.execute(() -> {
+                        var sj = (ethan.warmachines.entity.FighterJet) jv;
+                        float hp = sj.getHealth();
+                        boolean ok = jLevel >= 0 && hp < jHp0 && sj.isAlive() && !sj.isRemoved();
+                        log((ok ? "PASS" : "FAIL") + " T-J5b: a steep dive into stone (speed " + String.format("%.2f", ethan.warmachines.entity.FighterJet.lastTouchdownSpeed) + ", descent " + String.format("%.2f", ethan.warmachines.entity.FighterJet.lastTouchdownDescent)
+                                + " a tick) hurt the jet " + jHp0 + " -> " + hp + " (want damaged, alive), crash damage " + String.format("%.1f", ethan.warmachines.entity.FighterJet.lastImpactDamage));
+                    });
+                    jetNext(mc);
+                }
+            }
+            case 7 -> {   // T-J6: Shift in the air ejects with Slow Falling, no fall damage; the empty jet flies 3 s, dives, crashes harmlessly
+                if (jT == 1) server.execute(() -> {
+                    var np = gp(mc);
+                    jetAt(np, jR.getX() - 79.5, jR.getY() + 8, jR.getZ() + 0.5, true);
+                    np.removeEffect(net.minecraft.world.effect.MobEffects.SLOW_FALLING);   // left over from leaving earlier jets in the air
+                    np.setPermanentlyInvulnerable(false);
+                    np.setHealth(20f);
+                    jEj0 = ethan.warmachines.entity.FighterJet.ejects; jCrash0 = ethan.warmachines.entity.FighterJet.unmannedCrashes;
+                });
+                if (jT < 3) return;
+                var j = cj(mc);
+                if (!jFlag && j != null) { jFlag = true; j.spd = 0.9; j.throttle = 0.3f; }
+                if (j != null) { mc.player.setYRot(-90f); mc.player.setXRot(0f); }
+                if (jT == 20) mc.options.keyShift.setDown(true);
+                if (jT == 24) mc.options.keyShift.setDown(false);
+                if (jT == 28) server.execute(() -> {
+                    var np = gp(mc);
+                    boolean out = np.getVehicle() == null, slow = np.hasEffect(net.minecraft.world.effect.MobEffects.SLOW_FALLING);
+                    jFlag2 = out && slow && ethan.warmachines.entity.FighterJet.ejects == jEj0 + 1;
+                    log("dbg T-J6 ejected=" + out + " slowFalling=" + slow + " ejects=" + (ethan.warmachines.entity.FighterJet.ejects - jEj0) + " player height " + String.format("%.1f", np.getY() - jR.getY()));
+                });
+                // keep the falling jet within the server's simulation distance once the pilot is down
+                if (jT > 40 && jT % 10 == 0) server.execute(() -> {
+                    var np = gp(mc);
+                    if (jv != null && !jv.isRemoved() && np.onGround() && np.distanceTo(jv) > 40) np.teleportTo(jv.getX() - 20, jR.getY(), jR.getZ() + 0.5);
+                });
+                if (jT > 30 && jT % 20 == 0) server.execute(() -> log("dbg T-J6 t=" + jT + " jet " + (jv == null || jv.isRemoved() ? "gone" : String.format("x+%.1f height %.1f pitch %.1f ", jv.getX() - jR.getX(), jv.getY() - jR.getY(), -jv.getXRot()) + ((ethan.warmachines.entity.FighterJet) jv).debugState()) + " player hp " + gp(mc).getHealth()));
+                if (jT >= 30 && (jT >= 400 || (jv != null && jv.isRemoved() && gp(mc).onGround()))) {
+                    final boolean ejectedOk = jFlag2;
+                    server.execute(() -> {
+                        var np = gp(mc);
+                        boolean crashed = ethan.warmachines.entity.FighterJet.unmannedCrashes == jCrash0 + 1 && jv.isRemoved();
+                        boolean ok = ejectedOk && np.getHealth() == 20f && crashed;
+                        log((ok ? "PASS" : "FAIL") + " T-J6: Shift in the air ejected the pilot with Slow Falling (" + ejectedOk + "), he landed with hp " + np.getHealth() + " of 20 (want no fall damage, invulnerability off), the empty jet flew on, dived and crashed harmlessly and is gone (" + crashed + ")");
+                        np.setPermanentlyInvulnerable(true);
+                        jv = null;
+                    });
+                    jetNext(mc);
+                }
+            }
+            case 8 -> {   // T-J7: pictures: front, side, top, three-quarter rear with afterburner, gear down, pilot in the cockpit
+                Vec3 d = jR == null ? null : new Vec3(jR.getX() + 40.5, jR.getY(), jR.getZ() + 0.5);
+                if (jT == 1) server.execute(() -> {
+                    var np = gp(mc);
+                    np.removeAllEffects();   // no Slow Falling swirls from T-J6's eject in the pictures
+                    if (np.getVehicle() != null) np.stopRiding();
+                    np.setGameMode(net.minecraft.world.level.GameType.CREATIVE);
+                    np.getAbilities().flying = true; np.onUpdateAbilities();
+                    var j = jetAt(np, d.x, d.y, d.z, false);
+                    j.displayPose(0f, 0f, true);
+                    server.getCommands().performPrefixedCommand(server.createCommandSourceStack().withSuppressedOutput(), "time set 5200");
+                });
+                if (jT < 4) return;
+                mc.player.getAbilities().flying = true;
+                String[] names = {"jet_front.png", "jet_side.png", "jet_top.png", "jet_rear_ab.png", "jet_gear.png", "jet_armed.png"};
+                Vec3[] eye = {d.add(15, 1.2, 0), d.add(0, 1.0, -17), d.add(0.01, 25, 0), d.add(-14, 5.5, -10), d.add(4.2, 0.45, 5.6), d.add(7.0, 0.55, 6.0)};
+                Vec3[] look = {d.add(0, 1.9, 0), d.add(0, 2.0, 0), d.add(0, 1.6, 0), d.add(0, 2.0, 0), d.add(1.2, 0.6, 0), d.add(-0.5, 1.05, 0)};
+                int k = (jT - 4) / 40, r = (jT - 4) % 40;
+                if (k < names.length) {
+                    final int kk = k;
+                    if (r == 0) server.execute(() -> {
+                        var np = gp(mc);
+                        np.teleportTo(eye[kk].x, eye[kk].y - 1.62, eye[kk].z);
+                        ((ethan.warmachines.entity.FighterJet) jv).displayPose(kk == 3 ? 1f : 0f, 0f, true);
+                    });
+                    if (r >= 2 && r < 38) { aim(mc, look[k]); hideHud(mc, true); }
+                    if (r == 34) shot(mc, names[k]);
+                    if (r == 38) hideHud(mc, false);
+                    return;
+                }
+                // the pilot in the cockpit, seen by the pilot's own third-person camera from in front and above
+                if (r == 0 && k == names.length) server.execute(() -> {
+                    var np = gp(mc);
+                    jetAt(np, d.x, d.y, d.z, true);
+                });
+                if (k == names.length) {
+                    if (r == 6) mc.options.setCameraType(net.minecraft.client.CameraType.THIRD_PERSON_FRONT);
+                    if (r >= 2) { mc.player.setYRot(-90f); mc.player.setXRot(-28f); }
+                    if (r == 34) shot(mc, "jet_cockpit.png");
+                    return;
+                }
+                server.execute(() -> {
+                    var np = gp(mc);
+                    if (np.getVehicle() != null) np.stopRiding();
+                    if (jv != null) jv.discard();
+                    jv = null;
+                    np.getAbilities().flying = false; np.onUpdateAbilities();
+                    np.setGameMode(net.minecraft.world.level.GameType.SURVIVAL);
+                });
+                log("PASS T-J7: pictures taken (jet_front, jet_side, jet_top, jet_rear_ab, jet_gear, jet_armed, jet_cockpit, jet_banking): the builder looks at each one");
+                jetNext(mc);
+            }
+            case 9 -> {   // T-J9: a missile from the parked jet hits a husk 100 blocks out, 25 degrees right of the nose; then 4 missiles and the 300-tick reload
+                if (jT == 1) server.execute(() -> {
+                    var np = gp(mc);
+                    var jj = jetAt(np, jR.getX() - 60.5, jR.getY(), jR.getZ() + 0.5, true);
+                    double a = Math.toRadians(25);
+                    var l = np.level();
+                    BlockPos base = BlockPos.containing(jj.getX() + Math.cos(a) * 100, jR.getY() - 1, jj.getZ() + Math.sin(a) * 100);   // heading east, +z is the right
+                    for (int dx = -1; dx <= 1; dx++) for (int dz = -1; dz <= 1; dz++) {
+                        l.setBlock(base.offset(dx, 0, dz), STONE, 2);
+                        for (int y = 1; y <= 4; y++) l.setBlock(base.offset(dx, y, dz), AIR, 2);
+                    }
+                    if (jHusk != null) jHusk.discard();
+                    jHusk = net.minecraft.world.entity.EntityTypes.HUSK.create(l, EntitySpawnReason.COMMAND);
+                    jHusk.snapTo(base.getX() + 0.5, base.getY() + 1, base.getZ() + 0.5, 0f, 0f);
+                    jHusk.setNoAi(true);
+                    jHusk.getAttribute(net.minecraft.world.entity.ai.attributes.Attributes.MAX_HEALTH).setBaseValue(1000.0);
+                    jHusk.setHealth(1000f);
+                    l.addFreshEntity(jHusk);
+                    jMsl0 = ethan.warmachines.entity.FighterJet.missilesFired; jMHits0 = ethan.warmachines.Projectiles.missileHits;
+                    ethan.warmachines.Projectiles.missileMaxTurn = 0;
+                    jLaunches.clear(); jHeldDuringReload = 0; jReloadHud = "";
+                });
+                if (jHusk == null || jT < 4) return;
+                var j = cj(mc);
+                if (j == null) { if (jT > 60) { log("FAIL T-J9: not in the jet"); jetNext(mc); } return; }
+                aim(mc, new Vec3(jHusk.getX(), jHusk.getY() + 1.0, jHusk.getZ()));
+                if (jT == 8) mc.options.setCameraType(net.minecraft.client.CameraType.THIRD_PERSON_BACK);
+                int fired = ethan.warmachines.entity.FighterJet.missilesFired - jMsl0;
+                if (fired > jLaunches.size()) jLaunches.add(ethan.warmachines.entity.FighterJet.lastMissileTick);
+                if (jT == 30) mc.options.keyAttack.setDown(true);    // a tap: one missile
+                if (jT == 32) mc.options.keyAttack.setDown(false);
+                if (fired >= 1 && jMslT < 0) jMslT = jT;
+                if (jMslT > 0 && jT == jMslT + 9) shot(mc, "jet_missile.png");
+                if (!jFlag && jMslT > 0 && (ethan.warmachines.Projectiles.missileHits > jMHits0 || jT > jMslT + 80)) {
+                    jFlag = true;
+                    jEval = jT;
+                    final int hitsNow = ethan.warmachines.Projectiles.missileHits - jMHits0;
+                    server.execute(() -> {
+                        float hp1 = jHusk.getHealth();
+                        Vec3 to = jHusk.getBoundingBox().getCenter().subtract(jv.position().add(0, 1.6, 0)).normalize();
+                        Vec3 d0 = ethan.warmachines.entity.FighterJet.lastMissileDir0;
+                        double off = d0 == null ? -1 : Math.toDegrees(Math.acos(Math.max(-1, Math.min(1, to.dot(d0.normalize())))));
+                        boolean locked = ethan.warmachines.entity.FighterJet.lastMissileTarget == jHusk;
+                        boolean hit = hitsNow == 1 && ethan.warmachines.Projectiles.lastMissileVictim == jHusk;
+                        double turn = ethan.warmachines.Projectiles.missileMaxTurn;
+                        boolean ok = locked && hit && 1000f - hp1 >= 25f && off >= 20 && off <= 30 && turn > 1.0 && turn <= 5.0001;
+                        log((ok ? "PASS" : "FAIL") + " T-J9a: F fired one missile along the nose, " + String.format("%.1f", off) + " deg away from the husk 100 blocks out (want about 25), locked on (" + locked
+                                + "), turned at most " + String.format("%.2f", turn) + " deg a tick (want 5 or less), hit it (" + hit + ", " + (jMslT > 0 ? "" : "never launched ") + "after " + (jT - jMslT) + " ticks), husk 1000 -> " + hp1 + " (want 30 off, armour and the blast change it a little)");
+                    });
+                }
+                // T-J9b: hold F: the other 3 go one every 40 ticks; then the rails are empty for 300 ticks (F does nothing) and all 4 come back
+                if (jFlag && jT == jEval + 20) mc.options.keyAttack.setDown(true);
+                if (jFlag && fired >= 4 && jReloadAt < 0) { jReloadAt = jT; mc.options.keyAttack.setDown(false); }
+                if (jReloadAt > 0 && jT == jReloadAt + 60) { jReloadHud = ethan.warmachines.client.WarMachinesClient.jetHudText; jMslNow = fired; mc.options.keyAttack.setDown(true); }
+                if (jReloadAt > 0 && jT == jReloadAt + 90) { mc.options.keyAttack.setDown(false); jHeldDuringReload = fired - jMslNow; }
+                if (jReloadAt > 0 && jRelSeen < 0 && ethan.warmachines.entity.FighterJet.missileReloadDone > ethan.warmachines.entity.FighterJet.missileReloadStart && jT > jReloadAt + 95) jRelSeen = jT;
+                if (jReloadAt > 0 && (jRelSeen > 0 && jT == jRelSeen + 5 || jT > jReloadAt + 400)) {
+                    jRelSeen = -1;
+                    long start = ethan.warmachines.entity.FighterJet.missileReloadStart, done = ethan.warmachines.entity.FighterJet.missileReloadDone;
+                    StringBuilder gaps = new StringBuilder();
+                    boolean gapsOk = jLaunches.size() >= 4;
+                    for (int i = 1; i < Math.min(4, jLaunches.size()); i++) {
+                        long g = jLaunches.get(i) - jLaunches.get(i - 1);
+                        gaps.append(i == 1 ? "" : ", ").append(g);
+                        if (g < 40 || (i >= 2 && g > 41)) gapsOk = false;
+                    }
+                    boolean ok = gapsOk && done - start == 300 && jHeldDuringReload == 0 && j.missilesShown() == 4 && jReloadHud.contains("MSL 0 RELOAD");
+                    log((ok ? "PASS" : "FAIL") + " T-J9b: holding F fired the other 3 (gaps between launches " + gaps + " ticks, want 40 while held), then the rails reloaded in " + (done - start) + " ticks (want 300), " + jHeldDuringReload
+                            + " missiles while reloading with F held (want 0), the HUD said \"" + jReloadHud + "\", " + j.missilesShown() + " missiles back on the rails");
+                    server.execute(() -> { if (jHusk != null) { jHusk.discard(); jHusk = null; } });
+                    jMslT = -1; jReloadAt = -1; jEval = -1;
+                    jetNext(mc);
+                }
+            }
+            case 10 -> {   // T-J10: the bomb from 50 blocks up lands where its speed takes it, blasts as specified; T-J10b: 1500 ticks to the next, Space before that does nothing
+                if (jT == 1) server.execute(() -> {
+                    jetAt(gp(mc), jR.getX() - 95.5, jR.getY() + 50, jR.getZ() + 0.5, true);
+                    jB0 = ethan.warmachines.entity.FighterJet.bombsDropped; jBx0 = ethan.warmachines.Projectiles.bombsExploded; jBr0 = ethan.warmachines.entity.FighterJet.bombRefused;
+                    jHp0 = ((ethan.warmachines.entity.FighterJet) jv).getHealth();
+                });
+                if (jT < 3) return;
+                var j = cj(mc);
+                if (j == null) { if (jT > 60) { log("FAIL T-J10: not in the jet"); jetNext(mc); } return; }
+                if (!jFlag) { jFlag = true; j.spd = 1.0; j.throttle = 0.334f; jBT = -1; jBlastT = -1; mc.options.setCameraType(net.minecraft.client.CameraType.THIRD_PERSON_BACK); }
+                if (jBlastT < 0) { mc.player.setYRot(-90f); mc.player.setXRot(0f); }
+                else { mc.player.setYRot(j.getYRot() + 12f); mc.player.setXRot(0f); }   // circle over the runway while the bomb reloads
+                if (jT == 30) mc.options.keyJump.setDown(true);
+                if (jT == 32) mc.options.keyJump.setDown(false);
+                if (jBT < 0 && ethan.warmachines.entity.FighterJet.bombsDropped > jB0) {
+                    jBT = jT;
+                    server.execute(() -> {
+                        // a still camera 22 blocks from where the bomb will land (out of the blast's reach), for the blast picture
+                        Vec3 p = ethan.warmachines.entity.FighterJet.lastBombRelease, vv = ethan.warmachines.entity.FighterJet.lastBombVel;
+                        for (int i = 0; i < 400 && p.y > jR.getY(); i++) { vv = vv.add(0, -0.08, 0); p = p.add(vv); }
+                        Vec3 cam = new Vec3(p.x - 8, jR.getY() + 10, p.z + 18), to = new Vec3(p.x, jR.getY() + 2, p.z).subtract(cam);
+                        var st = net.minecraft.world.entity.EntityTypes.ARMOR_STAND.create(gp(mc).level(), EntitySpawnReason.COMMAND);
+                        float camYaw = (float) (Math.toDegrees(Math.atan2(to.z, to.x)) - 90);
+                        st.snapTo(cam.x, cam.y, cam.z, camYaw, (float) -Math.toDegrees(Math.atan2(to.y, to.horizontalDistance())));
+                        st.setYHeadRot(camYaw); st.setYBodyRot(camYaw);   // a living camera looks where its head points
+                        st.setInvisible(true); st.setNoGravity(true);
+                        gp(mc).level().addFreshEntity(st);
+                        jCam = st;
+                    });
+                    log("dbg T-J10 bomb away: jet speed " + String.format("%.2f", j.spd) + " height " + String.format("%.1f", j.getY() - jR.getY()) + " bomb velocity " + ethan.warmachines.entity.FighterJet.lastBombVel);
+                }
+                if (jBT > 0 && jT == jBT + 6) hideHud(mc, true);   // the HUD and the dismount hint would cover the falling bomb
+                if (jBT > 0 && jT == jBT + 8) shot(mc, "jet_bomb_falling.png");
+                if (jBT > 0 && jT == jBT + 10) hideHud(mc, false);
+                if (jBT > 0 && jBlastT < 0 && ethan.warmachines.Projectiles.bombsExploded > jBx0) {
+                    jBlastT = jT;
+                    server.execute(() -> {
+                        Vec3 rel = ethan.warmachines.entity.FighterJet.lastBombRelease, v = ethan.warmachines.entity.FighterJet.lastBombVel, act = ethan.warmachines.Projectiles.lastBombBlast;
+                        // where a ballistic fall from the release point at the release speed lands on the runway top
+                        Vec3 p = rel, vv = v, prev = p;
+                        for (int i = 0; i < 400 && p.y > jR.getY(); i++) { vv = vv.add(0, -0.08, 0); prev = p; p = p.add(vv); }
+                        double f = (prev.y - jR.getY()) / Math.max(1e-6, prev.y - p.y);
+                        Vec3 pred = prev.add(p.subtract(prev).scale(f));
+                        double miss = Math.hypot(act.x - pred.x, act.z - pred.z), below = Math.hypot(act.x - rel.x, act.z - rel.z);
+                        double extraFar = 0;
+                        for (Vec3 e : ethan.warmachines.Projectiles.lastBombExtras) extraFar = Math.max(extraFar, Math.hypot(e.x - act.x, e.z - act.z));
+                        var l = gp(mc).level();
+                        int gone = 0;
+                        for (int dx = -6; dx <= 6; dx++) for (int dz = -6; dz <= 6; dz++) {
+                            BlockPos bp = BlockPos.containing(act.x + dx, jR.getY() - 1, act.z + dz);
+                            if (bp.getZ() < jR.getZ() - 7 || bp.getZ() > jR.getZ() + 7 || bp.getX() < jR.getX() - 100 || bp.getX() > jR.getX() + 100) continue;
+                            if (l.getBlockState(bp).isAir()) gone++;
+                        }
+                        float hp = ((ethan.warmachines.entity.FighterJet) jv).getHealth();
+                        boolean speedOk = Math.abs(v.horizontalDistance() - 1.0) < 0.15;
+                        boolean ok = miss <= 6 && speedOk && ethan.warmachines.Projectiles.lastBombExtras.size() == 3 && extraFar <= 8.01 && gone >= 15 && hp == jHp0 && gp(mc).getHealth() == 20f;
+                        log((ok ? "PASS" : "FAIL") + " T-J10a: Space dropped the bomb from " + String.format("%.1f", rel.y - jR.getY()) + " blocks at " + String.format("%.2f", v.horizontalDistance()) + " blocks a tick (the jet's speed, want 1.0); it landed "
+                                + String.format("%.1f", below) + " blocks on from the release and " + String.format("%.2f", miss) + " blocks from where its speed should take it (want 6 or less), blast of 8 plus " + ethan.warmachines.Projectiles.lastBombExtras.size()
+                                + " blasts of 4 at most " + String.format("%.1f", extraFar) + " blocks out (want 3 within 8), " + gone + " runway blocks gone (want 15+), jet hp " + jHp0 + " -> " + hp + ", pilot hp " + gp(mc).getHealth());
+                    });
+                }
+                if (jBlastT > 0 && jT == jBlastT && jCam != null) {
+                    var ce = mc.level.getEntity(jCam.getId());
+                    if (ce != null) { hideHud(mc, true); mc.options.setCameraType(net.minecraft.client.CameraType.FIRST_PERSON); mc.setCameraEntity(ce); }
+                }
+                if (jBlastT > 0 && jT == jBlastT + 3) shot(mc, "jet_bomb_blast.png");
+                if (jBlastT > 0 && jT == jBlastT + 5) {
+                    mc.setCameraEntity(mc.player);
+                    mc.options.setCameraType(net.minecraft.client.CameraType.THIRD_PERSON_BACK);
+                    hideHud(mc, false);
+                    server.execute(() -> { if (jCam != null) { jCam.discard(); jCam = null; } });
+                }
+                if (jBT > 0 && jT == jBT + 100) mc.options.keyJump.setDown(true);
+                if (jBT > 0 && jT == jBT + 102) mc.options.keyJump.setDown(false);
+                if (jBT > 0 && jT == jBT + 110) {
+                    String hud = ethan.warmachines.client.WarMachinesClient.jetHudText;
+                    boolean ok = ethan.warmachines.entity.FighterJet.bombsDropped == jB0 + 1 && ethan.warmachines.entity.FighterJet.bombRefused > jBr0 && hud.matches(".*BOMB \\d+s.*");
+                    log((ok ? "PASS" : "FAIL") + " T-J10b: Space again 5 s later dropped nothing (bombs " + (ethan.warmachines.entity.FighterJet.bombsDropped - jB0) + ", refused " + (ethan.warmachines.entity.FighterJet.bombRefused - jBr0) + "), the HUD shows the countdown: \"" + hud + "\"");
+                    shot(mc, "jet_bomb_countdown.png");
+                }
+                if (jT % 200 == 0 && jBT > 0) log("dbg T-J10 t=" + jT + " height " + String.format("%.1f", j.getY() - jR.getY()) + " speed " + String.format("%.2f", j.spd) + " bomb back in " + j.bombReloadShown() + " ticks");
+                if (jBT > 0 && jRelSeen < 0 && ethan.warmachines.entity.FighterJet.bombReloadedTick > ethan.warmachines.entity.FighterJet.lastBombTick) jRelSeen = jT;
+                if (jBT > 0 && (jRelSeen > 0 && jT == jRelSeen + 5 || jT > jBT + 1700)) {
+                    jRelSeen = -1;
+                    long r = ethan.warmachines.entity.FighterJet.bombReloadedTick - ethan.warmachines.entity.FighterJet.lastBombTick;
+                    String hud = ethan.warmachines.client.WarMachinesClient.jetHudText;
+                    boolean ok = r == 1500 && hud.contains("BOMB READY");
+                    log((ok ? "PASS" : "FAIL") + " T-J10c: the bomb came back after " + r + " server ticks (want exactly 1500 = 75 s); the HUD now says \"" + hud + "\"");
+                    log("PASS T-J11: pictures taken (jet_armed, jet_missile, jet_bomb_falling, jet_bomb_blast, jet_bomb_countdown): the builder looks at each one");
+                    jetNext(mc);
+                }
+            }
+            case 11 -> {   // T-J12: the pilot gear: in the kit, worn by the player, by a mannequin and by the pilot seated in the jet (close-ups, read by the builder)
+                Vec3 d = new Vec3(jR.getX() + 40.5, jR.getY(), jR.getZ() + 0.5), m = d.add(-14, 0, 0), pl = d.add(-24, 0, 0);
+                if (jT == 1) server.execute(() -> {
+                    var np = gp(mc);
+                    if (np.getVehicle() != null) np.stopRiding();
+                    var inv = np.getInventory();
+                    for (int i = 0; i < inv.getContainerSize(); i++) {
+                        var st = inv.getItem(i);
+                        if (st.is(ethan.warmachines.ModItems.PILOT_HELMET) || st.is(ethan.warmachines.ModItems.FLIGHT_SUIT) || st.is(ethan.warmachines.ModItems.FLIGHT_SUIT_LEGS) || st.is(ethan.warmachines.ModItems.FLIGHT_BOOTS))
+                            inv.setItem(i, net.minecraft.world.item.ItemStack.EMPTY);
+                    }
+                    ethan.warmachines.WarMachines.giveKit(np);
+                    jKitGear = 0;
+                    for (int i = 0; i < inv.getContainerSize(); i++) {
+                        var st = inv.getItem(i);
+                        if (st.is(ethan.warmachines.ModItems.PILOT_HELMET) || st.is(ethan.warmachines.ModItems.FLIGHT_SUIT) || st.is(ethan.warmachines.ModItems.FLIGHT_SUIT_LEGS) || st.is(ethan.warmachines.ModItems.FLIGHT_BOOTS)) jKitGear++;
+                    }
+                    np.removeAllEffects();
+                    jArmour0 = np.getArmorValue();
+                    wearPilotGear(np);
+                    np.setGameMode(net.minecraft.world.level.GameType.CREATIVE);
+                    np.getAbilities().flying = true; np.onUpdateAbilities();
+                    var j = jetAt(np, d.x, d.y, d.z, false);
+                    j.displayPose(0f, 0f, true);
+                    var l = np.level();
+                    jPilot = pilotMannequin(l, d.x, d.y + 2, d.z, -90f);
+                    jPilot.startRiding(j, true, false);
+                    jMann = pilotMannequin(l, m.x, m.y, m.z, 180f);
+                    server.getCommands().performPrefixedCommand(server.createCommandSourceStack().withSuppressedOutput(), "time set 5200");
+                    jDrawn0 = ethan.warmachines.client.PilotGearLayer.drawn;
+                });
+                if (jT == 3) server.execute(() -> jArmour1 = gp(mc).getArmorValue());   // the worn armour counts from the game's next tick
+                if (jT < 4) return;
+                String[] names = {"pilot_jet_front.png", "pilot_jet_side.png", "pilot_front.png", "pilot_side.png"};
+                Vec3[] eye = {d.add(5.6, 3.05, 0.35), d.add(3.45, 3.05, 2.3), m.add(0.3, 1.75, -2.3), m.add(2.2, 2.05, -0.6)};
+                Vec3[] look = {d.add(3.3, 2.55, 0), d.add(3.3, 2.55, 0), m.add(0, 1.45, 0), m.add(0, 1.62, -0.15)};
+                int k = (jT - 4) / 40, r = (jT - 4) % 40;
+                if (k < names.length) {
+                    final int kk = k;
+                    mc.player.getAbilities().flying = true;
+                    if (r == 0) server.execute(() -> gp(mc).teleportTo(eye[kk].x, eye[kk].y - 1.62, eye[kk].z));
+                    if (r >= 2 && r < 38) { aim(mc, look[k]); hideHud(mc, true); }
+                    if (r == 34) shot(mc, names[k]);
+                    if (r == 38) hideHud(mc, false);
+                    return;
+                }
+                if (k == names.length) {   // the player himself in the full set, his own third-person camera from the front
+                    if (r == 0) server.execute(() -> {
+                        var np = gp(mc);
+                        np.getAbilities().flying = false; np.onUpdateAbilities();
+                        np.teleportTo(pl.x, pl.y, pl.z);
+                    });
+                    if (r == 4) { mc.options.setCameraType(net.minecraft.client.CameraType.THIRD_PERSON_FRONT); jDrawnP = ethan.warmachines.client.PilotGearLayer.drawn; }
+                    if (r >= 2) { mc.player.setYRot(90f); mc.player.setXRot(8f); hideHud(mc, true); }
+                    if (r == 34) shot(mc, "pilot_player.png");
+                    return;
+                }
+                int drawnAll = ethan.warmachines.client.PilotGearLayer.drawn - jDrawn0, drawnPlayer = ethan.warmachines.client.PilotGearLayer.drawn - jDrawnP;
+                mc.options.setCameraType(net.minecraft.client.CameraType.FIRST_PERSON);
+                hideHud(mc, false);
+                boolean hidden = jPilot != null && jPilot.getVehicle() instanceof ethan.warmachines.entity.FighterJet;
+                boolean ok = jKitGear == 4 && jArmour1 - jArmour0 == 8 && drawnAll > 40 && drawnPlayer > 10 && hidden;
+                log((ok ? "PASS" : "FAIL") + " T-J12: the kit gave the 4 pieces of pilot gear (" + jKitGear + " of 4), wearing them adds armour " + jArmour0 + " -> " + jArmour1
+                        + " (want +8), the 3D visor, mask and hose were drawn " + drawnAll + " times (" + drawnPlayer + " on the player in third person), the AI pilot sits in the jet (" + hidden
+                        + "); pictures pilot_jet_front, pilot_jet_side, pilot_front, pilot_side, pilot_player: the builder looks at each one");
+                server.execute(() -> {
+                    var np = gp(mc);
+                    if (jPilot != null) jPilot.discard();
+                    if (jMann != null) jMann.discard();
+                    jPilot = jMann = null;
+                    if (jv != null) jv.discard();
+                    jv = null;
+                    for (var slot : new net.minecraft.world.entity.EquipmentSlot[]{net.minecraft.world.entity.EquipmentSlot.HEAD, net.minecraft.world.entity.EquipmentSlot.CHEST,
+                            net.minecraft.world.entity.EquipmentSlot.LEGS, net.minecraft.world.entity.EquipmentSlot.FEET})
+                        np.setItemSlot(slot, net.minecraft.world.item.ItemStack.EMPTY);
+                    np.getAbilities().flying = false; np.onUpdateAbilities();
+                    np.setGameMode(net.minecraft.world.level.GameType.SURVIVAL);
+                });
+                jetNext(mc);
+            }
+            case 12 -> {   // R33: the jet's tick cost
+                if (jT == 1) server.execute(() -> {
+                    var S = ethan.warmachines.PerfStats.SERVER;
+                    log("perf jet (server tick): avg " + String.format("%.3f", S.avgMs("jet")) + " ms, max " + String.format("%.3f", S.maxMs("jet")) + " ms");
+                    S.flush();
+                });
+                if (jT == 3) {
+                    var C = ethan.warmachines.PerfStats.CLIENT;
+                    double fa = C.avgMs("jet-flight"), fm = C.maxMs("jet-flight"), ra = C.avgMs("jet-render"), rm = C.maxMs("jet-render"), ta = C.avgMs("jet"), tm = C.maxMs("jet");
+                    log("perf jet (pilot's game): tick avg " + String.format("%.3f", ta) + " max " + String.format("%.3f", tm) + ", flight avg " + String.format("%.3f", fa) + " max " + String.format("%.3f", fm) + ", drawing avg " + String.format("%.3f", ra) + " max " + String.format("%.3f", rm) + " ms");
+                    boolean ok = ta >= 0 && ta < 1.0 && tm < 4.0 && ra >= 0 && ra < 1.0 && rm < 4.0;
+                    log((ok ? "PASS" : "FAIL") + " T-J perf (R33): the jet costs under 1 ms a tick on average and under 4 ms at worst (tick " + String.format("%.3f/%.3f", ta, tm) + ", drawing " + String.format("%.3f/%.3f", ra, rm) + " ms)");
+                    C.flush();
+                    jetNext(mc);
+                }
+            }
+            default -> nextStage(mc);
+        }
+    }
+    private static int jWall0, jMsl0, jMHits0, jMslT = -1, jEval = -1, jReloadAt = -1, jMslNow, jHeldDuringReload, jB0, jBx0, jBr0, jBT = -1, jBlastT = -1;
+    private static String jReloadHud = "";
+    /** F1: hides the HUD and the hand for pictures from outside. */
+    private static void hideHud(Minecraft mc, boolean hidden) { if (mc.gui.hud.isHidden() != hidden) mc.gui.hud.toggle(); }
+    private static int jRelSeen = -1, jKitGear, jArmour0, jArmour1, jDrawn0, jDrawnP;
+    private static net.minecraft.world.entity.Mob jPilot, jMann;
+    private static net.minecraft.world.entity.Entity jCam;
+    private static int jCool0;
+
+    private static void wearPilotGear(net.minecraft.world.entity.LivingEntity e) {
+        e.setItemSlot(net.minecraft.world.entity.EquipmentSlot.HEAD, new net.minecraft.world.item.ItemStack(ethan.warmachines.ModItems.PILOT_HELMET));
+        e.setItemSlot(net.minecraft.world.entity.EquipmentSlot.CHEST, new net.minecraft.world.item.ItemStack(ethan.warmachines.ModItems.FLIGHT_SUIT));
+        e.setItemSlot(net.minecraft.world.entity.EquipmentSlot.LEGS, new net.minecraft.world.item.ItemStack(ethan.warmachines.ModItems.FLIGHT_SUIT_LEGS));
+        e.setItemSlot(net.minecraft.world.entity.EquipmentSlot.FEET, new net.minecraft.world.item.ItemStack(ethan.warmachines.ModItems.FLIGHT_BOOTS));
+    }
+
+    /** A still zombie in the full pilot gear (stands in for an AI pilot until phase 5 makes the soldiers). */
+    private static net.minecraft.world.entity.Mob pilotMannequin(net.minecraft.server.level.ServerLevel l, double x, double y, double z, float yaw) {
+        var z0 = net.minecraft.world.entity.EntityTypes.ZOMBIE.create(l, EntitySpawnReason.COMMAND);
+        z0.snapTo(x, y, z, yaw, 0f);
+        z0.setYHeadRot(yaw); z0.setYBodyRot(yaw);
+        z0.setNoAi(true); z0.setSilent(true); z0.setPersistenceRequired();
+        wearPilotGear(z0);
+        l.addFreshEntity(z0);
+        return z0;
+    }
+    private static final java.util.List<Long> jLaunches = new java.util.ArrayList<>();
 }

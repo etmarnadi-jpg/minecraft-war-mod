@@ -33,3 +33,8 @@ T-H8 SCREENSHOTS: helicopter side, front, top, 3/4 with rotor blur and gunners a
 T-H9 Earlier tests pass.
 
 ## Done = checks pass, screenshots looked at, installed, report written.
+
+## LOOK (R32)
+Pilots and gunners wear the flight helmet with visor and the tactical vest (the phase 5 pieces), paratroopers wear the combat helmet, jump suit with harness straps and the parachute pack visible on the back; the heli and canopy carry military paint, white tail numbers and the roundel; the Captain wears a gold-trimmed helmet.
+
+## ADDED 12 Oct: helicopter pilots wear the same pilot helmet with visor and the flight suit (gunners wear the combat helmet with a headset and the oxygen-mask-free variant); the Captain's pilot has the gold-trimmed pilot helmet.

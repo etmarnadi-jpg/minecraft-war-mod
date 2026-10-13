@@ -27,7 +27,7 @@ R3  The rocket launcher is gone from the kit, the creative tab, the recipes, and
 R4  Tanks fire a much bigger explosion, and can drive out of the hole it makes.
 R5  Tanks, the big tank and the car climb walls of any height up to their limit (tank 7, big tank 9, car 3 blocks) instead of stopping at 1 block.
 R6  The fighter jet looks and flies like a real fighter jet: smooth lofted shape (no cube stacks), swept wings, canopy, twin tail, nozzles with afterburner glow, landing gear that retracts; flight is fluid (banks into turns, pitches smoothly, throttle, no snapping of angles, no blocky stepping).
-R7  The jet has guns (twin cannons, tracers, balanced damage) and no bombs or rockets.
+R7  The jet has a machine gun (twin cannons, tracers, balanced damage), air missiles on F, and ONE bomb on Space that reloads every 75 seconds (Ethan, 12 Oct, replaces the earlier no-bombs-no-missiles rule). The RPG stays tanks-only (that is the hand-held launcher; the jet's missiles are the jet's own weapon).
 R8  The big tank ("Daddy tank") is the biggest vehicle: a player can ride inside it, there is a real interior (floor, seats, console, walls with an inside face), windows of see-through glass, and bullets cannot hurt the tank's glass or the people inside.
 R9  The big tank carries the player (driver and gunner) plus 4 soldiers who shoot from inside.
 R10 Soldiers (mine): three kinds (rifleman AK, gunner machine gun, pistoleer), real guns with the same magazine and reload, balanced damage, they stand guard in peace and march and fight in war.
@@ -47,10 +47,13 @@ R24 The Captain helicopter: 5 machine guns, 4 for soldiers and ONE FOR ETHAN tha
 R25 Helicopters look and fly like real helicopters (smooth mesh, spinning rotors, fluid flight), same quality bar as the jet.
 R26 Paratroopers drop from the helicopters with parachutes, land, and fight.
 R27 Each helicopter carries paratroopers (2 each) and the Captain too.
-R28 More of my units: medic, sniper (also a player sniper rifle), engineer, jeep with a mounted machine gun, troop truck, field artillery (4 howitzers).
+R28 More of my units: medic, sniper (also a player sniper rifle), engineer, Humvees of two kinds (gun Humvee with a rotating machine gun the gunner aims by the rear handles, and a troop Humvee with a canvas open back and 2+2 seated against the side walls; several of each, SPEC-08 ADDED), troop truck, field artillery (4 howitzers).
 R29 The city is FAIR: archers, ballistae (anti-air), trebuchets (counter to artillery), clerics (healers), militia waves, cannon flak. Scripted AI-only wars must not be a stomp for either side (see FAIRNESS).
 R30 Artillery strikes by radio, a radar screen (HUD) and map screen if workable, smoke grenades and flares that matter to the AI, a siren and war sounds, capture the flag on the castle, medals and a scoreboard.
 R31 The Command Radio item has four modes: launch/call off, artillery strike, call the Captain, reinforce.
+R34 Soldiers come in camo AND all-black uniforms; the AK is shouldered (stock on the shoulder, right hand on the front, left on the grip and trigger, sling across the body); the machine gun is a long 3D rotating six-barrel cylinder held with both hands on top handles and a shoulder strap, spinning and firing (SPEC-05 ADDED section).
+R32 Everything that is mine looks like real military: soldiers in camouflage uniforms with combat helmets, tactical vests, boots and gloves (3D armour pieces plus a detailed skin), pilots in flight suits with helmets, vehicles in military paint with markings, all judged by screenshots.
+R33 It runs smoothly on Ethan's Mac (Apple M4, 16 GB, fanless): about 60 FPS average and 20 TPS during the full war, using the machine's cores and memory well (SPEC-12). Every phase logs its tick cost and stays inside the budgets.
 R22 The Mask of Doom is not touched. The old tests still build.
 
 ## Numbers (change one only in PROGRESS.md with the reason)
@@ -65,7 +68,7 @@ Vehicles:
 - Car: HP 80, climbs 3 blocks, as it is now otherwise.
 - Tank: HP 600, climbs 7, cannon: power 12 soft blast plus 2 extra blasts of 6 around it, direct damage 60, 24 ticks between shots; F = rocket salvo of 2: each direct damage 25, blast power 5, 50 ticks cooldown. Takes x0.2 from bullets, x0.5 from explosions, golem hits x0.5.
 - Big tank: HP 3000, climbs 9, 6 wide x 4.6 tall x 12 long, seats 5 (driver/gunner + 4 soldiers), cannon: power 16 soft blast plus 3 extra blasts of 7, direct damage 100, 36 ticks; F = salvo of 4 rockets, 25 direct, power 5, 60 ticks cooldown. Bullets do 0 damage to it and to anyone inside. Explosions x0.25, golem x0.3.
-- Jet: HP 250, hitbox 2.4 x 1.6, stall speed 0.7 blocks/tick, cruise 1.8, max 2.8, cannons: damage 4, 1 round/tick alternating wings, range 300, overheat after 60 rounds then 40 ticks cool (this is the jet's reload), takes bullets x1, explosions x1.
+- Jet: HP 250, hitbox 2.4 x 1.6, stall speed 0.7 blocks/tick, cruise 1.8, max 2.8, cannons: damage 4, 1 round/tick alternating wings, range 300, overheat after 60 rounds then 40 ticks cool (this is the jet's reload); missiles on F: 4 under the wings, one every 40 ticks, 15 s to reload all 4 after the last, direct 30, blast 4, guided toward the target under the crosshair within 150 blocks (turn 5 deg/tick), else straight; bomb on Space: one bomb, 75 s (1500 ticks) to reload, falls from the belly with the jet's speed, direct 80, blast 8, then three extra blasts of 4; takes bullets x1, explosions x1.
 City side:
 - Swordsman: HP 80, armour 8, sword damage 12, speed 0.3, knockback resistance 0.6. Knight: HP 160, armour 15, damage 18, speed 0.27, knockback 0.9.
 - Golem (buffed): HP 500, attack 40, armour 12, knockback resistance 1.0, speed 0.33. Count in city: at least 20.
@@ -73,6 +76,9 @@ City side:
 Counts built: city: 60 villagers, 40 swordsmen, 12 knights, 20+ golems, 12 cannons, 4 catapults, 30 archers, 16 ballistae, 2 trebuchets, 6 clerics, the castle flag. Base: 24 foot soldiers (10 rifle, 8 gunner, 6 pistol) plus 4 medics, 4 snipers, 3 engineers, 40 helicopter gunners and 20 paratroopers aboard 10 gunship helicopters, 2 jeeps, 2 troop trucks, 4 howitzers, 4 tanks, 1 big tank, 10 jets, the Captain helicopter (called by radio), 2 cars.
 
 ## Rules for every builder
+- QUALITY BAR (Ethan, 12 Oct, after seeing the jet: "impressive work with the jet, keep it up at that quality"): the phase 3 jet is the standard for how everything that is drawn must look (smooth shapes, detail, military paint). The helicopter, the big tank and the soldiers must match or beat it. Open `war/screens/` jet screenshots first and compare your own to them.
+- PERFORMANCE (R33): every new per-tick system logs its cost with PerfStats and stays inside the budgets of SPEC-12 (under 1 ms average each, scans every 10 or 20 ticks and staggered, meshes built once, particle and sound caps, nothing sent to players beyond 128 blocks). Read SPEC-12 "Rule for EVERY phase" before you write code.
+- ETHAN PLAYS WHILE WE BUILD (rule from 12 Oct 18:50, replaces the old "close the game before swapping the jar"): never close or kill his real game; never write to the real mods folder while it runs; install through `./build.sh --stage` plus the `war/install-when-closed.sh` watcher; the selftest game is muted, in the background, -Xmx2G, and waits while memory is critical. Checks, tests and screenshots are never shortened: no dip in quality.
 - Close the game before replacing the jar, never swap under a running game (PICK-UP.md). Test with the selftest, not by hand.
 - Run Minecraft one at a time (`~/bin/mac-heavy`), screen on (`caffeinate -dims`, `~/bin/keep-awake-for-builds`), game never grabs mouse or keyboard.
 - Spread any heavy loop over ticks (`Village.TASKS` pattern).
@@ -94,6 +100,7 @@ Counts built: city: 60 villagers, 40 swordsmen, 12 knights, 20+ golems, 12 canno
 9. SPEC-09 war feel: radio modes, artillery strike, radar, smoke and flares, siren and sounds, capture the flag, medals and scoreboard.
 10. SPEC-10 builders: the city and the base (block placement), buttons, spawns, helipads, howitzer pits, ballista towers, flag.
 11. SPEC-11 war manager: launch/stop, AI for every machine and unit, big tank and helicopter crews, paratroop drops, victory, FAIRNESS test, `/war`, scripted war test, install.
+12. SPEC-12 performance: profile the full war on the Mac, fix the top costs, heap and JVM flags, worker threads, thermal test.
 Then Astra hunt, one fix round, freeze.
 
 ## FAIRNESS (Ethan: "make it fair for the villagers")

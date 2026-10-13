@@ -25,12 +25,28 @@ public class WarMachinesClient implements ClientModInitializer {
     public static volatile long hudDrawnAt;
     public static volatile int hudColor;
 
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    private static void registerGear(net.minecraft.client.renderer.entity.LivingEntityRenderer renderer,
+                                     net.fabricmc.fabric.api.client.rendering.v1.LivingEntityRenderLayerRegistrationCallback.RegistrationHelper helper) {
+        helper.register(new PilotGearLayer(renderer));
+    }
+
     @Override
     public void onInitializeClient() {
         EntityRendererRegistry.register(ModEntities.TANK, ctx -> new MachineRenderer<>(ctx, MachineModel.tank(),
                 Identifier.fromNamespaceAndPath("warmachines", "textures/entity/tank.png"), 1.6f));
         EntityRendererRegistry.register(ModEntities.CAR, ctx -> new MachineRenderer<>(ctx, MachineModel.car(),
                 Identifier.fromNamespaceAndPath("warmachines", "textures/entity/car.png"), 1.1f));
+        EntityRendererRegistry.register(ModEntities.FIGHTER_JET, JetRenderer::new);
+        EntityRendererRegistry.register(ModEntities.ORDNANCE, OrdnanceRenderer::new);
+        // the pilot helmet's visor, oxygen mask and hose in 3D on every person (players, zombies, later the AI pilots)
+        net.fabricmc.fabric.api.client.rendering.v1.LivingEntityRenderLayerRegistrationCallback.EVENT.register((type, renderer, helper, ctx) -> {
+            if (renderer.getModel() instanceof net.minecraft.client.model.HumanoidModel<?>) registerGear(renderer, helper);
+        });
+        net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents.END_CLIENT_TICK.register(WarMachinesClient::endTick);
+        net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry.attachElementAfter(
+                net.fabricmc.fabric.api.client.rendering.v1.hud.VanillaHudElements.HOTBAR,
+                Identifier.fromNamespaceAndPath("warmachines", "jet"), WarMachinesClient::drawJet);
         reloadKey = net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper.registerKeyMapping(new KeyMapping(
                 "key.warmachines.reload", com.mojang.blaze3d.platform.InputConstants.Type.KEYBOARD,
                 com.mojang.blaze3d.platform.InputConstants.KEY_V, CATEGORY));
@@ -64,6 +80,90 @@ public class WarMachinesClient implements ClientModInitializer {
         hudDrawnAt = System.currentTimeMillis();
     }
 
+    /** The jet this player is flying (null if none). */
+    public static ethan.warmachines.entity.FighterJet pilotedJet(Minecraft mc) {
+        return mc != null && mc.player != null && mc.player.getVehicle() instanceof ethan.warmachines.entity.FighterJet j
+                && j.getControllingPassenger() == mc.player ? j : null;
+    }
+
+    /** The jet display's last text (self-test) and how many control messages were sent. */
+    public static volatile String jetHudText = "";
+    public static volatile long jetHudDrawnAt;
+    public static int jetControlSent, jetFireSent, jetMissileSent, jetBombSent;
+
+    /** End of every client tick: the jet pilot's game tells the server throttle, speed, bank, gear and crash damage. */
+    private static void endTick(Minecraft mc) {
+        var jet = pilotedJet(mc);
+        if (jet != null) {
+            float impact = jet.pendingImpact;
+            jet.pendingImpact = 0f;
+            ClientPlayNetworking.send(new ethan.warmachines.JetControlPayload(jet.throttle, (float) jet.spd, jet.roll, jet.gearWanted(),
+                    DoomClient.raw(mc.options.keyUse), impact));
+            jetControlSent++;
+        }
+        ethan.warmachines.PerfStats.CLIENT.endTick();
+    }
+
+    /** The flight display, left of the crosshair: speed, height, throttle (AB = afterburner), gun heat, warnings. */
+    private static void drawJet(net.minecraft.client.gui.GuiGraphicsExtractor g, net.minecraft.client.DeltaTracker delta) {
+        Minecraft mc = Minecraft.getInstance();
+        var jet = pilotedJet(mc);
+        if (jet == null) return;
+        var font = mc.font;
+        int kmh = Math.round((float) jet.spd * 72f);
+        int ground = mc.level.getHeight(net.minecraft.world.level.levelgen.Heightmap.Types.MOTION_BLOCKING, jet.getBlockX(), jet.getBlockZ());
+        int alt = Math.max(0, (int) Math.floor(jet.getY()) - ground);
+        float thr = jet.throttle;
+        float heat = jet.heatShown();
+        int over = jet.overheatShown();
+        boolean stall = !jet.onGround() && jet.spd < ethan.warmachines.entity.FighterJet.STALL;
+        boolean gearDown = jet.gear > 0.5f;
+        int x = g.guiWidth() / 2 - 150, y = g.guiHeight() / 2 - 34;
+        g.fill(x - 4, y - 4, x + 104, y + 90, 0x70000000);
+        int green = 0xFF8CFF8C;
+        g.text(font, "SPD " + kmh + " km/h", x, y, green, true);
+        g.text(font, "ALT " + alt + " m", x, y + 11, green, true);
+        g.text(font, "THR", x, y + 22, green, true);
+        int bx = x + 24, bw = 60;
+        g.fill(bx, y + 23, bx + bw, y + 29, 0xFF203020);
+        g.fill(bx, y + 23, bx + Math.round(bw * thr), y + 29, thr > 0.7f ? 0xFFFF9A1E : green);
+        g.fill(bx + Math.round(bw * 0.7f), y + 22, bx + Math.round(bw * 0.7f) + 1, y + 30, 0xFFFFFFFF);
+        if (thr > 0.7f) g.text(font, "AB", bx + bw + 4, y + 22, 0xFFFF9A1E, true);
+        g.text(font, "GUN", x, y + 33, green, true);
+        g.fill(bx, y + 34, bx + bw, y + 40, 0xFF203020);
+        int hc = over > 0 ? 0xFFFF4040 : heat > 0.66f ? 0xFFFF9A1E : green;
+        g.fill(bx, y + 34, bx + Math.round(bw * Math.min(1f, heat)), y + 40, hc);
+        String warn = "";
+        if (over > 0) warn = "OVERHEAT";
+        if (stall) warn = warn.isEmpty() ? "STALL" : warn + " STALL";
+        boolean blink = (mc.level.getGameTime() / 6) % 2 == 0;
+        if (!warn.isEmpty() && (blink || over > 0)) g.text(font, warn, x, y + 44, 0xFFFF4040, true);
+        if (gearDown) g.text(font, "GEAR DOWN", x, y + 55, 0xFFFFE070, true);
+        // missiles: 4 pips (lit = on the rail), a reload bar while the 4 come back; the bomb: an icon and its countdown
+        int msl = jet.missilesShown(), mr = jet.missileReloadShown(), bomb = jet.bombReloadShown();
+        g.text(font, "MSL", x, y + 66, green, true);
+        for (int i = 0; i < 4; i++) {
+            int px = bx + i * 9;
+            g.fill(px, y + 66, px + 7, y + 73, 0xFF203020);
+            if (i < msl) g.fill(px + 1, y + 67, px + 6, y + 72, green);
+        }
+        if (mr > 0) {
+            int rx = bx + 38, rw = 22;
+            g.fill(rx, y + 68, rx + rw, y + 72, 0xFF203020);
+            g.fill(rx, y + 68, rx + Math.round(rw * (1f - mr / (float) ethan.warmachines.entity.FighterJet.MISSILE_RELOAD)), y + 72, 0xFFFF9A1E);
+        }
+        int bc = bomb == 0 ? green : 0xFFFF9A1E;
+        g.fill(x + 1, y + 79, x + 15, y + 84, bc);          // the bomb icon: body
+        g.fill(x + 15, y + 78, x + 18, y + 85, bc);         // tail fins
+        g.fill(x - 1, y + 80, x + 1, y + 83, bc);           // nose
+        String bt = bomb == 0 ? "BOMB READY" : "BOMB " + (bomb + 19) / 20 + "s";
+        g.text(font, bt, x + 22, y + 78, bc, true);
+        jetHudText = "SPD " + kmh + " km/h | ALT " + alt + " m | THR " + Math.round(thr * 100) + "%" + (thr > 0.7f ? " AB" : "")
+                + " | GUN " + Math.round(Math.min(1f, heat) * 100) + "%" + (warn.isEmpty() ? "" : " | " + warn) + (gearDown ? " | GEAR DOWN" : "")
+                + " | MSL " + msl + (mr > 0 ? " RELOAD " + (mr + 19) / 20 + "s" : "") + " | " + bt;
+        jetHudDrawnAt = System.currentTimeMillis();
+    }
+
     /** Rocket requests sent (self-test). */
     public static int altSent;
 
@@ -74,7 +174,10 @@ public class WarMachinesClient implements ClientModInitializer {
 
     /** Which keys the game must not see (read by KeyMappingMixin): the attack key while driving a tank. */
     public static boolean hides(Minecraft mc, KeyMapping k) {
-        return mc != null && mc.options != null && k == mc.options.keyAttack && drivingTank(mc);
+        if (mc == null || mc.options == null) return false;
+        if (k == mc.options.keyAttack && drivingTank(mc)) return true;
+        // flying the jet: the use key is the trigger and F does nothing; the game sees neither
+        return (k == mc.options.keyUse || k == mc.options.keyAttack) && mc.gui.screen() == null && pilotedJet(mc) != null;
     }
 
     /** Called every tick from the game's key handling: holding the use key fires guns and the tank cannon. */
@@ -83,8 +186,10 @@ public class WarMachinesClient implements ClientModInitializer {
     public static void tick(Minecraft mc) {
         if (mc.player != null && mc.gui.screen() == null) {
             boolean jump = mc.options.keyJump.isDown();
-            if (jump && !jumpWas && mc.player.getVehicle() instanceof ethan.warmachines.entity.Machine)
+            if (jump && !jumpWas && mc.player.getVehicle() instanceof ethan.warmachines.entity.Machine
+                    && !(mc.player.getVehicle() instanceof ethan.warmachines.entity.FighterJet))   // in the jet Space is the bomb
                 ClientPlayNetworking.send(ethan.warmachines.ExitPayload.INSTANCE);   // Space gets you out (Shift too)
+            if (jump && !jumpWas && pilotedJet(mc) != null) { ClientPlayNetworking.send(ethan.warmachines.JetBombPayload.INSTANCE); jetBombSent++; }
             jumpWas = jump;
         }
         if (reloadKey != null) {
@@ -97,6 +202,14 @@ public class WarMachinesClient implements ClientModInitializer {
         if (drivingTank(mc)) {
             while (mc.options.keyAttack.consumeClick()) { /* eaten */ }
             if (DoomClient.raw(mc.options.keyAttack)) { ClientPlayNetworking.send(ethan.warmachines.AltFirePayload.INSTANCE); altSent++; }
+        }
+        // the jet: the use key fires the twin cannons; its clicks and F never reach the game
+        if (mc.gui.screen() == null && pilotedJet(mc) != null) {
+            while (mc.options.keyUse.consumeClick()) { /* eaten */ }
+            while (mc.options.keyAttack.consumeClick()) { /* eaten */ }
+            if (DoomClient.raw(mc.options.keyUse)) { ClientPlayNetworking.send(FirePayload.INSTANCE); jetFireSent++; }
+            if (DoomClient.raw(mc.options.keyAttack)) { ClientPlayNetworking.send(ethan.warmachines.AltFirePayload.INSTANCE); jetMissileSent++; }
+            return;
         }
         if (mc.player == null || mc.gui.screen() != null || !mc.options.keyUse.isDown()) return;
         var p = mc.player;

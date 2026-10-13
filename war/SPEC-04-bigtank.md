@@ -34,3 +34,6 @@ T-B5 SCREENSHOTS: outside (front 3/4, side, top), and FIRST PERSON FROM THE DRIV
 T-B6 Old tests pass.
 
 ## Done = checks pass, screenshots looked at, installed, report written.
+
+## LOOK (R32)
+The soldiers inside wear the combat helmet and vest; hull in camo paint with stencil numbers, flag and unit markings, stowed gear (jerrycans, tow cable, tarp roll) on the hull, smoke grenade launchers on the turret.

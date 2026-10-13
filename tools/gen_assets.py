@@ -44,11 +44,204 @@ entity("car", [
     (152, 158, (230, 30, 30), False),  # tail lights
 ])
 
+
+# ---------- fighter jet (war phase 3): 256x256, planar mapping, must agree with client/JetMesh.java ----------
+# top view u 0..96 / v 0..128 (x -5.2..5.2, z -7.6..7.6), bottom view u 96..192, right side v 128..192 (nose at u 256),
+# left side v 192..256 (nose at u 0), side height y 4.8 (v top) .. 0; colour patches at u 192..256, v 0..64.
+JX, JZ, JY = 5.2, 7.6, 4.8
+FONT3 = {  # 3x5 stencil letters
+ 'A': ["010", "101", "111", "101", "101"], 'B': ["110", "101", "110", "101", "110"], 'C': ["011", "100", "100", "100", "011"],
+ 'D': ["110", "101", "101", "101", "110"], 'E': ["111", "100", "110", "100", "111"], 'G': ["011", "100", "101", "101", "011"],
+ 'I': ["111", "010", "010", "010", "111"], 'K': ["101", "101", "110", "101", "101"], 'L': ["100", "100", "100", "100", "111"],
+ 'M': ["101", "111", "111", "101", "101"], 'N': ["101", "111", "111", "111", "101"], 'O': ["010", "101", "101", "101", "010"],
+ 'P': ["110", "101", "110", "100", "100"], 'R': ["110", "101", "110", "101", "101"], 'S': ["011", "100", "010", "001", "110"],
+ 'T': ["111", "010", "010", "010", "010"], 'U': ["101", "101", "101", "101", "111"], 'W': ["101", "101", "111", "111", "101"],
+ 'F': ["111", "100", "110", "100", "100"], 'H': ["101", "101", "111", "101", "101"], 'Y': ["101", "101", "010", "010", "010"],
+ '0': ["111", "101", "101", "101", "111"], '1': ["010", "110", "010", "010", "111"], '2': ["110", "001", "010", "100", "111"],
+ '3': ["110", "001", "010", "001", "110"], '4': ["101", "101", "111", "001", "001"], '5': ["111", "100", "110", "001", "110"],
+ '6': ["011", "100", "111", "101", "111"], '7': ["111", "001", "010", "010", "010"], '8': ["111", "101", "111", "101", "111"],
+ '9': ["111", "101", "111", "001", "110"], '-': ["000", "000", "111", "000", "000"], ' ': ["000"] * 5, '>': ["100", "010", "001", "010", "100"]}
+
+def jet_texture():
+    rr = random.Random(23)
+    img = Image.new("RGBA", (256, 256), (120, 130, 142, 255))
+    px = img.load()
+    LIGHT, DARK, BELLY = (128, 139, 152), (96, 107, 122), (158, 165, 172)
+    # camo blotches: soft-edged dark grey-blue shapes over the light grey-blue
+    def camo(u0, v0, u1, v1, seed):
+        r2 = random.Random(seed)
+        blobs = [(r2.uniform(u0, u1), r2.uniform(v0, v1), r2.uniform(7, 16), r2.uniform(5, 12)) for _ in range(int((u1 - u0) * (v1 - v0) / 520))]
+        for v in range(v0, v1):
+            for u in range(u0, u1):
+                d = min(((u - bu) / bw) ** 2 + ((v - bv) / bh) ** 2 for bu, bv, bw, bh in blobs)
+                t = 1.0 if d < 0.85 else (0.0 if d > 1.15 else (1.15 - d) / 0.3)
+                c = tuple(int(LIGHT[k] * (1 - t) + DARK[k] * t) for k in range(3))
+                n = rr.randint(-4, 4)
+                px[u, v] = (c[0] + n, c[1] + n, c[2] + n, 255)
+    camo(0, 0, 96, 128, 1)
+    camo(0, 128, 256, 256, 2)
+    for v in range(0, 128):           # belly: plain light grey
+        for u in range(96, 192):
+            n = rr.randint(-3, 3)
+            px[u, v] = (BELLY[0] + n, BELLY[1] + n, BELLY[2] + n, 255)
+    # sides: the belly colour below the chine line (y < 1.55), blended
+    for v in range(128, 256):
+        y = JY - ((v - 128) % 64 + 0.5) / 64 * JY
+        t = max(0.0, min(1.0, (1.62 - y) / 0.18))
+        if t > 0:
+            for u in range(256):
+                c = px[u, v]
+                px[u, v] = tuple(int(c[k] * (1 - t) + BELLY[k] * t) for k in range(3)) + (255,)
+    d = ImageDraw.Draw(img)
+    def top(x, z, bottom=False):   # mesh x, z -> top/bottom view pixel
+        return ((x + JX) / (2 * JX) * 96 + (96 if bottom else 0), (z + JZ) / (2 * JZ) * 128)
+    def side(z, y, right):         # mesh z, y -> side view pixel
+        u = (JZ - z) / (2 * JZ) * 256 if right else (z + JZ) / (2 * JZ) * 256
+        return (u, (JY - y) / JY * 64 + (128 if right else 192))
+    def darken(u, v, amt):
+        u, v = int(u), int(v)
+        if 0 <= u < 256 and 0 <= v < 256:
+            c = px[u, v]
+            px[u, v] = (max(0, c[0] - amt), max(0, c[1] - amt), max(0, c[2] - amt), 255)
+    # panel lines: run along the body (constant x on top, constant y on the sides) and across at frame stations
+    stations = [-6.6, -5.3, -4.8, -1.4, 0.2, 1.8, 3.4, 4.9, 6.1]
+    for bottom in (False, True):
+        for z in stations:
+            for x10 in range(-52, 53):
+                u, v = top(x10 / 10, z, bottom)
+                darken(u, v, 24)
+        for x in (-0.55, 0.55, -1.6, 1.6, -2.9, 2.9, -4.1, 4.1):
+            for z10 in range(-76, 76):
+                u, v = top(x, z10 / 10, bottom)
+                darken(u, v, 20)
+        for x in (-2.2, 2.2, -3.6, 3.6):   # flap and aileron hinge lines across the wings
+            pass
+        for side_ in (-1, 1):              # flaps / ailerons: lines parallel to the trailing edge
+            for t in range(0, 101):
+                x = side_ * (1.0 + 3.9 * t / 100)
+                z = 4.0 + 0.2 * t / 100
+                u, v = top(x, z - 0.5, bottom)
+                darken(u, v, 26)
+    for right in (True, False):
+        for z in stations:
+            for y10 in range(0, 48):
+                u, v = side(z, y10 / 10, right)
+                darken(u, v, 22)
+        for y in (2.25, 1.6, 1.25):
+            for z10 in range(-70, 70):
+                u, v = side(z10 / 10, y, right)
+                darken(u, v, 18)
+    # rivet dots along a few panel lines
+    for z in stations:
+        for x10 in range(-50, 51, 4):
+            u, v = top(x10 / 10, z + 0.12)
+            darken(u, v, 12)
+    # radome: a darker grey nose cone (filled as pixel rectangles, no gaps)
+    def fill_rect(p0, p1, col):
+        (u0, v0), (u1, v1) = p0, p1
+        for v in range(int(min(v0, v1)), int(max(v0, v1)) + 1):
+            for u in range(int(min(u0, u1)), int(max(u0, u1)) + 1):
+                if 0 <= u < 256 and 0 <= v < 256: px[u, v] = col
+    for right in (True, False):
+        fill_rect(side(-7.6, 2.6, right), side(-6.55, 1.0, right), (84, 90, 98, 255))
+    for bottom in (False, True):
+        fill_rect(top(-0.6, -7.6, bottom), top(0.6, -6.55, bottom), (84, 90, 98, 255))
+    # anti-glare panel in front of the windscreen
+    fill_rect(top(-0.42, -6.5), top(0.42, -4.85), (58, 62, 70, 255))
+    # roundels (subdued military): dark blue ring, light grey, red centre
+    def roundel(cu, cv, ru, rv):
+        for v in range(int(cv - rv - 1), int(cv + rv + 2)):
+            for u in range(int(cu - ru - 1), int(cu + ru + 2)):
+                r = (((u + 0.5 - cu) / ru) ** 2 + ((v + 0.5 - cv) / rv) ** 2) ** 0.5
+                if 0 <= u < 256 and 0 <= v < 256 and r <= 1:
+                    px[u, v] = (36, 50, 92, 255) if r > 0.7 else (196, 200, 204, 255) if r > 0.38 else (158, 34, 38, 255)
+    for x in (-3.3, 3.3):
+        cu, cv = top(x, 2.3)
+        roundel(cu, cv, 0.6 / (2 * JX) * 96, 0.6 / (2 * JZ) * 128)
+    for right in (True, False):
+        cu, cv = side(-0.9, 1.47, right)
+        roundel(cu, cv, 0.3 / (2 * JZ) * 256, 0.3 / JY * 64)
+    # stencils
+    def text3(u, v, s, col=(30, 32, 36), scale=1):
+        for i, ch in enumerate(s):
+            g = FONT3.get(ch, FONT3[' '])
+            for gy, row in enumerate(g):
+                for gx, bit in enumerate(row):
+                    if bit == '1':
+                        for sy in range(scale):
+                            for sx in range(scale):
+                                uu, vv = int(u + (i * 4 + gx) * scale + sx), int(v + gy * scale + sy)
+                                if 0 <= uu < 256 and 0 <= vv < 256: px[uu, vv] = col + (255,)
+    for right in (True, False):
+        # tail number on the fins (two digits big, unit letters small)
+        u, v = side(5.65 if right else 4.35, 3.55, right)
+        text3(u, v, "07", (24, 28, 36), 2)
+        u, v = side(5.9 if right else 4.1, 2.9, right)
+        text3(u, v, "WM", (30, 34, 40), 1)
+        # rescue arrow and danger stencils by the cockpit and the intake
+        u, v = side(-4.2 if right else -5.2, 2.2, right)
+        text3(u, v, "RESCUE", (150, 82, 52))
+        u, v = side(-2.45 if right else -3.0, 1.85, right)
+        text3(u, v, "DANGER", (150, 82, 52))
+        u, v = side(1.6 if right else 0.6, 2.1, right)
+        text3(u, v, "NO STEP", (34, 36, 40))
+    # walkway outlines by the wing roots (top), the "no step" areas beyond them
+    for x0 in (-2.0, 1.1):
+        (u0, v0), (u1, v1) = top(x0, -0.6), top(x0 + 0.9, 1.6)
+        for u in range(int(u0), int(u1) + 1):
+            for v in (int(v0), int(v1)):
+                px[u, v] = (44, 48, 54, 255)
+        for v in range(int(v0), int(v1) + 1):
+            for u in (int(u0), int(u1)):
+                px[u, v] = (44, 48, 54, 255)
+    # faint dirty exhaust stain toward the tail (sides, top and belly), streaking back
+    for v in range(256):
+        for u in range(256):
+            if u >= 192 and v < 128: continue
+            if v < 128:
+                z = (v + 0.5) / 128 * 2 * JZ - JZ
+            else:
+                uu = u + 0.5
+                z = JZ - uu / 256 * 2 * JZ if v < 192 else uu / 256 * 2 * JZ - JZ
+            if v >= 128 and JY - ((v - 128) % 64 + 0.5) / 64 * JY > 2.6: continue   # not up the fins
+            if z > 5.4:
+                t = min(1.0, (z - 5.4) / 1.6) * (0.55 + 0.25 * random.Random(u * 7 + 3).random())
+                c = px[u, v]
+                px[u, v] = (int(c[0] * (1 - 0.45 * t)), int(c[1] * (1 - 0.45 * t)), int(c[2] * (1 - 0.42 * t)), 255)
+    # colour patches
+    def patch(u0, v0, u1, v1, fn):
+        for v in range(v0, v1):
+            for u in range(u0, u1):
+                px[u, v] = fn((u - u0) / max(1, u1 - u0 - 1), (v - v0) / max(1, v1 - v0 - 1))
+    patch(192, 0, 208, 16, lambda s, t: (int(96 + 70 * (1 - t) * s), int(112 + 70 * (1 - t) * s), int(118 + 60 * (1 - t) * s), int(62 + 70 * (1 - t) * s)))  # clear glass, a streak of reflection
+    patch(208, 0, 224, 16, lambda s, t: (14, 15, 17, 255))                                                         # intake duct
+    patch(224, 0, 256, 32, lambda s, t: (int((112 + 36 * abs(((s * 8) % 2) - 1)) * (1 - 0.30 * t)), int((116 + 36 * abs(((s * 8) % 2) - 1)) * (1 - 0.30 * t)), int((122 + 36 * abs(((s * 8) % 2) - 1)) * (1 - 0.28 * t)), 255))  # titanium nozzle petals, heat-darkened toward the exit
+    patch(192, 16, 208, 32, lambda s, t: (int(34 + 20 * t), int(30 + 16 * t), int(28 + 12 * t), 255))               # soot
+    patch(208, 16, 224, 32, lambda s, t: (186, 188, 190, 255))                                                      # gear / lips
+    patch(192, 32, 208, 48, lambda s, t: (24, 24, 26, 255))                                                         # tyre
+    patch(208, 32, 224, 48, lambda s, t: (int(232 - 26 * t), int(232 - 26 * t), int(226 - 26 * t), 255))            # white helmet
+    patch(224, 32, 240, 48, lambda s, t: (int(70 + 90 * (1 - t) * s), int(52 + 64 * (1 - t) * s), int(18 + 14 * (1 - t)), 255))  # gold visor
+    patch(240, 32, 256, 48, lambda s, t: (64, 70, 58, 255))                                                         # oxygen mask
+    patch(192, 48, 208, 64, lambda s, t: (int(92 - 14 * t), int(100 - 14 * t), int(66 - 10 * t), 255))             # flight suit
+    patch(208, 48, 224, 64, lambda s, t: (52, 56, 62, 255))                                                         # canopy frame
+    patch(224, 48, 240, 64, lambda s, t: (112, 118, 124, 255))                                                      # rails, pylons
+    patch(240, 48, 256, 64, lambda s, t: (40, 40, 44, 255))                                                         # seat
+    # missiles and the bomb (u 192..256, v 64..96)
+    patch(192, 64, 208, 80, lambda s, t: (int(226 - 14 * abs(s - 0.5)), int(228 - 14 * abs(s - 0.5)), int(222 - 14 * abs(s - 0.5)), 255))  # missile body, off-white
+    patch(208, 64, 224, 80, lambda s, t: (206, 166, 38, 255))                                                       # warhead band, yellow
+    patch(224, 64, 240, 80, lambda s, t: (int(46 + 30 * (1 - t)), int(50 + 30 * (1 - t)), int(54 + 30 * (1 - t)), 255))  # seeker dome, dark glass
+    patch(240, 64, 256, 80, lambda s, t: (int(84 - 10 * abs(s - 0.5)), int(90 - 10 * abs(s - 0.5)), int(60 - 8 * abs(s - 0.5)), 255))  # bomb, olive drab
+    patch(192, 80, 208, 96, lambda s, t: (150, 152, 150, 255))                                                      # missile fins, light grey
+    patch(208, 80, 224, 96, lambda s, t: (int(150 + 60 * (1 - t)), int(150 + 60 * (1 - t)), int(150 + 60 * (1 - t)), 255))  # muzzle steel
+    img.save(os.path.join(A, "textures/entity", "jet.png"))
+jet_texture()
+
 # ---------- item icons (16x16 pixel art) ----------
 PAL = {'.': None, 'D': (34, 34, 40), 'G': (108, 114, 126), 'L': (160, 166, 178), 'K': (112, 72, 40),
        'k': (80, 50, 28), 'Y': (214, 170, 60), 'y': (150, 110, 30), 'R': (190, 40, 40), 'g': (82, 96, 50),
        'h': (60, 72, 36), 'B': (30, 30, 34), 'W': (230, 230, 235), 'O': (255, 150, 40),
-       'V': (14, 8, 24), 'P': (46, 24, 78), 'p': (78, 44, 120), 'N': (60, 255, 110), 'n': (20, 150, 60)}
+       'V': (14, 8, 24), 'P': (46, 24, 78), 'p': (78, 44, 120), 'N': (60, 255, 110), 'n': (20, 150, 60),
+       'J': (128, 140, 154), 'j': (88, 99, 114), 'c': (54, 80, 96), 'C': (150, 190, 205), 'F': (255, 160, 50), 'f': (255, 90, 30)}
 
 ART = {
  "pistol": [
@@ -273,6 +466,91 @@ ART = {
   "................",
   "................",
   "................"],
+ "pilot_helmet": [
+  "................",
+  "................",
+  ".....WWWWWW.....",
+  "....WWWWWWWW....",
+  "...WWWWWWWWWW...",
+  "...WWWWWWWWWW...",
+  "...WYYYYYYYYW...",
+  "...WYYyyyyYYW...",
+  "...LWYYYYYYWL...",
+  "...LWWhhhhWWL...",
+  "....WhhhhhhW....",
+  ".....hhGGhh.....",
+  "......hhhhD.....",
+  ".........DD.....",
+  "..........D.....",
+  "................"],
+ "flight_suit": [
+  "................",
+  "................",
+  "...hhhh..hhhh...",
+  "..hgggghhggggh..",
+  ".hggDgggggDgggh.",
+  ".hgggDgggDggggh.",
+  ".hgRggDgDggggGh.",
+  ".hgggggDgggggGh.",
+  ".hhgggDgDgggghh.",
+  "..hggDgggDgggh..",
+  "..hgDDDDDDDDgh..",
+  "..hggggYggggggh.",
+  "..hgggggggggggh.",
+  "..hhhhhhhhhhhh..",
+  "................",
+  "................"],
+ "flight_suit_legs": [
+  "................",
+  "................",
+  "....hhhhhhhh....",
+  "....hDDDDDDh....",
+  "....hgggggggh...",
+  "....hghhhghh....",
+  "....hgg.hhgg....",
+  "....hgh..hgh....",
+  "....hgh..hgh....",
+  "....hgD..hgD....",
+  "....hgh..hgh....",
+  "....hgh..hgh....",
+  "....hgh..hgh....",
+  "....hhh..hhh....",
+  "................",
+  "................"],
+ "flight_boots": [
+  "................",
+  "................",
+  "................",
+  "................",
+  "................",
+  "...BBB....BBB...",
+  "...BGB....BGB...",
+  "...BBB....BBB...",
+  "...BBB....BBB...",
+  "...BBB....BBB...",
+  "...BBBB...BBBB..",
+  "..BBBBBB.BBBBBB.",
+  "..DDDDDD.DDDDDD.",
+  "................",
+  "................",
+  "................"],
+ "fighter_jet": [
+  "................",
+  "................",
+  "..j.............",
+  "..jj............",
+  "..jJj...........",
+  "..jJJj....cc....",
+  "..jJJJj..cCCc...",
+  "fFjJJJJJJJJJJJj.",
+  "fFjJJJjjjJJJJJJj",
+  "..jjJJJJJJJJjj..",
+  "....jjjjjjjj....",
+  ".....jJJJj......",
+  "......jj........",
+  "................",
+  "................",
+  "................"],
 }
 for name, rows in ART.items():
     img = Image.new("RGBA", (16, 16), (0, 0, 0, 0))
@@ -294,8 +572,10 @@ json.dump({
     "item.warmachines.bullet": "Bullet", "item.warmachines.tank_shell": "Tank Shell",
     "item.warmachines.mask_of_doom": "Mask of Doom", "item.warmachines.doom_helmet": "Doom Helmet", "item.warmachines.doom_chestplate": "Doom Chestplate",
     "item.warmachines.doom_leggings": "Doom Leggings", "item.warmachines.doom_boots": "Doom Boots",
-    "item.warmachines.tank": "Tank", "item.warmachines.car": "Car",
-    "entity.warmachines.tank": "Tank", "entity.warmachines.car": "Car",
+    "item.warmachines.tank": "Tank", "item.warmachines.car": "Car", "item.warmachines.fighter_jet": "Fighter Jet",
+    "item.warmachines.pilot_helmet": "Pilot Helmet", "item.warmachines.flight_suit": "Flight Suit",
+    "item.warmachines.flight_suit_legs": "Flight Suit Trousers", "item.warmachines.flight_boots": "Flight Boots",
+    "entity.warmachines.tank": "Tank", "entity.warmachines.car": "Car", "entity.warmachines.fighter_jet": "Fighter Jet", "entity.warmachines.ordnance": "Jet Missile",
     "key.warmachines.reload": "Reload gun", "key.category.warmachines.war_machines": "War Machines",
 }, open(os.path.join(A, "lang/en_us.json"), "w"), indent=1)
 
@@ -314,6 +594,7 @@ recipe("ak", [I, I, I, I, I, S, "#minecraft:planks", G, G], "ak")
 recipe("machine_gun", ["minecraft:iron_block", "minecraft:iron_block", I, I, I, RS, G, G, S], "machine_gun")
 recipe("tank", ["minecraft:iron_block"] * 5 + ["minecraft:tnt", "minecraft:tnt", "minecraft:furnace", "minecraft:minecart"], "tank")
 recipe("car", [I] * 5 + ["minecraft:redstone_block", "minecraft:black_wool", "minecraft:black_wool", "minecraft:glass_pane"], "car")
+recipe("fighter_jet", ["minecraft:iron_block"] * 4 + ["minecraft:glass_pane", "minecraft:redstone_block", "minecraft:blaze_rod", "minecraft:blaze_rod", "minecraft:firework_rocket"], "fighter_jet")
 recipe("mask_of_doom", ["minecraft:nether_star", "minecraft:obsidian", "minecraft:obsidian", "minecraft:emerald_block", "minecraft:wither_skeleton_skull"], "mask_of_doom")
 
 # ---------- doom armour on the player: the vanilla iron armour layers recoloured black-purple with green glow ----------
@@ -360,4 +641,85 @@ for layer in ["humanoid", "humanoid_leggings"]:
     out.save(os.path.join(A, "textures/entity/equipment", layer, "doom.png"))
 json.dump({"layers": {"humanoid": [{"texture": "warmachines:doom"}], "humanoid_leggings": [{"texture": "warmachines:doom"}]}},
           open(os.path.join(A, "equipment", "doom.json"), "w"), indent=1)
+# ---------- the fighter pilot's gear on a person (war spec 03, 12 Oct): flight helmet with tinted visor and oxygen mask,
+# olive flight suit with harness, patches and the mask hose, G-suit trousers with hoses, black flight boots ----------
+def pilot_layers():
+    rr = random.Random(23)
+    def jit(c, n=6):
+        d = rr.randint(-n, n)
+        return tuple(max(0, min(255, v + d)) for v in c[:3]) + (255,)
+    OLIVE, OLIVE_D, STRAP, HOSE, STEEL = (96, 104, 66), (70, 78, 46), (40, 42, 38), (52, 56, 50), (150, 156, 164)
+    for layer in ["humanoid", "humanoid_leggings"]:
+        src = Image.open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "vanilla", "iron_" + layer + ".png")).convert("RGBA")
+        out = Image.new("RGBA", src.size, (0, 0, 0, 0))
+        sp, op = src.load(), out.load()
+        if layer == "humanoid":
+            # helmet shell over the whole head: white with a grey seam
+            for y in range(0, 16):
+                for x in range(0, 32):
+                    op[x, y] = jit((226, 228, 222))
+            for x in range(8, 16):
+                op[x, 4] = jit((170, 172, 168))                       # seam on the top
+            # front face u8..16 v8..16: brow, gold tinted visor, oxygen mask, cheeks
+            for x in range(9, 15):
+                for y in range(9, 12):
+                    op[x, y] = jit((196, 150, 46) if y == 9 else (150, 108, 30), 4)
+            for x in range(10, 14):
+                for y in range(12, 16):
+                    op[x, y] = jit((66, 74, 52))
+            op[11, 14] = op[12, 14] = jit((120, 126, 134), 3)        # valve
+            # bayonet fittings: right side face u0..8 (front edge u7), left side face u16..24 (front edge u16)
+            for (x, y) in [(6, 12), (7, 12), (6, 13), (16, 12), (17, 12), (17, 13)]:
+                op[x, y] = jit(STEEL, 3)
+            # flight suit top: body u16..40 v16..32, right arm u40..56 v16..32 (mirrored for the left)
+            for y in range(16, 32):
+                for x in range(16, 56):
+                    op[x, y] = jit(OLIVE)
+            for y in range(20, 32):                                    # harness straps down the chest and the back
+                for x in (21, 26, 34, 37):
+                    op[x, y] = jit(STRAP, 3)
+            for x in range(20, 28):
+                op[x, 28] = jit(STRAP, 3)                              # lap belt
+            op[23, 28] = op[24, 28] = jit((186, 188, 190), 3)          # buckle
+            for (x, y) in [(20, 20), (21, 21), (21, 22), (22, 23), (22, 24)]:
+                op[x, y] = jit(HOSE, 3)                               # the mask hose down to the connector
+            op[22, 25] = op[23, 25] = jit(STEEL, 3)
+            for x in range(25, 28):
+                op[x, 21] = jit((214, 210, 196), 3)                    # name tag
+            for (x, y, c) in [(45, 21, (180, 40, 40)), (46, 21, (230, 230, 230)), (47, 21, (40, 60, 150)),
+                              (45, 22, (180, 40, 40)), (46, 22, (230, 230, 230)), (47, 22, (40, 60, 150))]:
+                op[x, y] = jit(c, 3)                                   # shoulder flag patch
+            for y in range(29, 32):
+                for x in range(40, 56):
+                    op[x, y] = jit((58, 52, 44))                        # flight gloves
+            # flight boots: lower legs u0..16 v26..32, black leather, laces, thick soles
+            for y in range(26, 32):
+                for x in range(0, 16):
+                    op[x, y] = jit((30, 30, 32) if y < 31 else (18, 18, 18), 3)
+            for x in range(4, 16):
+                op[x, 20 + 6] = jit((44, 44, 46), 3)
+            for (x, y) in [(5, 27), (6, 28), (5, 29)]:
+                op[x, y] = jit((120, 120, 120), 3)                     # laces
+            for x in range(8, 12):
+                for y in range(16, 20):
+                    op[x, y] = jit((18, 18, 18), 2)                    # soles (bottom face of the leg)
+        else:
+            for y in range(16, 32):
+                for x in range(0, 40):
+                    if sp[x, y][3] or x < 16:
+                        op[x, y] = jit(OLIVE)
+            for y in range(19, 31):                                     # G-suit: darker bladder panels and a hose down each leg
+                op[1, y] = op[2, y] = jit(OLIVE_D, 4)
+                op[5, y] = jit(OLIVE_D, 4)
+                op[0, y] = jit(HOSE, 3)
+            for y in range(22, 25):                                     # thigh pockets
+                for x in range(4, 8):
+                    op[x, y] = jit((82, 90, 56))
+            for x in range(16, 40):
+                if sp[x, 20][3] or sp[x, 26][3]:
+                    op[x, 26 if sp[x, 26][3] else 20] = jit(STRAP, 3)  # belt
+        out.save(os.path.join(A, "textures/entity/equipment", layer, "pilot.png"))
+    json.dump({"layers": {"humanoid": [{"texture": "warmachines:pilot"}], "humanoid_leggings": [{"texture": "warmachines:pilot"}]}},
+              open(os.path.join(A, "equipment", "pilot.json"), "w"), indent=1)
+pilot_layers()
 print("assets generated")

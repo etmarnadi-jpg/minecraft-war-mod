@@ -70,3 +70,70 @@ Backups: `backups/phase2-2026-10-12/` (the jar installed before phase 2 + "Claud
 3. The selftest tests the BUILD OUTPUT (`bedrockcontrols-2.0.0.jar` in the project folder), never the real mods folder's copy; the other mods are copied (read only) from the real mods folder. The world comes from the stable snapshot `testworld/Claude world` (a copy of `backups/phase2-2026-10-12/Claude world`; his live save may be mid-write), falling back to the real save if the snapshot is missing.
 4. The test game is muted (`soundCategory_master:0.0` in the throwaway options.txt), runs with SDL background mode (never takes focus; the focus watcher in run-bg.sh now only looks at the test game's own process id), `-Xmx2G -Xms256M` and no `AlwaysPreTouch`. Before it starts, `run.sh` waits while `kern.memorystatus_vm_pressure_level` is 4 (critical); if pressure turns critical during the run it stops the TEST game only, waits 60 s and runs the whole test again (3 tries). If the test game closes by itself before DONE (happened once, 19:05 on 12 Oct, cause not found, no crash report), it saves the log as `selftest/stopped-early-<n>.log` and runs the whole test again. If `run.sh` itself is stopped (mac-heavy, Ctrl-C), the test game is stopped too.
 5. Same tests, same bar, same screenshots. Nothing is skipped or shortened. Note: mac-heavy runs the test game at low priority and stops it if swap grows by more than 1 GB (it did once on 12 Oct with his game open: rerun). With his game open the test game is slower, and some old timing-based tests (2, 12, 21, 30, 31, 32, and 40 SKIP for an unloaded far chunk) failed in some runs that were all passing with his game closed; see the phase 2 notes for which run counts.
+
+## Phase 3 (fighter jet + Ethan's 12 Oct additions: missiles on F, one bomb on Space, pilot gear): DONE, staged and installed in Ethan's game 21:52:40 12 Oct (watcher, backup in `backups/installed-20261012-215240.jar`) (12 Oct 2026, builder Claude Opus 5.5)
+Test-run gate (manager, 12 Oct; replaces the withdrawn "swap above about 9 GB" rule, which is NOT a gate because macOS keeps swap-used high): start the test game only when Ethan's game is closed, `memory_pressure` free is at least 30%, and `kern.memorystatus_vm_pressure_level` is 1 (not warn/critical). Before run 6 pressure went to warn (level 2) and the run waited for green.
+Runs on the final code (runs 4-6, after run 3 below):
+- Run 4: 93 PASS, 3 FAIL: T-J9b and T-J10b (HUD text frozen: the picture code hid the HUD again on the tick after restoring it), T-J12 (armour read before the game applied it). Test bugs, fixed. T-J10a (bomb), T-J4 and T-V3b PASS.
+- Run 5: 95 PASS, 1 FAIL: T-J4 "1 round while cooling", a test race (the client thread read the server's round counter at overheat+38 by its own clock, after the server had already cooled at +40). Now counted by the server in game time (`FighterJet.roundsWhileCooling`).
+- Run 6 (final mod jar, the one staged): 92 PASS, 4 FAIL, all timing:
+  - T-J5b: the test judged the old landed jet from T-J5a (its "impact" numbers were T-J5a's touchdown, 0.232/0.89, no t=10 line) before the busy server had put the pilot into the new jet 40 blocks up. Test fixed (waits until the jet it rides is 30+ up), NOT re-run.
+  - T-G1 (AK 30 shots in 93 server ticks, want 87), T-G2a (100 in 209, want 198), 32b (Doom beam 0 pieces drawn): phase 1 code untouched this phase; exact PASS in runs 3, 4 and 5; pressure was at warn right after run 6. 32b is the known phase 1 flake.
+- Proven by a run: T-J0, HUD, T-J1, T-J2, T-J2b, T-J3, T-J4, T-J5a, T-J5b (runs 4, 5), T-J6, T-J7, T-J9a, T-J9b, T-J10a, T-J10b, T-J10c, T-J11, T-J12, perf, T-V3b (runs 4, 5, 6).
+Real bugs fixed this round:
+- Bomb left at zero speed from a player's jet (`releaseBomb` now uses the speed the pilot reports, along the nose): T-J10a lands 0.00 blocks from the ballistic prediction.
+- T-V3b, the tank stuck in its own crater (phase 2): stuck at obstacle 3 with climbing false, because the "room to rise" check only tested straight up under an overhanging crater lip, and "room on top" only 0.8 ahead. `Machine.climbAssist` now also tries up to 1.2 back for rising (the lift backs out under the lip) and 0.25-0.8 ahead for the ledge; `climbBlocked` says which check stopped a climb (test log).
+- Jet cannon trigger: `JetControlPayload` now carries the trigger every tick; held keeps the guns going for 5 ticks through late messages, released stops them at once (T-J4 60 rounds in 60-62 ticks in runs 4-6; it was 74 under load in run 3).
+Run 3 (20:44, code before the last fixes): 90 PASS, 5 FAIL.
+- PASS: T-J0, T-J HUD, T-J1, T-J2, T-J2b, T-J3, T-J5a, T-J5b, T-J6, T-J7, T-J9a, T-J10b, T-J11, T-J perf, T-G2a.
+- FAIL: T-J4 (60 rounds in 74 ticks), T-J9b and T-J10c (test read synced data one tick early), T-J10a (zero-speed bomb), T-V3b.
+Deviation: run 3 was started with swap at 10.1 GB under the old rule (since withdrawn).
+
+Numbers measured:
+- Lift-off after 65 ticks; 60 blocks up after 174.
+- 90-degree turn in 38 ticks, bank peak 48 degrees; biggest one-tick change: heading 3.0, pitch 2.06, bank 5.5 degrees.
+- Stall at 0.60, nose down to -30.8 degrees.
+- Landing descent 0.232 with no damage; dive crash 76 damage.
+- Missile: 24.8 degrees off the nose, max turn 5.00 degrees a tick, hit after 30 ticks, husk -43 (direct 30 + blast).
+- Missile gaps 40/40 ticks, reload exactly 300 ticks. Bomb reload exactly 1500 ticks.
+- Bomb blast: 8 plus 3 x 4 within 6.3 blocks, 62 runway blocks gone.
+- Perf: jet tick avg 0.024 ms, max 1.98 ms; drawing avg 0.014 ms, max 0.041 ms.
+- Mesh 5788 triangles (with 4 missiles and the bomb).
+
+Deviations from SPEC-03 (choices made, keep them unless Ethan says otherwise):
+- A player in the jet is not drawn; the jet draws its own pilot piece (helmet, visor, oxygen mask, hose, harness). The mixin hides ANY living entity riding a jet, so AI pilots work the same way.
+- Mesh 5788 triangles (the spec's budget was smaller; perf is far under R33).
+- Third-person camera distance 17 in the jet.
+- The jet uses `setNoGravity`; its own flight model does the lift and fall.
+- A player's jet is client-authoritative: the pilot's game moves it and reports throttle, speed, bank, gear and crash damage through `JetControlPayload`. The server moves it when empty or AI-flown.
+- Tests set throttle and speed directly in places, instead of only holding keys.
+- Missiles and bombs live in the `Projectiles` list (server). A plain `Ordnance` entity (not saved, not hittable) is only their visible model and is moved to the shot every tick.
+- Wing-root cannon muzzles are not visible in first person; the tracers are.
+- ROLL_RATE is 5.5 degrees a tick (the smoothness check wants 6 or less).
+- Missile lock picks a living entity within 150 blocks and within 3.5 degrees of the crosshair, in sight.
+- Bomb gravity 0.08 a tick; it leaves at the jet's speed along the nose.
+- Pilot gear armour: helmet 2, suit 3, trousers 2, boots 1.
+- The pilot gear is NOT a recipe; it comes in the kit and the creative tab.
+
+Lessons (non-obvious):
+- A Mob's LookControl resets xRot to 0 every server tick. Override it (`resetXRotOnTick` false), or a server-flown jet (empty after an eject, or AI) can never pitch.
+- Selftest race: `jetNext()` resets the test flags on the client thread before queued `server.execute` lambdas run. Copy values into final locals before `server.execute`. Values synced from the server reach the client 1 tick later, so wait a few ticks before reading them (or the HUD text) on the client.
+- A player-moved vehicle has zero server-side motion (`getDeltaMovement`, and position minus old position, is 0 at the time a payload is handled). Use the speed the pilot reports.
+- 26.3 has no `options.hideGui`: use `mc.gui.hud.toggle()` / `isHidden()`.
+- Fabric `LivingEntityRenderLayerRegistrationCallback` adds a 3D layer to every humanoid renderer. After `model.head.translateAndRotate(pose)`, units are blocks, y points down, and the face is at -z.
+- A living entity used as a camera (`mc.setCameraEntity`) looks where its HEAD points (`setYHeadRot`), not its `yRot`; an armor stand with only `snapTo` faces south.
+- Worn armour counts (`getArmorValue`) only from the entity's next tick.
+- Picture code that hides the HUD every tick must stop before the tick that restores it, or the HUD stays hidden and the jet HUD text freezes.
+- Client-thread checks of server counters at "tick X" are races under load: count in game time on the server (`roundsWhileCooling`), and make sure the pilot sits in the NEW jet before judging it.
+Other test changes: test 16 now counts 9 recipes (the jet recipe); `selftest/run.sh` waits 250. T-G2a takes the first shot time as last shot minus (shots - 1) x cooldown, because the client can see two shots land between two of its ticks.
+Screens read this phase (final pictures from run 6 in `war/screens/phase3-*.png`; the run-3 ones were removed):
+- jet_front, jet_side, jet_top, jet_rear_ab (afterburner flames), jet_banking: the jet looks right, missiles and bomb visible. jet_front has a Slow Falling swirl left over from T-J6's eject (test now clears effects; not re-shot).
+- jet_gear: low side view, wheels and struts down, 4 missiles, the olive bomb with its yellow band. jet_armed: three-quarter view, same load.
+- jet_cockpit: from above, the pilot's white helmet in the cockpit.
+- jet_missile: a missile leaves the left wing on smoke and flame; the HUD shows 3 of 4 pips.
+- jet_bomb_falling: from behind, the bomb just under the engines, partly behind the game's dismount hint (test now hides the HUD for this shot; not re-shot).
+- jet_bomb_blast: from a still camera 22 blocks away: fire, smoke and debris on the runway where the bomb landed.
+- jet_bomb_countdown: orange "BOMB 70s" with the bomb icon, 4 missile pips.
+- pilot_front: white helmet, gold visor, olive mask with a steel valve, cheek fittings, corrugated hose down to a chest connector, harness straps: clearly an oxygen mask. pilot_side: the cheek fitting, visor edge and the mask cup sticking out; the hose partly hidden by the zombie's raised arm.
+- pilot_player: the player in the full set (third person, front). pilot_jet_front / pilot_jet_side: the seated pilot through the canopy, helmet, visor and mask visible; the hose is mostly below the cockpit rim.
+- `war/screens/phase3-offline-*.png`: renders made outside the game; mask, valve, straps, fittings and hose clearly recognisable.

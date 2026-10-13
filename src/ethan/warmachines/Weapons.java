@@ -74,13 +74,17 @@ public final class Weapons {
             tank.fireCannon(p);
             return;
         }
+        if (p.getVehicle() instanceof ethan.warmachines.entity.FighterJet jet) {
+            if (jet.getControllingPassenger() == p) jet.triggerHeld(p);   // the twin cannons; no hand guns from the cockpit
+            return;
+        }
         TRIGGER.put(p.getUUID(), p.level().getGameTime());
         tryFire(p);
     }
 
     /** Fires the gun in hand if it is ready and has a round. */
     private static void tryFire(ServerPlayer p) {
-        if (p.isSpectator() || !p.isAlive() || p.getVehicle() instanceof Tank) return;
+        if (p.isSpectator() || !p.isAlive() || p.getVehicle() instanceof Tank || p.getVehicle() instanceof ethan.warmachines.entity.FighterJet) return;
         GunItem gun = gunOf(p.getMainHandItem());
         if (gun == null) return;   // includes the old rocket launcher: rockets are only on tanks now
         long now = p.level().getGameTime();

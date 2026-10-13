@@ -30,5 +30,16 @@ public final class ModEntities {
                     .clientTrackingRange(12)
                     .build(key("car")));
 
+    public static final EntityType<ethan.warmachines.entity.FighterJet> FIGHTER_JET = Registry.register(BuiltInRegistries.ENTITY_TYPE, key("fighter_jet"),
+            EntityType.Builder.<ethan.warmachines.entity.FighterJet>of(ethan.warmachines.entity.FighterJet::new, MobCategory.MISC)
+                    .sized(2.4f, 1.6f).clientTrackingRange(16).updateInterval(1).fireImmune()
+                    .build(key("fighter_jet")));
+
+    /** A jet missile or bomb in flight (the model only; Projectiles flies it). */
+    public static final EntityType<ethan.warmachines.entity.Ordnance> ORDNANCE = Registry.register(BuiltInRegistries.ENTITY_TYPE, key("ordnance"),
+            EntityType.Builder.<ethan.warmachines.entity.Ordnance>of(ethan.warmachines.entity.Ordnance::new, MobCategory.MISC)
+                    .sized(0.4f, 0.4f).clientTrackingRange(16).updateInterval(1).noSave().fireImmune()
+                    .build(key("ordnance")));
+
     public static void init() {}
 }

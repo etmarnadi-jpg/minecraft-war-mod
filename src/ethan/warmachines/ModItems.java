@@ -46,6 +46,9 @@ public final class ModItems {
     public static final Item CAR = reg("car", new VehicleItem(new Item.Properties().setId(key("car")).stacksTo(1),
             () -> ModEntities.CAR));
 
+    public static final Item FIGHTER_JET = reg("fighter_jet", new VehicleItem(new Item.Properties().setId(key("fighter_jet")).stacksTo(1),
+            () -> ModEntities.FIGHTER_JET));
+
     // ---- Mask of Doom and the armour it conjures ----
     private static final ResourceKey<net.minecraft.world.item.equipment.EquipmentAsset> DOOM_ASSET = ResourceKey.create(
             net.minecraft.world.item.equipment.EquipmentAssets.ROOT_ID, Identifier.fromNamespaceAndPath("warmachines", "doom"));
@@ -62,6 +65,28 @@ public final class ModItems {
     public static final Item DOOM_CHESTPLATE = reg("doom_chestplate", new Item(armour("doom_chestplate", net.minecraft.world.entity.EquipmentSlot.CHEST)));
     public static final Item DOOM_LEGGINGS = reg("doom_leggings", new Item(armour("doom_leggings", net.minecraft.world.entity.EquipmentSlot.LEGS)));
     public static final Item DOOM_BOOTS = reg("doom_boots", new Item(armour("doom_boots", net.minecraft.world.entity.EquipmentSlot.FEET)));
+
+    // ---- the fighter pilot's gear (war spec 03, added 12 Oct): flight helmet with visor, oxygen mask and hose, and the flight suit ----
+    private static final ResourceKey<net.minecraft.world.item.equipment.EquipmentAsset> PILOT_ASSET = ResourceKey.create(
+            net.minecraft.world.item.equipment.EquipmentAssets.ROOT_ID, Identifier.fromNamespaceAndPath("warmachines", "pilot"));
+
+    private static Item.Properties pilotGear(String name, net.minecraft.world.entity.EquipmentSlot slot, double armour) {
+        var mods = net.minecraft.world.item.component.ItemAttributeModifiers.builder()
+                .add(net.minecraft.world.entity.ai.attributes.Attributes.ARMOR,
+                        new net.minecraft.world.entity.ai.attributes.AttributeModifier(Identifier.fromNamespaceAndPath("warmachines", "armor." + name), armour,
+                                net.minecraft.world.entity.ai.attributes.AttributeModifier.Operation.ADD_VALUE),
+                        net.minecraft.world.entity.EquipmentSlotGroup.bySlot(slot))
+                .build();
+        return new Item.Properties().setId(key(name)).stacksTo(1)
+                .component(net.minecraft.core.component.DataComponents.EQUIPPABLE,
+                        net.minecraft.world.item.equipment.Equippable.builder(slot).setAsset(PILOT_ASSET).build())
+                .component(net.minecraft.core.component.DataComponents.ATTRIBUTE_MODIFIERS, mods);
+    }
+
+    public static final Item PILOT_HELMET = reg("pilot_helmet", new Item(pilotGear("pilot_helmet", net.minecraft.world.entity.EquipmentSlot.HEAD, 2)));
+    public static final Item FLIGHT_SUIT = reg("flight_suit", new Item(pilotGear("flight_suit", net.minecraft.world.entity.EquipmentSlot.CHEST, 3)));
+    public static final Item FLIGHT_SUIT_LEGS = reg("flight_suit_legs", new Item(pilotGear("flight_suit_legs", net.minecraft.world.entity.EquipmentSlot.LEGS, 2)));
+    public static final Item FLIGHT_BOOTS = reg("flight_boots", new Item(pilotGear("flight_boots", net.minecraft.world.entity.EquipmentSlot.FEET, 1)));
 
     public static void init() {}
 }

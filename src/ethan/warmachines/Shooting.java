@@ -258,6 +258,74 @@ public final class Shooting {
         return hit ? impact : null;
     }
 
+    /** Jet cannon rounds fired and how many hit an entity (self-test). Not counted in shotsFired (that is the hand guns). */
+    public static int cannonRounds, cannonHits;
+
+    /** Particles only for players within 128 blocks of the point (SPEC-12: nothing sent further). */
+    private static <T extends net.minecraft.core.particles.ParticleOptions> void near(ServerLevel l, T p, double x, double y, double z,
+                                                                                      int n, double dx, double dy, double dz, double sp) {
+        for (ServerPlayer pl : l.players())
+            if (pl.distanceToSqr(x, y, z) < 128.0 * 128.0) l.sendParticles(pl, p, true, false, x, y, z, n, dx, dy, dz, sp);
+    }
+
+    /**
+     * One fighter jet cannon round (SPEC-03): instant hit, the damage counts as a bullet (vehicles scale it as bullets), a
+     * spark and a puff where it lands, nothing broken, no explosion, no crater. Orange tracer every round for the first
+     * 80 blocks, the rest of the way only when longTracer (the jet passes it every third round). Returns the impact or null.
+     */
+    public static Vec3 cannonRound(LivingEntity shooter, Vec3 from, Vec3 dir, double range, float spreadDeg, float damage, boolean longTracer) {
+        ServerLevel level = (ServerLevel) shooter.level();
+        cannonRounds++;
+        var rnd = shooter.getRandom();
+        if (spreadDeg > 0) {
+            double s = Math.tan(Math.toRadians(spreadDeg));
+            Vec3 up = Math.abs(dir.y) > 0.95 ? new Vec3(1, 0, 0) : new Vec3(0, 1, 0);
+            Vec3 right = dir.cross(up).normalize();
+            Vec3 realUp = right.cross(dir).normalize();
+            dir = dir.add(right.scale((rnd.nextDouble() - 0.5) * 2 * s)).add(realUp.scale((rnd.nextDouble() - 0.5) * 2 * s)).normalize();
+        }
+        Vec3 to = from.add(dir.scale(range));
+        Entity ignore = shooter.getRootVehicle();
+        BlockHitResult blockHit = level.clip(new ClipContext(from, to, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, shooter));
+        Vec3 end = blockHit.getType() == HitResult.Type.MISS ? to : blockHit.getLocation();
+        AABB box = new AABB(from, end).inflate(1.0);
+        EntityHitResult entityHit = ProjectileUtil.getEntityHitResult(level, shooter, from, end, box,
+                e -> !e.isSpectator() && e.isPickable() && e != shooter && e != ignore && !e.isPassengerOfSameVehicle(shooter), 0.3f);
+        Vec3 impact = end;
+        boolean hit = blockHit.getType() != HitResult.Type.MISS;
+        if (entityHit != null) {
+            impact = entityHit.getLocation();
+            hit = true;
+            Entity target = entityHit.getEntity();
+            if (target instanceof LivingEntity || target.isAttackable()) {
+                if (target instanceof LivingEntity le) le.damageCooldownTime = 0;   // 20 rounds a second: every round counts
+                DamageSource src = shooter instanceof net.minecraft.world.entity.player.Player pl
+                        ? level.damageSources().playerAttack(pl) : level.damageSources().mobAttack(shooter);
+                SHOOTING = true;
+                try { target.hurtServer(level, src, damage); } finally { SHOOTING = false; }
+                cannonHits++;
+            }
+        }
+        double len = from.distanceTo(impact);
+        near(level, ParticleTypes.FLAME, from.x, from.y, from.z, 1, 0.04, 0.04, 0.04, 0.01);
+        for (double d = 3.0; d < len; d += 6.0) {
+            if (d > 80 && !longTracer) break;
+            Vec3 p = from.add(dir.scale(d));
+            near(level, TRACER, p.x, p.y, p.z, 1, 0.0, 0.0, 0.0, 0.0);
+        }
+        if (hit) {
+            near(level, ParticleTypes.ELECTRIC_SPARK, impact.x, impact.y, impact.z, 1, 0.08, 0.08, 0.08, 0.06);
+            near(level, ParticleTypes.SMOKE, impact.x, impact.y, impact.z, 1, 0.05, 0.05, 0.05, 0.01);
+            if (entityHit == null) {
+                var st = level.getBlockState(blockHit.getBlockPos());
+                if (!st.isAir()) near(level, new net.minecraft.core.particles.BlockParticleOption(ParticleTypes.BLOCK, st),
+                        impact.x, impact.y, impact.z, 2, 0.05, 0.05, 0.05, 0.05);
+            }
+            if (cannonRounds % 3 == 0) level.playSound(null, impact.x, impact.y, impact.z, net.minecraft.sounds.SoundEvents.ARROW_HIT, SoundSource.PLAYERS, 0.5f, 1.4f);
+        }
+        return hit ? impact : null;
+    }
+
     /** Where a bullet lands: a small spark, a puff of dust and a hit sound. Nothing is broken. */
     private static void bulletImpact(ServerLevel level, Vec3 at, BlockHitResult block) {
         level.sendParticles(ParticleTypes.ELECTRIC_SPARK, true, true, at.x, at.y, at.z, 2, 0.08, 0.08, 0.08, 0.08);

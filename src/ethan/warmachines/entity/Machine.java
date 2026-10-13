@@ -131,6 +131,8 @@ public abstract class Machine extends Mob {
     public float tilt, tiltO;
     /** Height of the last wall the climb assist measured (0 = none); for tests and the AI. */
     public int lastObstacle;
+    /** Why the last climb did not start (0 = it did or no wall, 1 = no room to rise, 2 = no room on top of the wall); for tests. */
+    public int climbBlocked;
     /** Climbs started by any machine (self-test counter). */
     public static int climbsStarted;
     private int stuckTicks;
@@ -191,11 +193,18 @@ public abstract class Machine extends Mob {
         if (rise <= 0) { climbing = false; return false; }
         Vec3 f = forward();
         AABB box = getBoundingBox();
-        // room straight above (to climb) and on top of the wall (machine height of air)
-        if (!level().noCollision(this, box.move(0, rise, 0)) || !level().noCollision(this, box.move(f.x * 0.8, rise, f.z * 0.8))) {
+        // room to rise: straight up, or a little further back when a lip of the wall hangs over the front (a crater wall
+        // dug in under its edge; the lift below then backs out under the lip first); and room on top of the wall to drive
+        // onto (a ledge of a quarter block is enough: the next step of a stepped crater wall is climbed after it)
+        boolean up = false, onTop = false;
+        for (double b = 0; b <= 1.21 && !up; b += 0.3) up = level().noCollision(this, box.move(-f.x * b, rise, -f.z * b));
+        for (double d : new double[]{0.8, 0.5, 0.25}) if (!onTop) onTop = level().noCollision(this, box.move(f.x * d, rise, f.z * d));
+        if (!up || !onTop) {
+            climbBlocked = !up ? 1 : 2;
             climbing = false;
             return false;
         }
+        climbBlocked = 0;
         if (!climbing) climbsStarted++;
         climbing = true;
         Vec3 v = getDeltaMovement();

@@ -16,6 +16,7 @@ public class WarMachines implements ModInitializer {
     private static boolean has(net.minecraft.server.level.ServerPlayer p, net.minecraft.world.item.Item it) {
         var inv = p.getInventory();
         for (int i = 0; i < inv.getContainerSize(); i++) if (inv.getItem(i).is(it)) return true;
+        for (var slot : net.minecraft.world.entity.EquipmentSlot.values()) if (p.getItemBySlot(slot).is(it)) return true;   // worn gear counts
         return false;
     }
 
@@ -24,7 +25,8 @@ public class WarMachines implements ModInitializer {
     public static void giveKit(net.minecraft.server.level.ServerPlayer p) {
         sweepRocketLaunchers(p);
         for (net.minecraft.world.item.Item it : new net.minecraft.world.item.Item[]{
-                ModItems.PISTOL, ModItems.AK, ModItems.MACHINE_GUN, ModItems.MASK_OF_DOOM, ModItems.TANK, ModItems.CAR}) {
+                ModItems.PISTOL, ModItems.AK, ModItems.MACHINE_GUN, ModItems.MASK_OF_DOOM, ModItems.TANK, ModItems.CAR, ModItems.FIGHTER_JET,
+                ModItems.PILOT_HELMET, ModItems.FLIGHT_SUIT, ModItems.FLIGHT_SUIT_LEGS, ModItems.FLIGHT_BOOTS}) {
             boolean h = has(p, it);
             if (h) continue;
             var st = new net.minecraft.world.item.ItemStack(it);
@@ -82,6 +84,16 @@ public class WarMachines implements ModInitializer {
         ModEntities.init();
         FabricDefaultAttributeRegistry.register(ModEntities.TANK, Tank.createAttributes());
         FabricDefaultAttributeRegistry.register(ModEntities.CAR, Car.createAttributes());
+        FabricDefaultAttributeRegistry.register(ModEntities.FIGHTER_JET, ethan.warmachines.entity.FighterJet.createAttributes());
+        // the jet pilot's game reports throttle, speed, bank, gear and crash damage every tick
+        PayloadTypeRegistry.serverboundPlay().register(JetControlPayload.TYPE, JetControlPayload.CODEC);
+        ServerPlayNetworking.registerGlobalReceiver(JetControlPayload.TYPE, (payload, context) -> {
+            var p = context.player();
+            if (p.getVehicle() instanceof ethan.warmachines.entity.FighterJet jet)
+                jet.control(p, payload.throttle(), payload.speed(), payload.roll(), payload.gearDown(), payload.trigger(), payload.impact());
+        });
+        // R33: every system's tick cost, printed once a minute
+        net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents.END_SERVER_TICK.register(server -> PerfStats.SERVER.endTick());
 
         PayloadTypeRegistry.serverboundPlay().register(FirePayload.TYPE, FirePayload.CODEC);
         PayloadTypeRegistry.serverboundPlay().register(ExitPayload.TYPE, ExitPayload.CODEC);
@@ -109,6 +121,13 @@ public class WarMachines implements ModInitializer {
         ServerPlayNetworking.registerGlobalReceiver(AltFirePayload.TYPE, (payload, context) -> {
             var p = context.player();
             if (p.isAlive() && !p.isSpectator() && p.getVehicle() instanceof Tank t && t.getControllingPassenger() == p) t.fireRockets(p);
+            // F in the fighter jet: its missiles
+            if (p.isAlive() && !p.isSpectator() && p.getVehicle() instanceof ethan.warmachines.entity.FighterJet j && j.getControllingPassenger() == p) j.missileHeld(p);
+        });
+        PayloadTypeRegistry.serverboundPlay().register(JetBombPayload.TYPE, JetBombPayload.CODEC);
+        ServerPlayNetworking.registerGlobalReceiver(JetBombPayload.TYPE, (payload, context) -> {
+            var p = context.player();
+            if (p.isAlive() && !p.isSpectator() && p.getVehicle() instanceof ethan.warmachines.entity.FighterJet j) j.bombPressed(p);
         });
 
         net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents.JOIN.register((handler, sender, server) -> {
@@ -161,6 +180,11 @@ public class WarMachines implements ModInitializer {
             out.accept(ModItems.TANK_SHELL);
             out.accept(ModItems.TANK);
             out.accept(ModItems.CAR);
+            out.accept(ModItems.FIGHTER_JET);
+            out.accept(ModItems.PILOT_HELMET);
+            out.accept(ModItems.FLIGHT_SUIT);
+            out.accept(ModItems.FLIGHT_SUIT_LEGS);
+            out.accept(ModItems.FLIGHT_BOOTS);
         });
     }
 }

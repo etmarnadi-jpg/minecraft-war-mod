@@ -12,8 +12,15 @@
  "item.warmachines.doom_boots": "Doom Boots",
  "item.warmachines.tank": "Tank",
  "item.warmachines.car": "Car",
+ "item.warmachines.fighter_jet": "Fighter Jet",
+ "item.warmachines.pilot_helmet": "Pilot Helmet",
+ "item.warmachines.flight_suit": "Flight Suit",
+ "item.warmachines.flight_suit_legs": "Flight Suit Trousers",
+ "item.warmachines.flight_boots": "Flight Boots",
  "entity.warmachines.tank": "Tank",
  "entity.warmachines.car": "Car",
+ "entity.warmachines.fighter_jet": "Fighter Jet",
+ "entity.warmachines.ordnance": "Jet Missile",
  "key.warmachines.reload": "Reload gun",
  "key.category.warmachines.war_machines": "War Machines"
 }

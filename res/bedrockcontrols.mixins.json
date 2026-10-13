@@ -2,6 +2,12 @@
   "required": true,
   "package": "ethan.bedrockcontrols.mixin",
   "compatibilityLevel": "JAVA_25",
-  "client": ["MinecraftMixin", "KeyMappingMixin"],
-  "injectors": { "defaultRequire": 1 }
+  "client": [
+    "MinecraftMixin",
+    "KeyMappingMixin",
+    "EntityRenderDispatcherMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
 }
