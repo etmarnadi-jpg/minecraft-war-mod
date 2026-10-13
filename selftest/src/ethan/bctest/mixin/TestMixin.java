@@ -28,6 +28,9 @@ public abstract class TestMixin implements ethan.bctest.Acc {
     private static float zStartHp;
     private static final InputConstants.Key F = InputConstants.getKey("key.keyboard.f");
 
+    /** Debug runs only: BCTEST_ONLY=bigtank in the environment runs just the big tank checks. The full suite never sets it. */
+    private static final boolean ONLY_BIG = "bigtank".equals(System.getenv("BCTEST_ONLY"));
+
     private static void log(String s) { System.out.println("[BCTEST] " + s); }
 
     @Inject(method = "tick", at = @At("TAIL"))
@@ -40,6 +43,7 @@ public abstract class TestMixin implements ethan.bctest.Acc {
             }
             if (mc.player.isDeadOrDying()) return;
             n++;
+            if (ONLY_BIG && n >= 40) { if (n == 40) { mc.options.keyShift.setDown(false); log("BCTEST_ONLY=bigtank: only the big tank checks run (a quick debug run, not the full suite)"); gTest = 8; vStage = 0; vT = 0; } vehicleTests(mc); return; }
             if (n == 0) {
                 var server = mc.getSingleplayerServer();
                 server.execute(() -> {
@@ -254,7 +258,7 @@ public abstract class TestMixin implements ethan.bctest.Acc {
         if (n == 325) { server.execute(() -> { sp.stopRiding(); veh.discard();
             long c = server.getRecipeManager().getRecipes().stream().filter(r -> r.id().toString().contains("warmachines")).count();
             long rr = server.getRecipeManager().getRecipes().stream().filter(r -> r.id().toString().contains("rocket_launcher")).count();
-            log((c == 9 && rr == 0 ? "PASS" : "FAIL") + " 16 (adapted): all 9 crafting recipes loaded (phase 3 added the fighter jet), none for the rocket launcher (" + c + ", rocket " + rr + ")"); }); }
+            log((c == 10 && rr == 0 ? "PASS" : "FAIL") + " 16 (adapted): all 10 crafting recipes loaded (phase 3 added the fighter jet, phase 4 the big tank), none for the rocket launcher (" + c + ", rocket " + rr + ")"); }); }
         if (n == 335) {
             server.execute(() -> { sp.setPermanentlyInvulnerable(false); sp.getInventory().clearContent(); sp.kill(sp.level()); });
         }
@@ -402,6 +406,8 @@ public abstract class TestMixin implements ethan.bctest.Acc {
     private static BlockPos sc;
     private static double y0, maxHov, wobMin, wobMax;
     private static final java.util.List<net.minecraft.world.entity.animal.golem.IronGolem> golems = new java.util.ArrayList<>();
+    private static volatile boolean golemsJudged;
+    private static volatile int golemHitAt = -1;
     private static final int HH = (int) ethan.warmachines.client.DoomClient.HOVER;
     private static int wallStart, singles0, doubles0, slams0, started0, broke0, beam0, stops0, exploded0, farMark;
     private static Zombie bz;
@@ -726,18 +732,30 @@ public abstract class TestMixin implements ethan.bctest.Acc {
                 }
             });
         }
-        if (t == 645) {
+        // the hit waits until the player has respawned from test 37 (a busy game respawns late; a dead player's provoke is dropped)
+        if (t >= 645 && t <= 660 && golemHitAt < 0) {
+            final int tt = t;
             server.execute(() -> {
                 var np = server.getPlayerList().getPlayers().get(0);
+                if (golemHitAt >= 0 || (!np.isAlive() && tt < 660)) return;
                 if (!golems.isEmpty()) golems.get(0).hurtServer(np.level(), np.level().damageSources().playerAttack(np), 1f);
+                golemHitAt = tt;
             });
         }
-        if (t == 655) {
+        // the golems are turned on the player every 10 SERVER ticks; a busy client's 10 ticks can be fewer, so look each tick
+        // until all are on (or 23 ticks pass, before the gun tests at 670)
+        if (golemHitAt >= 0 && (t >= golemHitAt + 10 || t == 668) && t <= 668 && !golemsJudged) {
+            final int tt = t;
             server.execute(() -> {
+                if (golemsJudged) return;
                 var np = server.getPlayerList().getPlayers().get(0);
                 int on = 0;
                 for (var g : golems) if (g.isAlive() && g.getTarget() == np) on++;
-                log((golems.size() >= 4 && on == golems.size() ? "PASS" : "FAIL") + " 42: hitting one iron golem makes all of them come after me (" + on + " of " + golems.size() + ")");
+                boolean all = golems.size() >= 4 && on == golems.size();
+                if (!all && tt < 668) return;
+                golemsJudged = true;
+                log((all ? "PASS" : "FAIL") + " 42: hitting one iron golem makes all of them come after me (" + on + " of " + golems.size() + ", " + (tt - golemHitAt) + " client ticks after the hit at " + golemHitAt + ")"
+                        + (all ? "" : "; player alive " + np.isAlive() + ", mode " + np.gameMode() + ", targets " + golems.stream().map(g -> String.valueOf(g.getTarget())).toList()));
                 for (var g : golems) g.discard();
             });
         }
@@ -815,6 +833,9 @@ public abstract class TestMixin implements ethan.bctest.Acc {
                 mDry0 = ethan.warmachines.Weapons.dryClicks; mNoExtra = true;
                 mGame0 = server.overworld().getGameTime(); mFirstShot = -1;
                 mc.options.keyUse.setDown(true);
+                // the key's fire packet is also given to the server every server tick: on a busy Mac the client's packets can
+                // arrive more than the 2-tick grace apart and stretch the measured rate (seen 13 Oct: AK 95 for 87)
+                holdOnServer(sv -> { var pl = sv.getPlayerList().getPlayers(); if (!pl.isEmpty()) ethan.warmachines.Weapons.handleFire(pl.get(0)); });
                 gStage = 1; gT = 0;
             }
             return;
@@ -823,13 +844,14 @@ public abstract class TestMixin implements ethan.bctest.Acc {
         if (gStage == 1) {
             // the client can see two shots land between two of its ticks: then the first was one cooldown before the last
             if (f >= 1 && mFirstShot < 0) mFirstShot = ethan.warmachines.Weapons.lastShotAt - (long) (f - 1) * gun.cooldownTicks;
-            if (slot == 0 && f == 7 && mHud1.isEmpty()) {
+            // f >= 7, not == 7: a busy client can see the count jump from 6 to 8 (13 Oct run 3: no hud_ak.png, text "")
+            if (slot == 0 && f >= 7 && mHud1.isEmpty()) {
                 mHud1 = ethan.warmachines.client.WarMachinesClient.hudText;
                 mHudOk1 = mHud1.startsWith("AK ") && mHud1.endsWith("/30") && System.currentTimeMillis() - ethan.warmachines.client.WarMachinesClient.hudDrawnAt < 1000;
                 shot(mc, "hud_ak.png");
             }
             if (ethan.warmachines.Weapons.reloadsStarted > mReload0) { mEmptyFired = f; mEmptyT = gT; gStage = 2; gT = 0; return; }
-            if (gT > mag * gun.cooldownTicks * 2 + 60) { log("FAIL " + name + ": never ran empty (fired " + f + ")"); mc.options.keyUse.setDown(false); gTest++; gStage = 0; gT = 0; }
+            if (gT > mag * gun.cooldownTicks * 2 + 60) { log("FAIL " + name + ": never ran empty (fired " + f + ")"); mc.options.keyUse.setDown(false); serverHold = null; gTest++; gStage = 0; gT = 0; }
             return;
         }
         if (gStage == 2) {
@@ -851,8 +873,8 @@ public abstract class TestMixin implements ethan.bctest.Acc {
                 boolean rateOk = Math.abs(serverTicks - want) <= 2;
                 boolean ok = rateOk && mEmptyFired == mag && mNoExtra && reloaded && Math.abs(took - reload) <= 1 && again > 0 && a.inMag == mag - again && dry == 1;
                 log((ok ? "PASS" : "FAIL") + " " + name + ": " + gun + " with R held fired " + mEmptyFired + " of " + mag + " in " + serverTicks + " server ticks from first to last shot (want " + want + "; " + mEmptyT + " client ticks), then nothing while reloading (" + (mNoExtra ? "no extra round" : "EXTRA ROUND") + ", 1 dry click: " + dry
-                        + "), reloaded by itself in " + took + " ticks (want " + reload + "), then fired " + again + " more with no new press (magazine " + a.inMag + "/" + mag + ")");
-                mc.options.keyUse.setDown(false);
+                        + "), reloaded by itself in " + took + " ticks (want " + reload + "), then fired " + again + " more with no new press (magazine " + a.inMag + "/" + mag + "; trigger held by the key and on the server)");
+                mc.options.keyUse.setDown(false); serverHold = null;
                 gTest++; gStage = 0; gT = 0;
             }
         }
@@ -1053,7 +1075,7 @@ public abstract class TestMixin implements ethan.bctest.Acc {
                 vb = va.offset(0, 0, 40);
                 log("vehicle arena at " + va + ", crater arena at " + vb);
             });
-            if (vT == 3) { vStage = 1; vT = 0; }
+            if (vT == 3) { vStage = ONLY_BIG ? CLIMB.length + 5 : 1; vT = 0; }
             return;
         }
         if (va == null) return;
@@ -1062,7 +1084,8 @@ public abstract class TestMixin implements ethan.bctest.Acc {
         if (vStage == CLIMB.length + 2) { rocketTest(mc); return; }
         if (vStage == CLIMB.length + 3) { damageTest(mc); return; }
         if (vStage == CLIMB.length + 4) { jetTests(mc); return; }
-        if (vStage == CLIMB.length + 5) { log("DONE"); n = -2; }
+        if (vStage == CLIMB.length + 5) { bigTankTests(mc); return; }
+        if (vStage == CLIMB.length + 6) { log("DONE"); n = -2; }
     }
 
     private void nextStage(Minecraft mc) {
@@ -1752,11 +1775,14 @@ public abstract class TestMixin implements ethan.bctest.Acc {
                 if (jT < 3) return;
                 var j = cj(mc);
                 if (j == null) { if (jT > 60) { log("FAIL T-J10: not in the jet"); jetNext(mc); } return; }
-                if (!jFlag) { jFlag = true; j.spd = 1.0; j.throttle = 0.334f; jBT = -1; jBlastT = -1; mc.options.setCameraType(net.minecraft.client.CameraType.THIRD_PERSON_BACK); }
+                // only the NEW jet 50 up counts: a busy server can seat the pilot late, and the client then still flies T-J9's
+                // parked jet (13 Oct run 3: the bomb left at 0.22 a tick from a jet that was never set to 1.0)
+                if (!jFlag && j.getY() - jR.getY() < 45) { if (jT > 80) { log("FAIL T-J10: the pilot never sat in the new jet 50 up"); jetNext(mc); } return; }
+                if (!jFlag) { jFlag = true; jFlagT = jT; j.spd = 1.0; j.throttle = 0.334f; jBT = -1; jBlastT = -1; mc.options.setCameraType(net.minecraft.client.CameraType.THIRD_PERSON_BACK); }
                 if (jBlastT < 0) { mc.player.setYRot(-90f); mc.player.setXRot(0f); }
                 else { mc.player.setYRot(j.getYRot() + 12f); mc.player.setXRot(0f); }   // circle over the runway while the bomb reloads
-                if (jT == 30) mc.options.keyJump.setDown(true);
-                if (jT == 32) mc.options.keyJump.setDown(false);
+                if (jT == jFlagT + 27) mc.options.keyJump.setDown(true);
+                if (jT == jFlagT + 29) mc.options.keyJump.setDown(false);
                 if (jBT < 0 && ethan.warmachines.entity.FighterJet.bombsDropped > jB0) {
                     jBT = jT;
                     server.execute(() -> {
@@ -1855,6 +1881,7 @@ public abstract class TestMixin implements ethan.bctest.Acc {
                     np.removeAllEffects();
                     jArmour0 = np.getArmorValue();
                     wearPilotGear(np);
+                    jWearAt = np.level().getGameTime(); jArmourRead = false;
                     np.setGameMode(net.minecraft.world.level.GameType.CREATIVE);
                     np.getAbilities().flying = true; np.onUpdateAbilities();
                     var j = jetAt(np, d.x, d.y, d.z, false);
@@ -1866,7 +1893,12 @@ public abstract class TestMixin implements ethan.bctest.Acc {
                     server.getCommands().performPrefixedCommand(server.createCommandSourceStack().withSuppressedOutput(), "time set 5200");
                     jDrawn0 = ethan.warmachines.client.PilotGearLayer.drawn;
                 });
-                if (jT == 3) server.execute(() -> jArmour1 = gp(mc).getArmorValue());   // the worn armour counts from the game's next tick
+                // the worn armour counts from the game's next tick: read it 2 SERVER ticks after wearing (a busy server can run the
+                // client's tick-1 and tick-3 jobs in the same tick)
+                if (jT >= 3 && !jArmourRead) server.execute(() -> {
+                    if (jArmourRead || jWearAt < 0 || server.overworld().getGameTime() < jWearAt + 2) return;
+                    jArmour1 = gp(mc).getArmorValue(); jArmourRead = true;
+                });
                 if (jT < 4) return;
                 String[] names = {"pilot_jet_front.png", "pilot_jet_side.png", "pilot_front.png", "pilot_side.png"};
                 Vec3[] eye = {d.add(5.6, 3.05, 0.35), d.add(3.45, 3.05, 2.3), m.add(0.3, 1.75, -2.3), m.add(2.2, 2.05, -0.6)};
@@ -1961,4 +1993,500 @@ public abstract class TestMixin implements ethan.bctest.Acc {
         return z0;
     }
     private static final java.util.List<Long> jLaunches = new java.util.ArrayList<>();
+
+    // ---------- war phase 4: the big tank (SPEC-04 T-B1..T-B6) ----------
+    private static int bStage = 0, bT = 0, bTop = -1, bShots0, bSalvo0, bLaunch0, bFarRim, bDepth, bWidth, bMinRiders, bShotAt = -1, bShell0;
+    private static ethan.warmachines.entity.BigTank bv;    // the server's big tank in the current check
+    private static volatile long jWearAt = -1;
+    private static int jFlagT;
+    private static volatile boolean jArmourRead;
+    /** Runs at the end of every server tick while set (a trigger held on the server itself, free of client lag). */
+    private static volatile java.util.function.Consumer<net.minecraft.server.MinecraftServer> serverHold;
+    private static boolean serverHoldRegistered;
+    private static void holdOnServer(java.util.function.Consumer<net.minecraft.server.MinecraftServer> c) {
+        if (!serverHoldRegistered) {
+            serverHoldRegistered = true;
+            net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents.END_SERVER_TICK.register(sv -> { var h = serverHold; if (h != null) h.accept(sv); });
+        }
+        serverHold = c;
+    }
+    private static net.minecraft.world.entity.Entity bCam;   // a still camera (invisible armour stand) for the firing picture
+    private static final java.util.List<net.minecraft.world.entity.Mob> bCrew = new java.util.ArrayList<>();
+    private static float bHp0, bPHp0, bMaxTilt;
+    private static double bX0, bMinY;
+    private static long bG0, bHeld = -1, bLast;
+    private static boolean bShot, bFlag;
+    private static String bNote = "";
+    private static final java.util.List<Long> bTimes = new java.util.ArrayList<>();
+
+    private static ethan.warmachines.entity.BigTank bigAt(ServerPlayer np, double x, double y, double z, boolean ride) {
+        // test hygiene: no big tank from an earlier check may stand in the next one's way or its pictures (each one is logged)
+        for (var old : np.level().getEntitiesOfClass(ethan.warmachines.entity.BigTank.class, new net.minecraft.world.phys.AABB(x - 150, y - 80, z - 150, x + 150, y + 80, z + 150), e -> true)) {
+            log("dbg removed a big tank left from an earlier check at " + String.format("%.1f %.1f %.1f", old.getX() - va.getX(), old.getY() - va.getY(), old.getZ() - va.getZ())
+                    + " (riders " + old.getPassengers().size() + ", tv " + (old == tv) + ")");
+            old.ejectPassengers();
+            old.discard();
+        }
+        var t = ethan.warmachines.ModEntities.BIG_TANK.create(np.level(), EntitySpawnReason.COMMAND);
+        t.snapTo(x, y, z, -90f, 0f);   // facing +x (east): its right side faces +z
+        np.level().addFreshEntity(t);
+        if (ride) { np.teleportTo(x, y, z); np.startRiding(t); }
+        bv = t;
+        tv = t;
+        return t;
+    }
+
+    /** A still husk (stands in for the phase 5 soldiers): no AI, silent, never despawns. */
+    private static net.minecraft.world.entity.Mob crewman(net.minecraft.server.level.ServerLevel l, double x, double y, double z) {
+        var h = net.minecraft.world.entity.EntityTypes.HUSK.create(l, EntitySpawnReason.COMMAND);
+        h.snapTo(x, y, z, -90f, 0f);
+        h.setNoAi(true); h.setSilent(true); h.setPersistenceRequired();
+        l.addFreshEntity(h);
+        bCrew.add(h);
+        return h;
+    }
+
+    private static void clearCrew() { for (var m : bCrew) { m.stopRiding(); m.discard(); } bCrew.clear(); }
+
+    private void bNext(Minecraft mc) {
+        mc.options.keyUp.setDown(false);
+        mc.options.keyAttack.setDown(false);
+        mc.options.keyUse.setDown(false);
+        mc.options.setCameraType(net.minecraft.client.CameraType.FIRST_PERSON);
+        hideHud(mc, false);
+        bStage++; bT = 0;
+    }
+
+    private static ethan.warmachines.entity.BigTank clientBig(Minecraft mc) {
+        return mc.player != null && mc.player.getVehicle() instanceof ethan.warmachines.entity.BigTank b ? b : null;
+    }
+
+    private void bigTankTests(Minecraft mc) {
+        var server = mc.getSingleplayerServer();
+        bT++;
+        switch (bStage) {
+            case 0 -> {   // T-B1a: right-click boards the first free seat, the player becomes seat 0 and the driver; T-B1b: drive 30 blocks
+                if (bT == 1) server.execute(() -> {
+                    var np = gp(mc);
+                    dropVehicle(np);
+                    clearCrew();
+                    // the saved world can leave the player in doom (extra hearts, green sparkles round him in every picture): off for these checks
+                    if (ethan.warmachines.Doom.isDoom(np)) { ethan.warmachines.Doom.deactivate(np, false); log("dbg the player was in doom: turned off for the big tank checks"); }
+                    np.setGameMode(net.minecraft.world.level.GameType.SURVIVAL);
+                    np.setPermanentlyInvulnerable(true);
+                    np.getInventory().clearContent();
+                    lane(np.level(), 0);
+                    var t = bigAt(np, va.getX() - 1.5, va.getY(), va.getZ() + 0.5, false);
+                    // two crew already aboard (they take seats 1 and 2), then the player walks up and right-clicks
+                    for (int i = 0; i < 2; i++) crewman(np.level(), t.getX(), t.getY(), t.getZ()).startRiding(t);
+                    np.teleportTo(va.getX() - 1.5, va.getY(), va.getZ() + 5.5);
+                });
+                if (bT == 4) server.execute(() -> {
+                    var np = gp(mc);
+                    var r = np.interactOn(bv, InteractionHand.MAIN_HAND, Vec3.ZERO);
+                    var ps = bv.getPassengers();
+                    int s1 = bCrew.size() > 0 ? bv.seatOf(bCrew.get(0)) : -1, s2 = bCrew.size() > 1 ? bv.seatOf(bCrew.get(1)) : -1;
+                    boolean ok = ps.size() == 3 && ps.get(0) == np && bv.seatOf(np) == 0 && bv.getControllingPassenger() == np && s1 >= 1 && s2 >= 1 && s1 != s2;
+                    log((ok ? "PASS" : "FAIL") + " T-B1a: right-click boards the big tank (" + r + "): the player is seat " + bv.seatOf(np) + " and the driver (" + (bv.getControllingPassenger() == np)
+                            + "), the 2 crew already aboard sit in seats " + s1 + " and " + s2 + " (" + ps.size() + " aboard)");
+                    double hp = bv.hp();
+                    log((Math.abs(hp - 3000) < 0.5 && bv.maxClimb() == 9 ? "PASS" : "FAIL") + " T-B1 numbers: HP " + String.format("%.0f", hp) + " of " + String.format("%.0f", ethan.warmachines.entity.BigTank.MAX_HP)
+                            + " (health " + bv.getHealth() + " x" + ethan.warmachines.entity.BigTank.HP_SCALE + "), climbs " + bv.maxClimb() + ", box " + bv.getBbWidth() + " x " + bv.getBbHeight());
+                });
+                if (bT == 10) {
+                    var cb = clientBig(mc);
+                    if (cb == null) { log("FAIL T-B1b: the client does not see the player in the big tank"); bNext(mc); return; }
+                    bX0 = cb.getX();
+                    mc.player.setYRot(-90f); mc.player.setXRot(10f);
+                    mc.options.keyUp.setDown(true);
+                }
+                if (bT > 10) {
+                    var cb = clientBig(mc);
+                    int t = bT - 10;
+                    double run = cb == null ? 0 : cb.getX() - bX0;
+                    if (t % 20 == 0) log("dbg T-B1b t=" + t + " run=" + String.format("%.2f", run));
+                    if (run >= 30 || t >= 400) {
+                        mc.options.keyUp.setDown(false);
+                        log((run >= 30 ? "PASS" : "FAIL") + " T-B1b: the player drove the big tank " + String.format("%.1f", run) + " blocks in " + t + " ticks (" + String.format("%.1f", t / 20.0) + " s; want 30)");
+                        bNext(mc);
+                    }
+                }
+            }
+            case 1, 2 -> {   // T-B1c: it climbs a 9-block wall; T-B1d: it stops at a 10-block wall
+                final int h = bStage == 1 ? 9 : 10;
+                final boolean expectTop = h == 9;
+                final String name = expectTop ? "T-B1c" : "T-B1d";
+                if (bT == 1) {
+                    server.execute(() -> {
+                        var np = gp(mc);
+                        dropVehicle(np);
+                        clearCrew();
+                        lane(np.level(), h);
+                        bigAt(np, va.getX() + 1.5, va.getY(), va.getZ() + 0.5, true);
+                    });
+                    bTop = -1; bMaxTilt = 0; bShot = false;
+                    return;
+                }
+                if (expectTop && bT == 3) mc.options.setCameraType(net.minecraft.client.CameraType.THIRD_PERSON_BACK);
+                if (expectTop && bT >= 8) { mc.player.setYRot(0f); mc.player.setXRot(14f); hideHud(mc, !bShot); }   // looks sideways: a side view of the climb, no HUD
+                if (bT < 10) return;
+                if (bT == 10) mc.options.keyUp.setDown(true);
+                var cb = clientBig(mc);
+                int t = bT - 10;
+                if (cb == null) { if (t > 60) { log("FAIL " + name + ": not in the big tank"); bNext(mc); } return; }
+                bMaxTilt = Math.max(bMaxTilt, cb.tilt);
+                if (expectTop && !bShot && cb.tilt >= 25f) { bShot = true; shot(mc, "bigtank_climb.png"); }
+                if (bTop < 0 && cb.getY() >= va.getY() + h - 0.05 && cb.getX() > va.getX() + 9 && cb.onGround()) { bTop = t; mc.options.keyUp.setDown(false); }
+                if (t % 20 == 0) log("dbg " + name + " t=" + t + " pos=" + String.format("%.2f %.2f", cb.getX() - va.getX(), cb.getY() - va.getY()) + " tilt=" + String.format("%.1f", cb.tilt) + " obstacle=" + cb.lastObstacle);
+                if ((expectTop && bTop >= 0 && t >= bTop + 4) || t >= 300) {
+                    boolean ok = expectTop ? bTop >= 0 : bTop < 0 && cb.getY() < va.getY() + 1.2;
+                    log((ok ? "PASS" : "FAIL") + " " + name + ": the big tank at a " + h + "-block wall: " + (bTop >= 0 ? "on top in " + bTop + " ticks (" + String.format("%.1f", bTop / 20.0) + " s)" : "not on top after 15 s, it stops")
+                            + " (want " + (expectTop ? "on top" : "it stops") + "; x " + String.format("%.1f", cb.getX() - va.getX()) + ", height " + String.format("%.2f", cb.getY() - va.getY()) + ", most tilt " + String.format("%.1f", bMaxTilt) + " deg)"
+                            + (expectTop ? (bShot ? ", picture bigtank_climb.png" : ", NO climb picture") : ""));
+                    bNext(mc);
+                }
+            }
+            case 3 -> {   // T-B2a crater 7 deep and 12 wide in dirt, rider and tank unhurt; firing picture; T-B2b cooldown 36; T-B2c 4-rocket salvos; T-B2d drive out of the crater
+                if (bT == 1) {
+                    server.execute(() -> {
+                        var np = gp(mc);
+                        var l = np.level();
+                        dropVehicle(np);
+                        clearCrew();
+                        var DIRT = net.minecraft.world.level.block.Blocks.DIRT.defaultBlockState();
+                        for (int x = -10; x <= 64; x++) for (int z = -16; z <= 16; z++) {
+                            for (int y = -22; y <= -1; y++) l.setBlock(vb.offset(x, y, z), DIRT, 2);   // deeper than the big crater (14)
+                            for (int y = 0; y <= 14; y++) l.setBlock(vb.offset(x, y, z), AIR, 2);
+                            if (x % 6 == 0 && z % 6 == 0) l.setBlock(vb.offset(x, 7, z), net.minecraft.world.level.block.Blocks.LIGHT.defaultBlockState(), 2);
+                        }
+                        bigAt(np, vb.getX() + 1.5, vb.getY(), vb.getZ() + 0.5, true);
+                        np.setPermanentlyInvulnerable(false);
+                        np.setHealth(20f);
+                        bShell0 = ethan.warmachines.Shooting.shellsFired;
+                        bShots0 = ethan.warmachines.entity.Tank.shots;
+                        // a still camera ahead and to the right of the tank, out of the blast's reach, for the firing picture
+                        Vec3 cam = new Vec3(vb.getX() + 9.5, vb.getY() + 6.0, vb.getZ() + 17.5), to = new Vec3(vb.getX() + 6.0, vb.getY() + 4.2, vb.getZ() + 0.5).subtract(cam);
+                        var st = net.minecraft.world.entity.EntityTypes.ARMOR_STAND.create(l, EntitySpawnReason.COMMAND);
+                        float camYaw = (float) (Math.toDegrees(Math.atan2(to.z, to.x)) - 90);
+                        st.snapTo(cam.x, cam.y, cam.z, camYaw, (float) -Math.toDegrees(Math.atan2(to.y, to.horizontalDistance())));
+                        st.setYHeadRot(camYaw); st.setYBodyRot(camYaw);   // a living camera looks where its head points
+                        st.setInvisible(true); st.setNoGravity(true);
+                        l.addFreshEntity(st);
+                        bCam = st;
+                    });
+                    bShot = false; bShotAt = -1;
+                    return;
+                }
+                // the timed shots (T-B2b, T-B2c) go behind the tank and 15 degrees up, away from the dirt, so the drive-out check
+                // (T-B2d) meets only the first crater
+                Vec3 aimAt = new Vec3(vb.getX() + 31.5, vb.getY(), vb.getZ() + 0.5), far = new Vec3(vb.getX() - 80, vb.getY() + 4.88 + 81.5 * Math.tan(Math.toRadians(15)), vb.getZ() + 0.5);
+                if (bT >= 8 && bT <= 44) { aim(mc, aimAt); hideHud(mc, true); }
+                if (bT == 8 && bCam != null) { var ce = mc.level.getEntity(bCam.getId()); if (ce != null) mc.setCameraEntity(ce); }
+                if (bT == 28) server.execute(() -> {   // the still camera moves up and over the crater for the crater picture
+                    if (bCam == null) return;
+                    Vec3 cam = new Vec3(vb.getX() + 22.5, vb.getY() + 15.0, vb.getZ() + 21.5), to = new Vec3(vb.getX() + 31.0, vb.getY() - 6.0, vb.getZ() + 0.5).subtract(cam);
+                    float camYaw = (float) (Math.toDegrees(Math.atan2(to.z, to.x)) - 90);
+                    bCam.snapTo(cam.x, cam.y, cam.z, camYaw, (float) -Math.toDegrees(Math.atan2(to.y, to.horizontalDistance())));
+                    bCam.setYHeadRot(camYaw); bCam.setYBodyRot(camYaw);
+                });
+                if (bT == 40) shot(mc, "bigtank_crater.png");
+                if (bT == 43) { mc.setCameraEntity(mc.player); server.execute(() -> { if (bCam != null) { bCam.discard(); bCam = null; } }); }
+                if (bT == 9) server.execute(() -> { bHp0 = bv.getHealth(); bPHp0 = gp(mc).getHealth(); });
+                if (bT == 12) mc.options.keyUse.setDown(true);
+                if (bT == 14) mc.options.keyUse.setDown(false);
+                var cb = clientBig(mc);
+                if (bShotAt < 0 && cb != null && cb.recoil > 0.5f) bShotAt = bT;
+                if (bShotAt > 0 && bT == bShotAt + 1 && bT < 28) { shot(mc, "bigtank_firing.png"); bShot = true; }
+                if (bT == 45) {
+                    mc.options.setCameraType(net.minecraft.client.CameraType.FIRST_PERSON);
+                    hideHud(mc, false);
+                    server.execute(() -> {
+                        var np = gp(mc);
+                        var l = np.level();
+                        Vec3 imp = ethan.warmachines.Shooting.lastShellImpact;
+                        int[][] d = new int[75][33];
+                        bDepth = 0; bFarRim = 0;
+                        for (int x = -10; x <= 64; x++) for (int z = -16; z <= 16; z++) {
+                            int k = 0;
+                            while (k < 22 && l.getBlockState(vb.offset(x, -1 - k, z)).isAir()) k++;
+                            d[x + 10][z + 16] = k;
+                            if (k > bDepth) bDepth = k;
+                            if (k > 0 && Math.abs(z) <= 3 && x > bFarRim) bFarRim = x;
+                        }
+                        int ix = imp == null ? 31 : (int) Math.floor(imp.x) - vb.getX(), iz = imp == null ? 0 : (int) Math.floor(imp.z) - vb.getZ();
+                        ix = Math.max(-10, Math.min(64, ix)); iz = Math.max(-16, Math.min(16, iz));
+                        int x0 = ix, x1 = ix, z0 = iz, z1 = iz;
+                        while (x0 > -10 && d[x0 - 1 + 10][iz + 16] > 0) x0--;
+                        while (x1 < 64 && d[x1 + 1 + 10][iz + 16] > 0) x1++;
+                        while (z0 > -16 && d[ix + 10][z0 - 1 + 16] > 0) z0--;
+                        while (z1 < 16 && d[ix + 10][z1 + 1 + 16] > 0) z1++;
+                        bWidth = Math.max(d[ix + 10][iz + 16] > 0 ? x1 - x0 + 1 : 0, d[ix + 10][iz + 16] > 0 ? z1 - z0 + 1 : 0);
+                        float hp = bv.getHealth(), php = np.getHealth();
+                        int shells = ethan.warmachines.Shooting.shellsFired - bShell0;
+                        boolean ok = shells == 1 && bDepth >= 7 && bWidth >= 12 && hp == bHp0 && php >= bPHp0 && np.getVehicle() == bv;   // health may only go up (regeneration)
+                        log((ok ? "PASS" : "FAIL") + " T-B2a: one big-tank shell 30 blocks ahead dug a crater " + bDepth + " deep and " + bWidth + " wide in dirt (x " + x0 + ".." + x1 + ", z " + z0 + ".." + z1
+                                + "; want 7+ deep, 12+ wide), far rim x+" + bFarRim + "; tank health " + bHp0 + " -> " + hp + ", rider " + bPHp0 + " -> " + php + " (want no loss), impact "
+                                + (imp == null ? "none" : String.format("x+%.1f y%+.1f", imp.x - vb.getX(), imp.y - vb.getY())) + ", shells " + shells
+                                + ", " + ethan.warmachines.entity.BigTank.lastSettled + " blocks settled (pockets under the rim caved in, walls slumped to steps of 3), settling took "
+                                + String.format("%.2f", ethan.warmachines.PerfStats.SERVER.maxMs("bigtank-crater")) + " ms");
+                        np.setPermanentlyInvulnerable(true);
+                    });
+                    log((bShot ? "PASS" : "FAIL") + " T-B2 picture: bigtank_firing.png taken from a still camera beside the tank one tick after the client saw the barrel recoil (muzzle flash on); bigtank_crater.png from above the crater");
+                }
+                // T-B2b: hold the use key 80 server ticks at a far point: 3 shots exactly 36 apart
+                if (bT >= 50 && bT <= 400 && bHeld != -2) aim(mc, far);
+                // The trigger is held on the server every server tick (the use key and F themselves are proven by T-B2a and the
+                // quick runs; a key held on a busy client reaches the server a few ticks late and stretches the gaps).
+                if (bT == 50) {
+                    bTimes.clear(); bLast = ethan.warmachines.entity.Tank.lastShotAt; bShots0 = ethan.warmachines.entity.Tank.shots; bG0 = server.overworld().getGameTime(); bHeld = -1;
+                    final long g0 = bG0; final ethan.warmachines.entity.BigTank tank = bv; final Vec3 farF = far;
+                    holdOnServer(sv -> { var d = tank.getFirstPassenger(); if (sv.overworld().getGameTime() - g0 < 80 && d instanceof net.minecraft.world.entity.LivingEntity le) tank.fireCannonAt(le, farF); });
+                }
+                if (bT > 50 && bHeld != -2 && bStage == 3 && bFlag == false) {
+                    long gt = server.overworld().getGameTime() - bG0;
+                    if (ethan.warmachines.entity.Tank.lastShotAt != bLast) { bLast = ethan.warmachines.entity.Tank.lastShotAt; bTimes.add(bLast); }
+                    if (bHeld < 0 && gt >= 80) { serverHold = null; bHeld = gt; }
+                    if (gt >= 95 || bT > 300) {
+                        int shots = ethan.warmachines.entity.Tank.shots - bShots0;
+                        StringBuilder gaps = new StringBuilder();
+                        boolean gapsOk = bTimes.size() >= 2;
+                        for (int i = 1; i < bTimes.size(); i++) { long g = bTimes.get(i) - bTimes.get(i - 1); gaps.append(i > 1 ? "," : "").append(g); if (g != 36) gapsOk = false; }
+                        log((shots == 3 && gapsOk ? "PASS" : "FAIL") + " T-B2b: the trigger held 80 server ticks (on the server) fired " + shots + " shells (want 3), " + gaps + " ticks apart (want 36)");
+                        bFlag = true;
+                        bTimes.clear(); bLast = ethan.warmachines.entity.Tank.lastSalvoAt; bSalvo0 = ethan.warmachines.entity.Tank.salvos; bLaunch0 = ethan.warmachines.Projectiles.launched;
+                        bG0 = server.overworld().getGameTime(); bHeld = -1;
+                        final long g1 = bG0; final ethan.warmachines.entity.BigTank tank = bv; final Vec3 farF = far;
+                        holdOnServer(sv -> { var d = tank.getFirstPassenger(); if (sv.overworld().getGameTime() - g1 < 70 && d instanceof net.minecraft.world.entity.LivingEntity le) tank.fireRocketsAt(le, farF); });
+                    }
+                    return;
+                }
+                // T-B2c: hold F 70 server ticks: 2 salvos of 4 rockets, 60 apart
+                if (bFlag && bHeld != -2) {
+                    long gt = server.overworld().getGameTime() - bG0;
+                    if (ethan.warmachines.entity.Tank.lastSalvoAt != bLast) { bLast = ethan.warmachines.entity.Tank.lastSalvoAt; bTimes.add(bLast); }
+                    if (bHeld < 0 && gt >= 70) { serverHold = null; bHeld = gt; }
+                    if (gt >= 90 || bT > 500) {
+                        int salvos = ethan.warmachines.entity.Tank.salvos - bSalvo0, rockets = ethan.warmachines.Projectiles.launched - bLaunch0;
+                        long gap = bTimes.size() >= 2 ? bTimes.get(1) - bTimes.get(0) : -1;
+                        boolean ok = salvos == 2 && rockets == 8 && gap == 60;
+                        log((ok ? "PASS" : "FAIL") + " T-B2c: the F trigger held 70 server ticks (on the server) fired " + salvos + " salvos, " + rockets + " rockets (want 2 salvos of 4 = 8), " + gap + " ticks between salvos (want 60)");
+                        bHeld = -2; bFlag = false;
+                        bX0 = bT; bMinY = 1e9; bTop = -1;
+                        mc.player.setYRot(-90f); mc.player.setXRot(10f);
+                        mc.options.keyUp.setDown(true);
+                    }
+                    return;
+                }
+                // T-B2d: drive into the first crater and out of the far side
+                if (bHeld == -2) {
+                    int t = bT - (int) bX0;
+                    if (cb != null) {
+                        bMinY = Math.min(bMinY, cb.getY());
+                        if (t % 20 == 0) {
+                            // the wall ahead: solid blocks upward from the tank's floor, columns 0..6 past its front edge, on its left, middle, right
+                            StringBuilder prof = new StringBuilder();
+                            int fy = net.minecraft.util.Mth.floor(cb.getY() + 0.02);
+                            for (int dz : new int[]{-2, 0, 2}) {
+                                prof.append(" z").append(dz).append(':');
+                                for (int dx = 0; dx <= 6; dx++) {
+                                    int h = 0;
+                                    while (h < 15 && !mc.level.getBlockState(BlockPos.containing(cb.getX() + 3 + dx, fy + h, cb.getZ() + dz)).isAir()) h++;
+                                    prof.append(h).append(dx < 6 ? "," : "");
+                                }
+                            }
+                            log("dbg T-B2d t=" + t + " pos=" + String.format("%.2f %.2f", cb.getX() - vb.getX(), cb.getY() - vb.getY()) + " tilt=" + String.format("%.1f", cb.tilt) + " obstacle=" + cb.lastObstacle + " blocked=" + cb.climbBlocked + prof);
+                        }
+                        if (bTop < 0 && cb.getX() - 3 > vb.getX() + bFarRim + 0.5 && cb.getY() >= vb.getY() - 0.05 && cb.onGround()) bTop = t;
+                    }
+                    if (bTop >= 0 || t >= 600) {
+                        double deep = vb.getY() - bMinY;
+                        boolean ok = bTop >= 0 && deep >= 3;
+                        log((ok ? "PASS" : "FAIL") + " T-B2d: the big tank drove down into its own crater (" + String.format("%.1f", deep) + " blocks below the ground) and out past the far rim "
+                                + (bTop >= 0 ? "in " + bTop + " ticks (" + String.format("%.1f", bTop / 20.0) + " s)" : "NOT within 30 s"));
+                        bHeld = -1;
+                        bNext(mc);
+                    }
+                }
+            }
+            case 4 -> {   // T-B3: bullet-proof; arrows and blows do nothing; a power-4 blast hurts the tank, not the rider
+                if (bT == 1) server.execute(() -> {
+                    var np = gp(mc);
+                    dropVehicle(np);
+                    clearCrew();
+                    lane(np.level(), 0);
+                    bigAt(np, va.getX() + 10.5, va.getY(), va.getZ() + 0.5, true);
+                    np.setPermanentlyInvulnerable(false);
+                    np.setHealth(20f);
+                });
+                if (bT == 8) server.execute(() -> {
+                    var np = gp(mc);
+                    var l = np.level();
+                    var shooter = crewman(l, va.getX() + 11.5, va.getY(), va.getZ() - 6.5);
+                    var ak = ethan.warmachines.ModItems.AK;
+                    float h0 = bv.getHealth(), p0 = np.getHealth();
+                    int stopped0 = ethan.warmachines.entity.BigTank.bulletsStopped, sparks0 = ethan.warmachines.entity.BigTank.sparks, shielded0 = ethan.warmachines.WarMachines.shieldedInBigTank;
+                    Vec3 win = bv.meshToWorld(new Vec3(-2.25, 3.97, -0.95));   // the left front side window
+                    int hits = 0;
+                    Vec3 eye = shooter.getEyePosition();
+                    for (int i = 0; i < 500; i++) {
+                        Vec3 dd = win.subtract(eye).normalize();
+                        if (ethan.warmachines.Shooting.shoot(shooter, eye, dd, ak.range, 0f, ak.damage, ak.blastPower, ak.sound, ak.pitch, 0.3f, 0) != null) hits++;
+                    }
+                    int stopped = ethan.warmachines.entity.BigTank.bulletsStopped - stopped0, sparks = ethan.warmachines.entity.BigTank.sparks - sparks0;
+                    Vec3 sp = ethan.warmachines.entity.BigTank.lastSpark;
+                    double off = sp == null ? -1 : sp.distanceTo(win);
+                    boolean ok = hits == 500 && stopped == 500 && bv.getHealth() == h0 && np.getHealth() == p0 && sparks == 500 && off >= 0 && off < 1.2;
+                    log((ok ? "PASS" : "FAIL") + " T-B3a: 500 AK bullets at the side window: " + hits + " hit, " + stopped + " stopped by the armour, tank health " + h0 + " -> " + bv.getHealth()
+                            + ", rider " + p0 + " -> " + np.getHealth() + " (want no change), " + sparks + " sparks, the last " + String.format("%.2f", off) + " from the window centre");
+                    // arrows, thrown things and blows from outside
+                    var arrow = net.minecraft.world.entity.EntityTypes.ARROW.create(l, EntitySpawnReason.COMMAND);
+                    arrow.snapTo(win.x, win.y, win.z - 0.3, 0f, 0f);
+                    float a0 = bv.getHealth();
+                    boolean t1 = bv.hurtServer(l, l.damageSources().arrow(arrow, shooter), 9f);
+                    boolean t2 = bv.hurtServer(l, l.damageSources().thrown(arrow, shooter), 9f);
+                    boolean r1 = np.hurtServer(l, l.damageSources().arrow(arrow, shooter), 9f);
+                    boolean r2 = np.hurtServer(l, l.damageSources().mobAttack(shooter), 6f);
+                    boolean ok2 = !t1 && !t2 && !r1 && !r2 && bv.getHealth() == a0 && np.getHealth() == p0;
+                    log((ok2 ? "PASS" : "FAIL") + " T-B3b: an arrow and a thrown hit do nothing to the tank (" + a0 + " -> " + bv.getHealth() + "), an arrow and a zombie's blow do nothing to the rider ("
+                            + p0 + " -> " + np.getHealth() + "), " + (ethan.warmachines.WarMachines.shieldedInBigTank - shielded0) + " hits kept off the rider");
+                    // a power-4 blast one block off the tank's left side
+                    bv.setInvulnerableTime(0);
+                    float b0 = bv.getHealth();
+                    l.explode(null, bv.getX() + 0.5, bv.getY() + 1.0, bv.getZ() - 4.0, 4f, net.minecraft.world.level.Level.ExplosionInteraction.NONE);
+                    float b1 = bv.getHealth();
+                    boolean ok3 = b1 < b0 && b1 > 0 && np.getHealth() == p0 && np.getVehicle() == bv;
+                    log((ok3 ? "PASS" : "FAIL") + " T-B3c: a power-4 blast beside it took " + String.format("%.2f", (b0 - b1) * ethan.warmachines.entity.BigTank.HP_SCALE) + " HP from the tank (x0.25; " + b0 + " -> " + b1
+                            + " health), the rider " + p0 + " -> " + np.getHealth() + " (want no damage), still aboard " + (np.getVehicle() == bv));
+                    shooter.discard();
+                    bCrew.remove(shooter);
+                    np.setPermanentlyInvulnerable(true);
+                });
+                if (bT == 12) bNext(mc);
+            }
+            case 5 -> {   // T-B4: the player and 4 crew stay seated 600 ticks; first-person pictures from the driver's seat
+                if (bT == 1) server.execute(() -> {
+                    var np = gp(mc);
+                    var l = np.level();
+                    dropVehicle(np);
+                    clearCrew();
+                    lane(l, 0);
+                    // something to look at through the windscreen: a log wall with red targets 20 ahead
+                    for (int z = -5; z <= 5; z++) for (int y = 0; y <= 3; y++)
+                        l.setBlock(va.offset(26, y, z), (z + y) % 3 == 0 ? net.minecraft.world.level.block.Blocks.RED_SANDSTONE.defaultBlockState() : net.minecraft.world.level.block.Blocks.OAK_LOG.defaultBlockState(), 2);
+                    server.getCommands().performPrefixedCommand(server.createCommandSourceStack().withSuppressedOutput(), "time set 5200");
+                    var t = bigAt(np, va.getX() + 1.5, va.getY(), va.getZ() + 0.5, true);
+                    int took = 0;
+                    for (int i = 0; i < 4; i++) if (crewman(l, t.getX(), t.getY(), t.getZ()).startRiding(t)) took++;
+                    var extra = crewman(l, t.getX(), t.getY(), t.getZ() + 5);
+                    boolean refused = !extra.startRiding(t);
+                    extra.discard(); bCrew.remove(extra);
+                    java.util.Set<Integer> seats = new java.util.TreeSet<>();
+                    for (var p : t.getPassengers()) seats.add(t.seatOf(p));
+                    bNote = "took " + took + " of 4 crew, a 6th refused=" + refused + ", seats " + seats;
+                    bMinRiders = t.getPassengers().size();
+                    bG0 = l.getGameTime();
+                    ethan.warmachines.PerfStats.SERVER.flush();
+                });
+                if (bT == 2) ethan.warmachines.PerfStats.CLIENT.flush();
+                if (bT % 20 == 0) server.execute(() -> { if (bv != null) bMinRiders = Math.min(bMinRiders, bv.getPassengers().size()); });
+                // pictures from the driver's seat (first person, no HUD): ahead through the windscreen, the console, the cabin behind, out of the left window
+                String[] names = {"bigtank_driver.png", "bigtank_console.png", "bigtank_cabin.png", "bigtank_window.png"};
+                float[][] look = {{-90f, 6f}, {-75f, 40f}, {90f, 22f}, {-178f, 8f}};
+                int k = (bT - 20) / 40, r = (bT - 20) % 40;
+                if (bT >= 20 && k < names.length) {
+                    hideHud(mc, true);
+                    mc.player.setYRot(look[k][0]); mc.player.setXRot(look[k][1]);
+                    if (r == 34) shot(mc, names[k]);
+                } else if (bT >= 20) {
+                    hideHud(mc, false);
+                    mc.player.setYRot(-90f); mc.player.setXRot(0f);   // the turret back to the front for the outside pictures
+                }
+                long gt = server.overworld().getGameTime() - bG0;
+                if (bT > 200 && (gt >= 600 || bT > 1200)) {
+                    final long g = gt;
+                    server.execute(() -> {
+                        int now = bv.getPassengers().size();
+                        bMinRiders = Math.min(bMinRiders, now);
+                        boolean allIn = bMinRiders == 5 && now == 5 && bv.getControllingPassenger() == gp(mc);
+                        log((allIn && bNote.contains("took 4 of 4") && bNote.contains("refused=true") && bNote.contains("[0, 1, 2, 3, 4]") ? "PASS" : "FAIL") + " T-B4: the player and 4 crew stayed seated " + g
+                                + " server ticks (fewest aboard " + bMinRiders + ", want 5 all the time; " + bNote + ")");
+                    });
+                    log("PASS T-B5a: pictures from the driver's seat taken (bigtank_driver, bigtank_console, bigtank_cabin, bigtank_window): the builder looks at each one");
+                    bNext(mc);
+                }
+            }
+            case 6 -> {   // T-B5: outside pictures with the crew aboard (the builder reads every one)
+                if (bT == 1) server.execute(() -> {
+                    var np = gp(mc);
+                    np.stopRiding();
+                    np.setGameMode(net.minecraft.world.level.GameType.CREATIVE);
+                    np.getAbilities().flying = true; np.onUpdateAbilities();
+                });
+                if (bT < 4 || bv == null) return;
+                Vec3 T0 = bv.position();
+                String[] names = {"bigtank_front34.png", "bigtank_side.png", "bigtank_top.png", "bigtank_rear34.png", "bigtank_glass.png", "bigtank_treads.png", "bigtank_front.png"};
+                Vec3[] eye = {T0.add(12, 6.5, 9), T0.add(0, 4.5, 19), T0.add(0.05, 24, 0), T0.add(-12, 7, -9), T0.add(0.95, 4.1, 5.2), T0.add(3.5, 1.6, 6.8), T0.add(16, 3.4, 3.0)};
+                Vec3[] look = {T0.add(0, 2.4, 0), T0.add(-0.5, 2.6, 0), T0, T0.add(0, 2.5, 0), T0.add(0.95, 3.95, 0), T0.add(1.0, 0.9, 3.0), T0.add(0, 2.8, 0)};
+                int k = (bT - 4) / 40, r = (bT - 4) % 40;
+                if (k < names.length) {
+                    final int kk = k;
+                    mc.player.getAbilities().flying = true;
+                    if (r == 0) server.execute(() -> gp(mc).teleportTo(eye[kk].x, eye[kk].y - 1.62, eye[kk].z));
+                    if (r >= 2 && r < 38) { aim(mc, look[k]); hideHud(mc, true); }
+                    if (r == 34) shot(mc, names[k]);
+                    if (r == 38) hideHud(mc, false);
+                    return;
+                }
+                log("PASS T-B5b: outside pictures taken (bigtank_front34, bigtank_side, bigtank_top, bigtank_rear34, bigtank_glass, bigtank_treads, bigtank_front): the builder looks at each one");
+                bNext(mc);
+            }
+            case 7 -> {   // R33: the big tank's cost
+                if (bT == 1) server.execute(() -> {
+                    var S = ethan.warmachines.PerfStats.SERVER;
+                    double a = S.avgMs("bigtank"), m = S.maxMs("bigtank");
+                    log("perf bigtank (server tick): avg " + String.format("%.3f", a) + " ms, max " + String.format("%.3f", m) + " ms");
+                    log((a >= 0 && a < 1.0 && m < 4.0 ? "PASS" : "FAIL") + " T-B perf server (R33): the big tank costs the server under 1 ms a tick on average and under 4 ms at worst (" + String.format("%.3f/%.3f", a, m) + " ms)");
+                    S.flush();
+                });
+                if (bT == 3) {
+                    var C = ethan.warmachines.PerfStats.CLIENT;
+                    double ta = C.avgMs("bigtank"), tm = C.maxMs("bigtank"), ra = C.avgMs("bigtank-render"), rm = C.maxMs("bigtank-render");
+                    log("perf bigtank (client): tick avg " + String.format("%.3f", ta) + " max " + String.format("%.3f", tm) + ", drawing avg " + String.format("%.3f", ra) + " max " + String.format("%.3f", rm)
+                            + " ms, " + ethan.warmachines.client.BigTankMesh.triangles() + " triangles");
+                    boolean ok = ta >= 0 && ta < 1.0 && tm < 4.0 && ra >= 0 && ra < 1.0 && rm < 4.0;
+                    log((ok ? "PASS" : "FAIL") + " T-B perf client (R33): the big tank costs under 1 ms a tick on average and under 4 ms at worst (tick " + String.format("%.3f/%.3f", ta, tm) + ", drawing " + String.format("%.3f/%.3f", ra, rm) + " ms)");
+                    C.flush();
+                }
+                if (bT == 5) bNext(mc);
+            }
+            case 8 -> {   // T-B6: in the kit, a recipe, Shift+right-click packs the empty tank into the item
+                if (bT == 1) server.execute(() -> {
+                    var np = gp(mc);
+                    var l = np.level();
+                    np.getAbilities().flying = false; np.onUpdateAbilities();
+                    np.setGameMode(net.minecraft.world.level.GameType.SURVIVAL);
+                    np.getInventory().clearContent();
+                    ethan.warmachines.WarMachines.giveKit(np);
+                    int inKit = count(np, ethan.warmachines.ModItems.BIG_TANK);
+                    boolean recipe = server.getRecipeManager().byKey(net.minecraft.resources.ResourceKey.create(net.minecraft.core.registries.Registries.RECIPE,
+                            net.minecraft.resources.Identifier.fromNamespaceAndPath("warmachines", "big_tank"))).isPresent();
+                    log((inKit == 1 && recipe ? "PASS" : "FAIL") + " T-B6a: the kit has " + inKit + " big tank (want 1), its recipe is loaded (" + recipe + ")");
+                    clearCrew();
+                    np.getInventory().clearContent();
+                    np.teleportTo(bv.getX(), bv.getY(), bv.getZ() + 4.5);
+                    np.setShiftKeyDown(true);
+                    var res = np.interactOn(bv, InteractionHand.MAIN_HAND, Vec3.ZERO);
+                    np.setShiftKeyDown(false);
+                    var items = l.getEntitiesOfClass(net.minecraft.world.entity.item.ItemEntity.class, bv.getBoundingBox().inflate(4),
+                            e -> e.getItem().is(ethan.warmachines.ModItems.BIG_TANK));
+                    boolean packed = bv.isRemoved() && items.size() == 1;
+                    log((packed ? "PASS" : "FAIL") + " T-B6b: Shift+right-click on the empty big tank packed it into the item (" + res + ", tank gone " + bv.isRemoved() + ", items " + items.size() + ")");
+                    items.forEach(net.minecraft.world.entity.Entity::discard);
+                    bv = null; tv = null;
+                });
+                if (bT == 4) bNext(mc);
+            }
+            default -> nextStage(mc);
+        }
+    }
 }

@@ -38,6 +38,17 @@ public class WarMachinesClient implements ClientModInitializer {
         EntityRendererRegistry.register(ModEntities.CAR, ctx -> new MachineRenderer<>(ctx, MachineModel.car(),
                 Identifier.fromNamespaceAndPath("warmachines", "textures/entity/car.png"), 1.1f));
         EntityRendererRegistry.register(ModEntities.FIGHTER_JET, JetRenderer::new);
+        EntityRendererRegistry.register(ModEntities.BIG_TANK, BigTankRenderer::new);
+        // build the big tank's model (about 24 000 triangles, 8 tread frames) once in the background while the game starts,
+        // so the first time a big tank comes into view the game does not stall for it
+        Thread prebuild = new Thread(BigTankMesh::triangles, "bigtank-mesh");
+        prebuild.setDaemon(true);
+        prebuild.start();
+        // the big tank's rider sits inside its box: his own crosshair must pass through it (blocks and targets beyond)
+        ethan.warmachines.entity.BigTank.hideFromLocalPick = t -> {
+            var mc = Minecraft.getInstance();
+            return mc.player != null && t.hasPassenger(mc.player);
+        };
         EntityRendererRegistry.register(ModEntities.ORDNANCE, OrdnanceRenderer::new);
         // the pilot helmet's visor, oxygen mask and hose in 3D on every person (players, zombies, later the AI pilots)
         net.fabricmc.fabric.api.client.rendering.v1.LivingEntityRenderLayerRegistrationCallback.EVENT.register((type, renderer, helper, ctx) -> {

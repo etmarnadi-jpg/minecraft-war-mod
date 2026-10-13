@@ -43,6 +43,8 @@ public final class ModItems {
 
     public static final Item TANK = reg("tank", new VehicleItem(new Item.Properties().setId(key("tank")).stacksTo(1),
             () -> ModEntities.TANK));
+    public static final Item BIG_TANK = reg("big_tank", new VehicleItem(new Item.Properties().setId(key("big_tank")).stacksTo(1),
+            () -> ModEntities.BIG_TANK));
     public static final Item CAR = reg("car", new VehicleItem(new Item.Properties().setId(key("car")).stacksTo(1),
             () -> ModEntities.CAR));
 

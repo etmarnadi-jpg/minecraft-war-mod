@@ -1,0 +1,19 @@
+{
+ "type": "minecraft:crafting_shapeless",
+ "category": "equipment",
+ "ingredients": [
+  "warmachines:tank",
+  "warmachines:tank",
+  "warmachines:tank",
+  "warmachines:tank",
+  "minecraft:iron_block",
+  "minecraft:iron_block",
+  "minecraft:iron_block",
+  "minecraft:glass",
+  "minecraft:glass"
+ ],
+ "result": {
+  "id": "warmachines:big_tank",
+  "count": 1
+ }
+}

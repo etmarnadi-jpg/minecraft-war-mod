@@ -58,6 +58,8 @@ public final class Shooting {
     /** Tank shells fired and the last one's numbers (self-test). */
     public static int shellsFired;
     public static Vec3 lastShellImpact;
+    /** Set by a tank around its own shell: called where the shell landed, just before its blasts (the big tank notes the ground). */
+    public static java.util.function.BiConsumer<ServerLevel, Vec3> beforeShellBlast;
 
     /**
      * A tank shell (instant hit): direct damage to what it hits (counted as an explosion, so tanks take x0.5), a soft
@@ -98,6 +100,7 @@ public final class Shooting {
         level.playSound(null, from.x, from.y, from.z, net.minecraft.sounds.SoundEvents.GENERIC_EXPLODE.value(), SoundSource.PLAYERS, 2.5f, 0.7f);
         if (!hit) return null;
         lastShellImpact = impact;
+        if (beforeShellBlast != null) beforeShellBlast.accept(level, impact);
         blast(level, shooter, impact, mainPower, true);
         for (int i = 0; i < extraBlasts; i++) {
             double a = rnd.nextDouble() * Math.PI * 2, r = extraRadius * (0.4 + 0.6 * rnd.nextDouble());
@@ -111,6 +114,8 @@ public final class Shooting {
 
     /** True while a gun is applying its damage, so vehicles can tell bullets from a punch. */
     public static boolean SHOOTING;
+    /** Where the bullet being applied struck (set with SHOOTING), so armour can spark at the spot. */
+    public static Vec3 lastHitAt;
 
     /** Returns where the shot landed, or null if it hit nothing. */
     public static Vec3 shoot(ServerPlayer shooter, Vec3 from, Vec3 dir, double range, float spreadDeg,
@@ -219,7 +224,8 @@ public final class Shooting {
                 DamageSource src = shooter instanceof net.minecraft.world.entity.player.Player pl
                         ? level.damageSources().playerAttack(pl) : level.damageSources().mobAttack(shooter);
                 SHOOTING = true;
-                try { target.hurtServer(level, src, damage); } finally { SHOOTING = false; }
+                lastHitAt = impact;
+                try { target.hurtServer(level, src, damage); } finally { SHOOTING = false; lastHitAt = null; }
             }
         }
         // tracer + muzzle flash
@@ -302,7 +308,8 @@ public final class Shooting {
                 DamageSource src = shooter instanceof net.minecraft.world.entity.player.Player pl
                         ? level.damageSources().playerAttack(pl) : level.damageSources().mobAttack(shooter);
                 SHOOTING = true;
-                try { target.hurtServer(level, src, damage); } finally { SHOOTING = false; }
+                lastHitAt = impact;
+                try { target.hurtServer(level, src, damage); } finally { SHOOTING = false; lastHitAt = null; }
                 cannonHits++;
             }
         }

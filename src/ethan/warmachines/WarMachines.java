@@ -13,6 +13,8 @@ import net.minecraft.resources.ResourceKey;
 import net.minecraft.world.item.CreativeModeTab;
 
 public class WarMachines implements ModInitializer {
+    /** Self-test: hits the big tank's armour kept off someone inside. */
+    public static int shieldedInBigTank;
     private static boolean has(net.minecraft.server.level.ServerPlayer p, net.minecraft.world.item.Item it) {
         var inv = p.getInventory();
         for (int i = 0; i < inv.getContainerSize(); i++) if (inv.getItem(i).is(it)) return true;
@@ -26,7 +28,8 @@ public class WarMachines implements ModInitializer {
         sweepRocketLaunchers(p);
         for (net.minecraft.world.item.Item it : new net.minecraft.world.item.Item[]{
                 ModItems.PISTOL, ModItems.AK, ModItems.MACHINE_GUN, ModItems.MASK_OF_DOOM, ModItems.TANK, ModItems.CAR, ModItems.FIGHTER_JET,
-                ModItems.PILOT_HELMET, ModItems.FLIGHT_SUIT, ModItems.FLIGHT_SUIT_LEGS, ModItems.FLIGHT_BOOTS}) {
+                ModItems.PILOT_HELMET, ModItems.FLIGHT_SUIT, ModItems.FLIGHT_SUIT_LEGS, ModItems.FLIGHT_BOOTS,
+                ModItems.BIG_TANK}) {   // phase 4 added last: in a nearly full bag the older items keep their place, the big tank drops beside him
             boolean h = has(p, it);
             if (h) continue;
             var st = new net.minecraft.world.item.ItemStack(it);
@@ -83,6 +86,7 @@ public class WarMachines implements ModInitializer {
         ModItems.init();
         ModEntities.init();
         FabricDefaultAttributeRegistry.register(ModEntities.TANK, Tank.createAttributes());
+        FabricDefaultAttributeRegistry.register(ModEntities.BIG_TANK, ethan.warmachines.entity.BigTank.createAttributes());
         FabricDefaultAttributeRegistry.register(ModEntities.CAR, Car.createAttributes());
         FabricDefaultAttributeRegistry.register(ModEntities.FIGHTER_JET, ethan.warmachines.entity.FighterJet.createAttributes());
         // the jet pilot's game reports throttle, speed, bank, gear and crash damage every tick
@@ -151,6 +155,8 @@ public class WarMachines implements ModInitializer {
         // no fall damage for players or the vehicles
         net.fabricmc.fabric.api.entity.event.v1.ServerLivingEntityEvents.ALLOW_DAMAGE.register((entity, source, amount) -> {
             if (entity instanceof net.minecraft.world.entity.animal.golem.IronGolem && source.getEntity() instanceof net.minecraft.server.level.ServerPlayer sp) Village.provoke(sp);
+            // inside the big tank: armoured, nothing aimed at the tank (bullets, arrows, blasts, blows from outside) gets through
+            if (entity.getVehicle() instanceof ethan.warmachines.entity.BigTank bt && bt.shields(entity, source)) { shieldedInBigTank++; return false; }
             return !(source.is(net.minecraft.tags.DamageTypeTags.IS_FALL)
                   && (entity instanceof net.minecraft.server.level.ServerPlayer || entity instanceof ethan.warmachines.entity.Machine));
         });
@@ -179,6 +185,7 @@ public class WarMachines implements ModInitializer {
             out.accept(ModItems.BULLET);
             out.accept(ModItems.TANK_SHELL);
             out.accept(ModItems.TANK);
+            out.accept(ModItems.BIG_TANK);
             out.accept(ModItems.CAR);
             out.accept(ModItems.FIGHTER_JET);
             out.accept(ModItems.PILOT_HELMET);

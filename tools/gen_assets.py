@@ -236,6 +236,12 @@ def jet_texture():
     img.save(os.path.join(A, "textures/entity", "jet.png"))
 jet_texture()
 
+# the big tank (war phase 4): 512 x 512, painted by tools/gen_bigtank.py
+import sys as _sys
+_sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import gen_bigtank
+gen_bigtank.paint_texture(os.path.join(A, "textures/entity", "big_tank.png"))
+
 # ---------- item icons (16x16 pixel art) ----------
 PAL = {'.': None, 'D': (34, 34, 40), 'G': (108, 114, 126), 'L': (160, 166, 178), 'K': (112, 72, 40),
        'k': (80, 50, 28), 'Y': (214, 170, 60), 'y': (150, 110, 30), 'R': (190, 40, 40), 'g': (82, 96, 50),
@@ -244,6 +250,23 @@ PAL = {'.': None, 'D': (34, 34, 40), 'G': (108, 114, 126), 'L': (160, 166, 178),
        'J': (128, 140, 154), 'j': (88, 99, 114), 'c': (54, 80, 96), 'C': (150, 190, 205), 'F': (255, 160, 50), 'f': (255, 90, 30)}
 
 ART = {
+ "big_tank": [
+  "................",
+  "................",
+  "................",
+  "........hhh.....",
+  "DDDDDDDhhhhhJ...",
+  "......ggggggg...",
+  ".....gCCgCCgg...",
+  "....ggggggggggg.",
+  "..ggggggggggggg.",
+  "..BBBBBBBBBBBBB.",
+  ".BGBGBGBGBGBGBGB",
+  "..BBBBBBBBBBBBB.",
+  "................",
+  "................",
+  "................",
+  "................"],
  "pistol": [
   "................",
   "................",
@@ -572,10 +595,10 @@ json.dump({
     "item.warmachines.bullet": "Bullet", "item.warmachines.tank_shell": "Tank Shell",
     "item.warmachines.mask_of_doom": "Mask of Doom", "item.warmachines.doom_helmet": "Doom Helmet", "item.warmachines.doom_chestplate": "Doom Chestplate",
     "item.warmachines.doom_leggings": "Doom Leggings", "item.warmachines.doom_boots": "Doom Boots",
-    "item.warmachines.tank": "Tank", "item.warmachines.car": "Car", "item.warmachines.fighter_jet": "Fighter Jet",
+    "item.warmachines.tank": "Tank", "item.warmachines.big_tank": "Big Tank", "item.warmachines.car": "Car", "item.warmachines.fighter_jet": "Fighter Jet",
     "item.warmachines.pilot_helmet": "Pilot Helmet", "item.warmachines.flight_suit": "Flight Suit",
     "item.warmachines.flight_suit_legs": "Flight Suit Trousers", "item.warmachines.flight_boots": "Flight Boots",
-    "entity.warmachines.tank": "Tank", "entity.warmachines.car": "Car", "entity.warmachines.fighter_jet": "Fighter Jet", "entity.warmachines.ordnance": "Jet Missile",
+    "entity.warmachines.tank": "Tank", "entity.warmachines.big_tank": "Big Tank", "entity.warmachines.car": "Car", "entity.warmachines.fighter_jet": "Fighter Jet", "entity.warmachines.ordnance": "Jet Missile",
     "key.warmachines.reload": "Reload gun", "key.category.warmachines.war_machines": "War Machines",
 }, open(os.path.join(A, "lang/en_us.json"), "w"), indent=1)
 
@@ -593,6 +616,8 @@ recipe("pistol", [I, I, I, G, S], "pistol")
 recipe("ak", [I, I, I, I, I, S, "#minecraft:planks", G, G], "ak")
 recipe("machine_gun", ["minecraft:iron_block", "minecraft:iron_block", I, I, I, RS, G, G, S], "machine_gun")
 recipe("tank", ["minecraft:iron_block"] * 5 + ["minecraft:tnt", "minecraft:tnt", "minecraft:furnace", "minecraft:minecart"], "tank")
+# SPEC-04 asks for 4 tanks + 9 iron blocks + 4 glass (17 items), but a crafting grid holds 9: the closest that fits
+recipe("big_tank", ["warmachines:tank"] * 4 + ["minecraft:iron_block"] * 3 + ["minecraft:glass"] * 2, "big_tank")
 recipe("car", [I] * 5 + ["minecraft:redstone_block", "minecraft:black_wool", "minecraft:black_wool", "minecraft:glass_pane"], "car")
 recipe("fighter_jet", ["minecraft:iron_block"] * 4 + ["minecraft:glass_pane", "minecraft:redstone_block", "minecraft:blaze_rod", "minecraft:blaze_rod", "minecraft:firework_rocket"], "fighter_jet")
 recipe("mask_of_doom", ["minecraft:nether_star", "minecraft:obsidian", "minecraft:obsidian", "minecraft:emerald_block", "minecraft:wither_skeleton_skull"], "mask_of_doom")

@@ -78,18 +78,54 @@ public class Tank extends Machine {
         if (now < nextShot) return false;
         // infinite ammo: shells are never used up
         nextShot = now + cannonCooldown();
+        shots++;
+        lastShotAt = now;
         Vec3 base = new Vec3(getX(), getY() + gunHeight(), getZ());
         Vec3 look = aimPoint.subtract(base);
         look = look.lengthSqr() < 1e-4 ? shooter.getLookAngle() : look.normalize();
-        Vec3 muzzle = base.add(look.scale(2.4));
-        Vec3 dir = aimPoint.subtract(muzzle);
+        Vec3 muzzle = muzzleAt(base, look);
+        Vec3 from = shellFrom(base, look, muzzle);
+        Vec3 dir = aimPoint.subtract(from);
         dir = (dir.lengthSqr() < 1.0 || dir.dot(look) <= 0) ? look : dir.normalize();
-        Shooting.shell(shooter, muzzle, dir, 600, 0.15f, cannonDirect(), cannonPower(), cannonExtraBlasts(), cannonExtraPower(), 6.0);
-        level.playSound(null, getX(), getY(), getZ(), SoundEvents.FIREWORK_ROCKET_LARGE_BLAST, SoundSource.PLAYERS, 3f, 0.5f);
-        level.sendParticles(net.minecraft.core.particles.ParticleTypes.LARGE_SMOKE, muzzle.x, muzzle.y, muzzle.z, 12, 0.2, 0.2, 0.2, 0.05);
+        Vec3 impact;
+        Shooting.beforeShellBlast = this::beforeShellBlast;
+        try {
+            impact = Shooting.shell(shooter, from, dir, 600, 0.15f, cannonDirect(), cannonPower(), cannonExtraBlasts(), cannonExtraPower(), cannonExtraRadius());
+        } finally {
+            Shooting.beforeShellBlast = null;
+        }
+        if (impact != null) afterShell(level, impact);
+        muzzleEffects(level, muzzle, look);
+        onCannonFired();
         // recoil push
         setDeltaMovement(getDeltaMovement().add(look.x * -0.15, 0, look.z * -0.15));
         return true;
+    }
+
+    /** Shots fired by any tank and the game time of the last one (self-test). */
+    public static int shots;
+    public static long lastShotAt;
+
+    /** Where this tank's shell landed, just before its blasts go off (the big tank notes the ground there). */
+    protected void beforeShellBlast(ServerLevel level, Vec3 impact) { }
+    /** After a shell has landed and blown its crater (the big tank settles its crater). */
+    protected void afterShell(ServerLevel level, Vec3 impact) { }
+
+    /** Where the barrel ends (smoke and flash there). */
+    protected Vec3 muzzleAt(Vec3 base, Vec3 look) { return base.add(look.scale(2.4)); }
+    /** Where the shell starts its flight (the small tank: the muzzle). */
+    protected Vec3 shellFrom(Vec3 base, Vec3 look, Vec3 muzzle) { return muzzle; }
+    /** The extra blasts land within this distance of the impact. */
+    protected double cannonExtraRadius() { return 6.0; }
+    protected void muzzleEffects(ServerLevel level, Vec3 muzzle, Vec3 look) {
+        level.playSound(null, getX(), getY(), getZ(), SoundEvents.FIREWORK_ROCKET_LARGE_BLAST, SoundSource.PLAYERS, 3f, 0.5f);
+        level.sendParticles(net.minecraft.core.particles.ParticleTypes.LARGE_SMOKE, muzzle.x, muzzle.y, muzzle.z, 12, 0.2, 0.2, 0.2, 0.05);
+    }
+    protected void onCannonFired() {}
+    /** Where rocket i of a salvo leaves (the small tank: left and right of the turret, pairs stacked). */
+    protected Vec3 rocketFrom(int i, Vec3 base, Vec3 dir, Vec3 right) {
+        double side = (i % 2 == 0 ? -1 : 1) * (0.9 + (i / 2) * 0.45);
+        return base.add(dir.scale(2.0)).add(right.scale(side)).add(0, 0.25 + (i / 2) * 0.35, 0);
     }
 
     /** F while driving: a salvo of rockets where the driver is looking. */
@@ -113,7 +149,7 @@ public class Tank extends Machine {
         int n = rocketSalvo();
         for (int i = 0; i < n; i++) {
             double side = (i % 2 == 0 ? -1 : 1) * (0.9 + (i / 2) * 0.45);
-            Vec3 from = base.add(dir.scale(2.0)).add(right.scale(side)).add(0, 0.25 + (i / 2) * 0.35, 0);
+            Vec3 from = rocketFrom(i, base, dir, right);
             Projectiles.launchRocket(shooter, from, aimPoint.add(right.scale(side * 0.5)), rocketDirect(), rocketPower(), rocketRange());
         }
         level.playSound(null, getX(), getY(), getZ(), SoundEvents.FIREWORK_ROCKET_LAUNCH, SoundSource.PLAYERS, 3f, 0.6f);

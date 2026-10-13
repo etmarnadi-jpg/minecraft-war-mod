@@ -1,0 +1,31 @@
+# MAP: where things are (Minecraft Java mods; started war phase 4, 12 Oct 2026)
+
+Read PICK-UP.md first; this file only says where to look.
+
+## Build, test, install
+- `./build.sh`: runs `tools/gen_assets.py` (textures, icons, lang, recipes) then javac of all `src/`, makes `bedrockcontrols-2.0.0.jar`. `--stage` copies it to `staged/` (the watcher `war/install-when-closed.sh` installs it when Ethan's game closes). `--install` only when his game is closed.
+- Classpath (build.sh line 8): `M/versions/26.3/26.3.jar` + `deps/modules/*.jar` + every jar in `M/libraries`. Look up a Minecraft API with `javap -cp "$M/versions/26.3/26.3.jar" <class>` (add `-p` for private members).
+- Selftest: `(cd selftest && ./build.sh)`, then `selftest/run-bg.sh`. Results: `[BCTEST] PASS/FAIL` lines; log `testrun/logs/latest.log`; pictures `testrun/screenshots/`. Waits up to 400 x 3 s.
+- Quick debug run of only the big tank checks: `BCTEST_ONLY=bigtank selftest/run-bg.sh` (not the full suite; never count it as one).
+- Shooting details: `Shooting.shell` = main blast at the impact + extra blasts up to `extraRadius` out and 2 lower (their force runs through the fresh hole, so craters can be undercut 20+ blocks from the impact); vanilla `ServerExplosion` rays lose 0.225 per 0.3 block in air.
+- Test gate (manager, 13 Oct): Ethan's game not running (`pgrep -f "FabricMcEmu.*Application Support/minecraft"` empty), `memory_pressure` free >= 30 %, `sysctl -n kern.memorystatus_vm_pressure_level` 1 or 2 (4 = wait).
+
+## Mod code (`src/ethan/warmachines/`)
+- `WarMachines.java`: registration, kit (`giveKit`), creative tab, ALLOW_DAMAGE rules (golem anger, big tank keeps riders safe), commands.
+- `ModItems.java`, `ModEntities.java`: items and entity types (sizes, tracking range).
+- `Shooting.java`: bullets (`shoot`), tank shells (`shell`), counters for tests, `SHOOTING` flag and `lastHitAt` while a bullet hurts something.
+- `Projectiles.java`, `entity/Ordnance.java`: rockets, missiles, bombs.
+- `PerfStats.java`: per-system tick cost (`[perf]` lines once a minute; `avgMs`, `maxMs`, `flush` for tests).
+- `entity/Machine.java`: every vehicle (seats, driving, climbing, autopilot hook). `entity/Tank.java`: cannon + F rockets, with hooks the big tank overrides (`muzzleAt`, `shellFrom`, `cannonExtraRadius`, `muzzleEffects`, `onCannonFired`, `rocketFrom`, `beforeShellBlast`/`afterShell` around its own shell; `Shooting.beforeShellBlast` is set only during that call). `entity/BigTank.java`: the big tank (seats, bullet-proof, shields riders, `crewFire`, `seatMesh`, `settleCrater`: its crater's undercut rim caves in and the walls slump to steps of 3 so it can drive out). `Machine.climbAssist`/`obstacleAhead`: the climb logic (`climbBlocked` 1 = no room to rise, 2 = no room on top). `entity/FighterJet.java`, `entity/Car.java`.
+- Client (`client/`): `WarMachinesClient.java` (keys, renderer registration), `JetMesh.java` (mesh builder `B`: quad/tri/loft/tube/box; `Part` = 8 floats per vertex), `JetRenderer.java` (`draw`, `drawColoured`), `BigTankMesh.java` + `BigTankRenderer.java` (the big tank's model), `MachineModel/MachineRenderer` (small tank, car).
+- Mesh space for the jet and big tank: +x right, +y up, -z front, y 0 = ground. Renderer turns by `180 - yaw`.
+- Textures are painted by Python: `tools/gen_assets.py` (all), `tools/gen_bigtank.py` (big tank 512 texture; its UV layout is in the BigTankMesh comments).
+
+## Selftest (`selftest/src/ethan/bctest/mixin/TestMixin.java`)
+- One tick hook; old tests by tick number `n`, then `gunTests`, then `vehicleTests` stages: climb trials, crater, rockets, damage, jet (`jetTests`), big tank (`bigTankTests`, stages 0..8), DONE.
+- Helpers: `gp`, `lane`, `dropVehicle`, `spawnVehicle`, `bigAt`, `crewman`, `aim`, `shot`, `hideHud`.
+- `holdOnServer(consumer)` runs code at the end of every server tick (Fabric END_SERVER_TICK); `serverHold = null` stops it. Use it for held-trigger timing checks: a key held on a busy client reaches the server late.
+- Under load the client and server tick apart: judge in server game time, wait for state (alive, seated in the NEW vehicle) instead of fixed tick numbers, and use `>=` for counters the client may see jump.
+
+## Records
+- `war/SPEC-*.md` specs, `war/PROGRESS.md` facts for later phases, `war/PHASE-N-REPORT.md` results, `war/screens/` pictures.
