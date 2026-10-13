@@ -29,7 +29,8 @@ public class WarMachines implements ModInitializer {
         for (net.minecraft.world.item.Item it : new net.minecraft.world.item.Item[]{
                 ModItems.PISTOL, ModItems.AK, ModItems.MACHINE_GUN, ModItems.MASK_OF_DOOM, ModItems.TANK, ModItems.CAR, ModItems.FIGHTER_JET,
                 ModItems.PILOT_HELMET, ModItems.FLIGHT_SUIT, ModItems.FLIGHT_SUIT_LEGS, ModItems.FLIGHT_BOOTS,
-                ModItems.BIG_TANK}) {   // phase 4 added last: in a nearly full bag the older items keep their place, the big tank drops beside him
+                ModItems.BIG_TANK,   // phase 4 added last: in a nearly full bag the older items keep their place, the big tank drops beside him
+                ModItems.COMBAT_HELMET, ModItems.TACTICAL_VEST, ModItems.COMBAT_PANTS, ModItems.COMBAT_BOOTS}) {   // phase 5: the soldiers' gear, so he can wear it too
             boolean h = has(p, it);
             if (h) continue;
             var st = new net.minecraft.world.item.ItemStack(it);
@@ -81,6 +82,24 @@ public class WarMachines implements ModInitializer {
         System.out.println("[warclean] bag now: " + sb);
     }
 
+    /** /warspawn soldier: n soldiers of a kind in a row 3 blocks in front of the player, facing where he faces. */
+    private static int spawnSoldiers(net.minecraft.commands.CommandSourceStack src, String kindName, int n) throws com.mojang.brigadier.exceptions.CommandSyntaxException {
+        var p = src.getPlayerOrException();
+        ethan.warmachines.entity.Soldier.Kind kind;
+        try { kind = ethan.warmachines.entity.Soldier.Kind.valueOf(kindName.toUpperCase(java.util.Locale.ROOT)); }
+        catch (IllegalArgumentException e) { src.sendFailure(net.minecraft.network.chat.Component.literal("kinds: rifleman, gunner, pistoleer, pilot")); return 0; }
+        var l = p.level();
+        float yaw = p.getYRot();
+        net.minecraft.world.phys.Vec3 fwd = net.minecraft.world.phys.Vec3.directionFromRotation(0, yaw), side = new net.minecraft.world.phys.Vec3(-fwd.z, 0, fwd.x);
+        for (int i = 0; i < n; i++) {
+            var at = p.position().add(fwd.scale(3)).add(side.scale((i - (n - 1) / 2.0) * 1.2));
+            var s = ethan.warmachines.entity.Soldier.spawn(l, at, kind, net.minecraft.core.BlockPos.containing(at));
+            if (s != null) { s.setHoldYaw(yaw); s.setYRot(yaw); s.setYHeadRot(yaw); s.setYBodyRot(yaw); }
+        }
+        src.sendSuccess(() -> net.minecraft.network.chat.Component.literal(n + " " + kindName + (n > 1 ? "s" : "")), false);
+        return n;
+    }
+
     @Override
     public void onInitialize() {
         ModItems.init();
@@ -89,6 +108,7 @@ public class WarMachines implements ModInitializer {
         FabricDefaultAttributeRegistry.register(ModEntities.BIG_TANK, ethan.warmachines.entity.BigTank.createAttributes());
         FabricDefaultAttributeRegistry.register(ModEntities.CAR, Car.createAttributes());
         FabricDefaultAttributeRegistry.register(ModEntities.FIGHTER_JET, ethan.warmachines.entity.FighterJet.createAttributes());
+        FabricDefaultAttributeRegistry.register(ModEntities.SOLDIER, ethan.warmachines.entity.Soldier.createAttributes());
         // the jet pilot's game reports throttle, speed, bank, gear and crash damage every tick
         PayloadTypeRegistry.serverboundPlay().register(JetControlPayload.TYPE, JetControlPayload.CODEC);
         ServerPlayNetworking.registerGlobalReceiver(JetControlPayload.TYPE, (payload, context) -> {
@@ -169,6 +189,16 @@ public class WarMachines implements ModInitializer {
                 Village.check(ctx.getSource().getPlayerOrException());
                 return 1;
             }));
+            // /warspawn soldier <rifleman|gunner|pistoleer|pilot> [n]: soldiers in a row in front of the player, guarding there
+            dispatcher.register(net.minecraft.commands.Commands.literal("warspawn")
+                    .requires(net.minecraft.commands.Commands.hasPermission(net.minecraft.commands.Commands.LEVEL_GAMEMASTERS))
+                    .then(net.minecraft.commands.Commands.literal("soldier")
+                            .then(net.minecraft.commands.Commands.argument("kind", com.mojang.brigadier.arguments.StringArgumentType.word())
+                                    .suggests((c, b) -> net.minecraft.commands.SharedSuggestionProvider.suggest(new String[]{"rifleman", "gunner", "pistoleer", "pilot"}, b))
+                                    .executes(ctx -> spawnSoldiers(ctx.getSource(), com.mojang.brigadier.arguments.StringArgumentType.getString(ctx, "kind"), 1))
+                                    .then(net.minecraft.commands.Commands.argument("n", com.mojang.brigadier.arguments.IntegerArgumentType.integer(1, 32))
+                                            .executes(ctx -> spawnSoldiers(ctx.getSource(), com.mojang.brigadier.arguments.StringArgumentType.getString(ctx, "kind"),
+                                                    com.mojang.brigadier.arguments.IntegerArgumentType.getInteger(ctx, "n")))))));
             dispatcher.register(net.minecraft.commands.Commands.literal("warclean").executes(ctx -> {
                 cleanKit(ctx.getSource().getPlayerOrException());
                 return 1;
@@ -192,6 +222,14 @@ public class WarMachines implements ModInitializer {
             out.accept(ModItems.FLIGHT_SUIT);
             out.accept(ModItems.FLIGHT_SUIT_LEGS);
             out.accept(ModItems.FLIGHT_BOOTS);
+            out.accept(ModItems.COMBAT_HELMET);
+            out.accept(ModItems.TACTICAL_VEST);
+            out.accept(ModItems.COMBAT_PANTS);
+            out.accept(ModItems.COMBAT_BOOTS);
+            out.accept(ModItems.BLACK_COMBAT_HELMET);
+            out.accept(ModItems.BLACK_TACTICAL_VEST);
+            out.accept(ModItems.BLACK_COMBAT_PANTS);
+            out.accept(ModItems.BLACK_COMBAT_BOOTS);
         });
     }
 }

@@ -589,8 +589,13 @@ for name, rows in ART.items():
     json.dump({"model": {"type": "minecraft:model", "model": "warmachines:item/" + name}},
               open(os.path.join(A, "items", name + ".json"), "w"))
 
+# ---------- the soldiers (war phase 5): skins, kit, combat armour, gear icons, the guns as 3D items (overwrites the
+# three guns' item files written just above) ----------
+import gen_soldiers
+gen_soldiers.generate(A)
+
 # ---------- names ----------
-json.dump({
+_lang = {
     "item.warmachines.pistol": "Pistol", "item.warmachines.ak": "AK", "item.warmachines.machine_gun": "Machine Gun", "item.warmachines.rocket_launcher": "Rocket Launcher (retired, tanks only)",
     "item.warmachines.bullet": "Bullet", "item.warmachines.tank_shell": "Tank Shell",
     "item.warmachines.mask_of_doom": "Mask of Doom", "item.warmachines.doom_helmet": "Doom Helmet", "item.warmachines.doom_chestplate": "Doom Chestplate",
@@ -600,7 +605,9 @@ json.dump({
     "item.warmachines.flight_suit_legs": "Flight Suit Trousers", "item.warmachines.flight_boots": "Flight Boots",
     "entity.warmachines.tank": "Tank", "entity.warmachines.big_tank": "Big Tank", "entity.warmachines.car": "Car", "entity.warmachines.fighter_jet": "Fighter Jet", "entity.warmachines.ordnance": "Jet Missile",
     "key.warmachines.reload": "Reload gun", "key.category.warmachines.war_machines": "War Machines",
-}, open(os.path.join(A, "lang/en_us.json"), "w"), indent=1)
+}
+_lang.update(gen_soldiers.LANG)
+json.dump(_lang, open(os.path.join(A, "lang/en_us.json"), "w"), indent=1)
 
 # ---------- recipes (shapeless) ----------
 def recipe(name, ings, result, count=1, cat="equipment"):

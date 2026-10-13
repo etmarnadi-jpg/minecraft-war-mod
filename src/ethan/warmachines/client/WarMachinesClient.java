@@ -29,6 +29,7 @@ public class WarMachinesClient implements ClientModInitializer {
     private static void registerGear(net.minecraft.client.renderer.entity.LivingEntityRenderer renderer,
                                      net.fabricmc.fabric.api.client.rendering.v1.LivingEntityRenderLayerRegistrationCallback.RegistrationHelper helper) {
         helper.register(new PilotGearLayer(renderer));
+        helper.register(new CombatGearLayer(renderer));
     }
 
     @Override
@@ -50,6 +51,10 @@ public class WarMachinesClient implements ClientModInitializer {
             return mc.player != null && t.hasPassenger(mc.player);
         };
         EntityRendererRegistry.register(ModEntities.ORDNANCE, OrdnanceRenderer::new);
+        // the soldiers (war spec 05) and the guns as 3D items (soldiers' and the player's)
+        EntityRendererRegistry.register(ModEntities.SOLDIER, SoldierRenderer::new);
+        GunItemRenderer.register();
+        SoldierRenderer.warmUp();
         // the pilot helmet's visor, oxygen mask and hose in 3D on every person (players, zombies, later the AI pilots)
         net.fabricmc.fabric.api.client.rendering.v1.LivingEntityRenderLayerRegistrationCallback.EVENT.register((type, renderer, helper, ctx) -> {
             if (renderer.getModel() instanceof net.minecraft.client.model.HumanoidModel<?>) registerGear(renderer, helper);
@@ -104,6 +109,7 @@ public class WarMachinesClient implements ClientModInitializer {
 
     /** End of every client tick: the jet pilot's game tells the server throttle, speed, bank, gear and crash damage. */
     private static void endTick(Minecraft mc) {
+        GunItemRenderer.tick(mc);
         var jet = pilotedJet(mc);
         if (jet != null) {
             float impact = jet.pendingImpact;

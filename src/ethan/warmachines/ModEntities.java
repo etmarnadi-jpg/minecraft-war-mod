@@ -47,5 +47,11 @@ public final class ModEntities {
                     .sized(0.4f, 0.4f).clientTrackingRange(16).updateInterval(1).noSave().fireImmune()
                     .build(key("ordnance")));
 
+    /** My soldiers (war spec 05): player-sized. */
+    public static final EntityType<ethan.warmachines.entity.Soldier> SOLDIER = Registry.register(BuiltInRegistries.ENTITY_TYPE, key("soldier"),
+            EntityType.Builder.<ethan.warmachines.entity.Soldier>of(ethan.warmachines.entity.Soldier::new, MobCategory.MISC)
+                    .sized(0.6f, 1.8f).eyeHeight(1.62f).clientTrackingRange(10)
+                    .build(key("soldier")));
+
     public static void init() {}
 }

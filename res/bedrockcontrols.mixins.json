@@ -5,7 +5,8 @@
   "client": [
     "MinecraftMixin",
     "KeyMappingMixin",
-    "EntityRenderDispatcherMixin"
+    "EntityRenderDispatcherMixin",
+    "AvatarRendererMixin"
   ],
   "injectors": {
     "defaultRequire": 1

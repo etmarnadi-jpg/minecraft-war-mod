@@ -1,0 +1,25 @@
+package ethan.warmachines.client;
+
+import net.minecraft.resources.Identifier;
+
+/**
+ * The soldiers' kit picture (256 x 256, painted by tools/gen_soldiers.py): 16 x 16 patches for the gear and the guns.
+ * Two pictures with the same layout: camouflage and all black (the gun patches are the same in both).
+ */
+public final class Kit {
+    private Kit() {}
+
+    public static final Identifier TEXTURE = Identifier.fromNamespaceAndPath("warmachines", "textures/entity/soldier_kit.png");
+    public static final Identifier TEXTURE_BLACK = Identifier.fromNamespaceAndPath("warmachines", "textures/entity/soldier_kit_black.png");
+
+    private static float[] p(int col, int row) { return new float[]{col * 16, row * 16, col * 16 + 16, row * 16 + 16}; }
+
+    // row 0: cloth and gear (black in the black picture)
+    static final float[] CAMO = p(0, 0), CAMO_D = p(1, 0), NET = p(2, 0), WEB = p(3, 0), POUCH = p(4, 0), VEST = p(5, 0),
+            RADIO = p(6, 0), ANT = p(7, 0), KNEE = p(8, 0), BOOT = p(9, 0), SOLE = p(10, 0), BERET = p(11, 0), GOLD = p(12, 0),
+            BANDANA = p(13, 0), BEANIE = p(14, 0), PACK = p(15, 0);
+    // row 1: metal, wood and the rest (the same in both pictures)
+    static final float[] NVG = p(0, 1), LENS = p(1, 1), BRASS = p(2, 1), GUNMETAL = p(3, 1), WOOD = p(4, 1), PARK = p(5, 1),
+            STEEL = p(6, 1), MAG = p(7, 1), AMMOBOX = p(8, 1), BELT = p(9, 1), GRIP = p(10, 1), LEATHER = p(11, 1), FLAG = p(12, 1),
+            TAPE = p(13, 1), FLASH = p(14, 1), SKIN = p(15, 1);
+}

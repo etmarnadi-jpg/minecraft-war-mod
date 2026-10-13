@@ -22,7 +22,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 public abstract class TestMixin implements ethan.bctest.Acc {
     @org.spongepowered.asm.mixin.Shadow protected int missTime;
     public int bctest$miss() { return missTime; }
-    private static int n = -1, waiting = 0;
+    private static int n = -1, waiting = 0, syncWait = 0, groundWait = 0;
     private static Zombie z;
     private static ServerPlayer sp;
     private static float zStartHp;
@@ -30,6 +30,8 @@ public abstract class TestMixin implements ethan.bctest.Acc {
 
     /** Debug runs only: BCTEST_ONLY=bigtank in the environment runs just the big tank checks. The full suite never sets it. */
     private static final boolean ONLY_BIG = "bigtank".equals(System.getenv("BCTEST_ONLY"));
+    /** Debug runs only: BCTEST_ONLY=soldiers runs just the soldier checks (phase 5). */
+    private static final boolean ONLY_SOLDIERS = "soldiers".equals(System.getenv("BCTEST_ONLY"));
 
     private static void log(String s) { System.out.println("[BCTEST] " + s); }
 
@@ -43,7 +45,14 @@ public abstract class TestMixin implements ethan.bctest.Acc {
             }
             if (mc.player.isDeadOrDying()) return;
             n++;
-            if (ONLY_BIG && n >= 40) { if (n == 40) { mc.options.keyShift.setDown(false); log("BCTEST_ONLY=bigtank: only the big tank checks run (a quick debug run, not the full suite)"); gTest = 8; vStage = 0; vT = 0; } vehicleTests(mc); return; }
+            // the saved player can join in mid-air and fall for 2 s (seen in phase 5: from y 91 to 56; the zombie was put at
+            // y 91 and F swung at air): the old tests start once the player stands on the ground
+            if (n == 0 && !(ONLY_BIG || ONLY_SOLDIERS) && !mc.player.onGround() && groundWait++ < 400) {
+                if (groundWait == 1) log("dbg waiting for the player to land (client y " + mc.player.getY() + ")");
+                n--;
+                return;
+            }
+            if ((ONLY_BIG || ONLY_SOLDIERS) && n >= 40) { if (n == 40) { mc.options.keyShift.setDown(false); log("BCTEST_ONLY=" + System.getenv("BCTEST_ONLY") + ": only those checks run (a quick debug run, not the full suite)"); gTest = 8; vStage = 0; vT = 0; } vehicleTests(mc); return; }
             if (n == 0) {
                 var server = mc.getSingleplayerServer();
                 server.execute(() -> {
@@ -76,6 +85,17 @@ public abstract class TestMixin implements ethan.bctest.Acc {
                 return;
             }
             if (z == null) { n = 0; return; }
+            // a busy client can join a step behind the server and fall (seen once in phase 5: client y 56, server y 91, so F
+            // hit air): wait until the client stands where the server put the player, sending the position again now and then
+            if (n >= 1 && n < 20 && mc.player.position().distanceTo(z.position()) > 4 && syncWait < 300) {
+                if (syncWait++ % 20 == 0) {
+                    log("dbg the client player is at " + mc.player.position() + ", the server's at " + sp.position() + ": sending the position again");
+                    var s0 = sp;
+                    mc.getSingleplayerServer().execute(() -> s0.connection.teleport(s0.getX(), s0.getY(), s0.getZ(), s0.getYRot(), s0.getXRot()));
+                }
+                n--;
+                return;
+            }
             if (n < 60) mc.player.lookAt(EntityAnchorArgument.Anchor.EYES, new Vec3(z.getX(), z.getY() + 1.2, z.getZ()));
             if (n == 20) mc.options.keyShift.setDown(true);
             if (n == 30) log((mc.player.isUsingItem() ? "PASS" : "FAIL") + " 1: Shift raises shield (using=" + mc.player.isUsingItem() + ")");
@@ -855,7 +875,9 @@ public abstract class TestMixin implements ethan.bctest.Acc {
             return;
         }
         if (gStage == 2) {
-            if (gT < reload - 3 && f != mEmptyFired) mNoExtra = false;
+            // judged by the server: once the reload is done the gun may fire again (13 Oct, phase 5 run 2: a busy client was
+            // still at tick 67 of the 70-tick reload when the server had finished it and fired the next round)
+            if (gT < reload - 3 && f != mEmptyFired && ethan.warmachines.Weapons.reloadsDone == mDone0) mNoExtra = false;
             if (slot == 0 && gT == 10) {
                 mHud2 = ethan.warmachines.client.WarMachinesClient.hudText;
                 mHudOk2 = mHud2.contains("RELOADING") && ethan.warmachines.client.WarMachinesClient.hudColor == 0xFFFF9A1E;
@@ -947,10 +969,13 @@ public abstract class TestMixin implements ethan.bctest.Acc {
             mHalf = ethan.warmachines.Weapons.ammo(np, ak).inMag;
             mReload0 = ethan.warmachines.Weapons.reloadsStarted; mDone0 = ethan.warmachines.Weapons.reloadsCancelled;
             KeyMapping.click(VKEY);
+            g5Wait = 0;
         }
         if (gStage == 2 && gT == 9) {
             var a = ethan.warmachines.Weapons.ammo(np, ak);
             boolean started = ethan.warmachines.Weapons.reloadsStarted == mReload0 + 1 && a.reloading();
+            // a busy server can take more than 4 client ticks to read the V press: wait up to 30 more ticks for it
+            if (!started && g5Wait++ < 30) { gT--; return; }
             log((started ? "PASS" : "FAIL") + " T-G5a: V with " + mHalf + "/30 in the AK starts the reload (reloading=" + a.reloading() + ")");
             mc.player.getInventory().setSelectedSlot(1);   // swap to the machine gun
         }
@@ -973,6 +998,8 @@ public abstract class TestMixin implements ethan.bctest.Acc {
             gTest = 6; gStage = 0; gT = 0;
         }
     }
+
+    private int g5Wait;
 
     /** T-G6: /warkit and respawn never give a rocket launcher back; magazines full after respawn; not in any creative tab. */
     private void noLauncherTests(Minecraft mc) {
@@ -1075,7 +1102,7 @@ public abstract class TestMixin implements ethan.bctest.Acc {
                 vb = va.offset(0, 0, 40);
                 log("vehicle arena at " + va + ", crater arena at " + vb);
             });
-            if (vT == 3) { vStage = ONLY_BIG ? CLIMB.length + 5 : 1; vT = 0; }
+            if (vT == 3) { vStage = ONLY_SOLDIERS ? CLIMB.length + 6 : ONLY_BIG ? CLIMB.length + 5 : 1; vT = 0; }
             return;
         }
         if (va == null) return;
@@ -1085,7 +1112,8 @@ public abstract class TestMixin implements ethan.bctest.Acc {
         if (vStage == CLIMB.length + 3) { damageTest(mc); return; }
         if (vStage == CLIMB.length + 4) { jetTests(mc); return; }
         if (vStage == CLIMB.length + 5) { bigTankTests(mc); return; }
-        if (vStage == CLIMB.length + 6) { log("DONE"); n = -2; }
+        if (vStage == CLIMB.length + 6) { soldierTests(mc); return; }
+        if (vStage == CLIMB.length + 7) { log("DONE"); n = -2; }
     }
 
     private void nextStage(Minecraft mc) {
@@ -2488,5 +2516,486 @@ public abstract class TestMixin implements ethan.bctest.Acc {
             }
             default -> nextStage(mc);
         }
+    }
+
+    // ---------- war phase 5: soldiers and sides (SPEC-05 T-S1..T-S6) ----------
+    private static int sStage = 0, sT = 0, sPic = 0, sPicR = 0, sShotAt = -1;
+    private static BlockPos sa;   // the soldier field: a flat grass strip 165 x 33 blocks
+    private static final java.util.List<ethan.warmachines.entity.Soldier> sq = new java.util.concurrent.CopyOnWriteArrayList<>();
+    private static net.minecraft.world.entity.Mob sGolem, sVill, sZom, sSeatG1, sSeatG2;
+    private static int sSeatT;
+    private static long sSeatG0;
+    private static ethan.warmachines.entity.BigTank sSeatTank;
+    private static final java.util.List<ethan.warmachines.entity.Soldier> sCrew = new java.util.concurrent.CopyOnWriteArrayList<>();
+    private static ethan.warmachines.entity.Soldier sMarch;
+    private static long sG0;
+    private static int sShots0;
+    private static float sGolemHp0, sVillHp0;
+    private static volatile float sDamage;
+    private static volatile double[] sPerf;
+    private static volatile long sFirstFull = -1;
+    private static volatile Vec3 sLook;
+    private static float sSpinA, sSpinPA;
+    private static boolean sTaken;
+    private static final java.util.List<Object[]> sPics = new java.util.ArrayList<>();
+
+    private static Vec3 sv(double x, double y, double z) { return new Vec3(sa.getX() + 0.5 + x, sa.getY() + y, sa.getZ() + 0.5 + z); }
+
+    /** Removes the soldiers, golems, villagers, zombies, husks and pillagers on the field (test hygiene between scenes). */
+    private static void sClear(net.minecraft.server.level.ServerLevel l) {
+        var box = new net.minecraft.world.phys.AABB(sa).inflate(170, 40, 60);
+        for (var e : l.getEntitiesOfClass(net.minecraft.world.entity.Mob.class, box, e -> e instanceof ethan.warmachines.entity.Soldier
+                || e instanceof net.minecraft.world.entity.animal.golem.IronGolem || e instanceof net.minecraft.world.entity.npc.villager.AbstractVillager
+                || e instanceof net.minecraft.world.entity.monster.zombie.Zombie || e instanceof net.minecraft.world.entity.monster.illager.AbstractIllager)) e.discard();
+        for (var e : l.getEntitiesOfClass(net.minecraft.world.entity.item.ItemEntity.class, box, e -> true)) e.discard();
+        sq.clear(); sGolem = null; sVill = null; sZom = null;
+    }
+
+    private static void sArena(net.minecraft.server.level.ServerLevel l) {
+        var grass = net.minecraft.world.level.block.Blocks.GRASS_BLOCK.defaultBlockState();
+        var dirt = net.minecraft.world.level.block.Blocks.COARSE_DIRT.defaultBlockState();
+        for (int x = -26; x <= 140; x++) for (int z = -16; z <= 16; z++) {
+            l.setBlock(sa.offset(x, -1, z), Math.floorMod(x * 7 + z * 13, 11) == 0 ? dirt : grass, 2);
+            for (int y = 0; y <= 9; y++) l.setBlock(sa.offset(x, y, z), AIR, 2);
+            if (x % 6 == 0 && z % 6 == 0) l.setBlock(sa.offset(x, 8, z), net.minecraft.world.level.block.Blocks.LIGHT.defaultBlockState(), 2);
+        }
+    }
+
+    private static ethan.warmachines.entity.Soldier sSoldier(net.minecraft.server.level.ServerLevel l, double x, double z,
+                                                             ethan.warmachines.entity.Soldier.Kind k, int variant, int face, float yaw) {
+        Vec3 p = sv(x, 0, z);
+        var s = ethan.warmachines.entity.Soldier.spawn(l, p, k, BlockPos.containing(p), variant);
+        s.setup(k, variant, face);
+        s.snapTo(p.x, p.y, p.z, yaw, 0f); s.setYHeadRot(yaw); s.setYBodyRot(yaw);
+        s.setHoldYaw(yaw);
+        s.setMode(ethan.warmachines.entity.Soldier.Mode.HOLD);
+        sq.add(s);
+        return s;
+    }
+
+    private static <T extends net.minecraft.world.entity.Mob> T sMob(net.minecraft.server.level.ServerLevel l, net.minecraft.world.entity.EntityType<T> type, double x, double z, float yaw) {
+        T m = type.create(l, EntitySpawnReason.COMMAND);
+        Vec3 p = sv(x, 0, z);
+        m.snapTo(p.x, p.y, p.z, yaw, 0f); m.setYHeadRot(yaw); m.setYBodyRot(yaw);
+        m.setNoAi(true); m.setSilent(true); m.setPersistenceRequired();
+        l.addFreshEntity(m);
+        return m;
+    }
+
+    /** An iron golem made into the spec's city golem: 500 HP, armour 12. */
+    private static net.minecraft.world.entity.Mob sBigGolem(net.minecraft.server.level.ServerLevel l, double x, double z) {
+        var g = sMob(l, net.minecraft.world.entity.EntityTypes.IRON_GOLEM, x, z, 90f);
+        g.getAttribute(net.minecraft.world.entity.ai.attributes.Attributes.MAX_HEALTH).setBaseValue(500);
+        g.getAttribute(net.minecraft.world.entity.ai.attributes.Attributes.ARMOR).setBaseValue(12);
+        g.setHealth(500f);
+        return g;
+    }
+
+    private static ethan.warmachines.entity.Soldier sClient(Minecraft mc, int i) {
+        if (i >= sq.size() || mc.level == null) return null;
+        return mc.level.getEntity(sq.get(i).getId()) instanceof ethan.warmachines.entity.Soldier s ? s : null;
+    }
+
+    /** T-S8: two soldiers seated in a big tank fire out of their own side windows (BigTank.crewFire) and never move. */
+    private void seatTest(Minecraft mc) {
+        var server = mc.getSingleplayerServer();
+        int t = sSeatT++;
+        if (t == 1) server.execute(() -> {
+            var np = gp(mc);
+            var l = np.level();
+            sClear(l);
+            ethan.warmachines.War.setActive(false);
+            Vec3 c = sv(40, 0, 0);
+            sSeatTank = bigAt(np, c.x, c.y, c.z, false);   // facing +x: seat 1 looks out to -z, seat 2 to +z
+            sCrew.clear();
+            for (int i = 0; i < 2; i++) {
+                var s0 = sSoldier(l, 40, 0, ethan.warmachines.entity.Soldier.Kind.RIFLEMAN, 0, i, -90f);
+                boolean on = s0.startRiding(sSeatTank);
+                log("dbg T-S8 soldier " + i + " boarded " + on + " seat " + sSeatTank.getPassengers().indexOf(s0));
+                sCrew.add(s0);
+            }
+            sSeatG1 = sBigGolem(l, 40, -22);
+            sSeatG2 = sBigGolem(l, 40, 22);
+            np.teleportTo(c.x - 14, c.y + 10, c.z + 0.5);
+            for (var s0 : sCrew) { s0.shotCount = 0; }
+            ethan.warmachines.War.setActive(true);
+            sSeatG0 = l.getGameTime();
+        });
+        if (t < 5) return;
+        long gt = server.overworld().getGameTime() - sSeatG0;
+        if (gt >= 300 || t > 1200) {
+            ethan.warmachines.War.setActive(false);
+            int shots = 0; boolean seated = true;
+            StringBuilder b = new StringBuilder();
+            for (var s0 : sCrew) {
+                shots += s0.shotCount;
+                seated &= s0.getVehicle() == sSeatTank;
+                b.append(" seat ").append(sSeatTank.getPassengers().indexOf(s0)).append(": ").append(s0.shotCount).append(" shots,");
+            }
+            float d1 = 500f - sSeatG1.getHealth(), d2 = 500f - sSeatG2.getHealth();
+            boolean ok = sCrew.size() == 2 && seated && sCrew.get(0).shotCount > 0 && sCrew.get(1).shotCount > 0 && d1 > 0 && d2 > 0 && sSeatTank.getHealth() >= sSeatTank.getMaxHealth();
+            log((ok ? "PASS" : "FAIL") + " T-S8: 2 soldiers seated in a big tank, war for " + gt + " ticks:" + b + " still seated " + seated
+                    + "; the golem off the left side lost " + String.format("%.1f", d1) + " HP, the one off the right side " + String.format("%.1f", d2)
+                    + " (each soldier fires out of its own window); the tank " + sSeatTank.getHealth() + "/" + sSeatTank.getMaxHealth() + " (want unhurt by its crew)");
+            server.execute(() -> {
+                sSeatTank.ejectPassengers();
+                sSeatTank.discard();
+                sClear(gp(mc).level());
+            });
+            sSeatT = 0;
+            sNext(mc);
+        }
+    }
+
+    private void sNext(Minecraft mc) {
+        mc.options.keyUse.setDown(false);
+        mc.options.setCameraType(net.minecraft.client.CameraType.FIRST_PERSON);
+        hideHud(mc, false);
+        sStage++; sT = 0;
+    }
+
+    private void soldierTests(Minecraft mc) {
+        var server = mc.getSingleplayerServer();
+        sT++;
+        switch (sStage) {
+            case 0 -> {   // T-S1a spawn the 3 kinds with the right guns; /warspawn; T-S3a peace: 600 ticks, no shot at a villager or golem 10 blocks away
+                if (sT == 1) server.execute(() -> {
+                    var np = gp(mc);
+                    var l = np.level();
+                    dropVehicle(np);
+                    clearCrew();
+                    if (ethan.warmachines.Doom.isDoom(np)) ethan.warmachines.Doom.deactivate(np, false);
+                    ethan.warmachines.War.setActive(false);
+                    sa = va.offset(0, 0, -60);
+                    sArena(l);
+                    sClear(l);
+                    server.getCommands().performPrefixedCommand(server.createCommandSourceStack().withSuppressedOutput(), "time set 6000");
+                    np.setGameMode(net.minecraft.world.level.GameType.CREATIVE);
+                    np.getAbilities().flying = true; np.onUpdateAbilities();
+                    np.getInventory().clearContent();
+                    np.teleportTo(sa.getX() - 8, sa.getY() + 3, sa.getZ() + 12);
+                    var S = ethan.warmachines.entity.Soldier.Kind.values();
+                    for (int i = 0; i < 3; i++) sSoldier(l, 0, -2 + 2 * i, S[i], ethan.warmachines.entity.Soldier.CAMO, i, -90f).setMode(ethan.warmachines.entity.Soldier.Mode.GUARD);
+                    var g = sq.get(0).getMainHandItem().getItem() == ethan.warmachines.ModItems.AK && sq.get(1).getMainHandItem().getItem() == ethan.warmachines.ModItems.MACHINE_GUN
+                            && sq.get(2).getMainHandItem().getItem() == ethan.warmachines.ModItems.PISTOL;
+                    log((g && sq.get(0).kind() == S[0] && sq.get(1).kind() == S[1] && sq.get(2).kind() == S[2] ? "PASS" : "FAIL") + " T-S1a: the 3 kinds spawn holding the right gun (rifleman "
+                            + sq.get(0).getMainHandItem().getItem() + ", gunner " + sq.get(1).getMainHandItem().getItem() + ", officer " + sq.get(2).getMainHandItem().getItem()
+                            + "), HP " + sq.get(0).getMaxHealth() + ", armour " + sq.get(0).getArmorValue() + ", side " + ethan.warmachines.Side.of(sq.get(0)));
+                    int before = l.getEntitiesOfClass(ethan.warmachines.entity.Soldier.class, new net.minecraft.world.phys.AABB(sa).inflate(170, 40, 60), e -> true).size();
+                    np.setYRot(90f);
+                    server.getCommands().performPrefixedCommand(server.createCommandSourceStack().withSuppressedOutput().withEntity(np).withPosition(np.position()), "warspawn soldier gunner 2");
+                    int after = l.getEntitiesOfClass(ethan.warmachines.entity.Soldier.class, new net.minecraft.world.phys.AABB(sa).inflate(170, 40, 60), e -> true).size();
+                    log((after - before == 2 ? "PASS" : "FAIL") + " T-S1b: /warspawn soldier gunner 2 made " + (after - before) + " soldiers (want 2)");
+                    for (var e : l.getEntitiesOfClass(ethan.warmachines.entity.Soldier.class, new net.minecraft.world.phys.AABB(sa).inflate(170, 40, 60), e -> !sq.contains(e))) e.discard();
+                    sGolem = sBigGolem(l, 10, 0);
+                    sVill = sMob(l, net.minecraft.world.entity.EntityTypes.VILLAGER, 10, 4, 90f);
+                    sGolemHp0 = sGolem.getHealth(); sVillHp0 = sVill.getHealth();
+                    sShots0 = ethan.warmachines.entity.Soldier.totalShots;
+                    sG0 = l.getGameTime();
+                });
+                if (sT > 5) {
+                    long gt = server.overworld().getGameTime() - sG0;
+                    if (sT > 20 && (gt >= 600 || sT > 1500)) {
+                        int shots = ethan.warmachines.entity.Soldier.totalShots - sShots0;
+                        boolean ok = shots == 0 && sGolem.getHealth() >= sGolemHp0 && sVill.getHealth() >= sVillHp0 && !ethan.warmachines.War.active();
+                        log((ok ? "PASS" : "FAIL") + " T-S3a: peace: " + gt + " ticks with a villager and a golem 10 blocks from 3 soldiers: " + shots + " shots (want 0), golem "
+                                + sGolem.getHealth() + "/" + sGolemHp0 + ", villager " + sVill.getHealth() + "/" + sVillHp0);
+                        sNext(mc);
+                    }
+                }
+            }
+            case 1 -> {   // war: T-S3b they shoot the golem, not the villager; T-S1c fire and reload counts; T-S2b 10 soldiers against a 500 HP armour-12 golem for 60 s
+                if (sT == 1) server.execute(() -> {
+                    var l = gp(mc).level();
+                    var S = ethan.warmachines.entity.Soldier.Kind.values();
+                    // 7 more to make the 10: 3 riflemen, 2 gunners, 2 officers in a second row
+                    ethan.warmachines.entity.Soldier.Kind[] more = {S[0], S[0], S[0], S[1], S[1], S[2], S[2]};
+                    for (int i = 0; i < more.length; i++) sSoldier(l, -3, -6 + 2 * i, more[i], i % 2, i, -90f);
+                    for (var s : sq) s.setMode(ethan.warmachines.entity.Soldier.Mode.HOLD);
+                    sGolem.setPos(sv(20, 0, 0));
+                    sVill.setPos(sv(20, 0, 7));
+                    sGolem.setHealth(500f); sGolemHp0 = 500f; sVillHp0 = sVill.getHealth();
+                    sDamage = 0; sFirstFull = -1;
+                    // the golem is healed back to 500 at the end of every server tick and the damage added up: it stays a target for
+                    // the whole minute (so every kind empties a magazine and reloads) and the sum is what a 500 HP golem would take
+                    final var gg = sGolem;
+                    final long g0 = l.getGameTime();
+                    holdOnServer(sv -> {
+                        if (gg.isRemoved()) return;
+                        float h = gg.getHealth();
+                        if (h < 500f) { sDamage += 500f - h; gg.setHealth(500f); }
+                        if (sFirstFull < 0 && sDamage >= 500f) sFirstFull = sv.overworld().getGameTime() - g0;
+                        // the server's cost book starts again after the war's first second (the first shots of a session load code once)
+                        if (sv.overworld().getGameTime() - g0 == 20) ethan.warmachines.PerfStats.SERVER.flush();
+                    });
+                    gp(mc).teleportTo(sa.getX() + 6.5, sa.getY() + 2, sa.getZ() + 12.5);
+                    sShots0 = ethan.warmachines.entity.Soldier.totalShots;
+                    ethan.warmachines.entity.Soldier.maxRaysInATick = 0;
+                    ethan.warmachines.entity.Soldier.worstNs = 0;
+                    ethan.warmachines.entity.Soldier.worstFrom = l.getGameTime() + 20;
+                    ethan.warmachines.entity.Soldier.shootNsSum = 0; ethan.warmachines.entity.Soldier.brassNsSum = 0; ethan.warmachines.entity.Soldier.shotsTimed = 0;
+                    sPerf = null;
+                    ethan.warmachines.PerfStats.SERVER.flush();
+                    ethan.warmachines.War.setActive(true);
+                    sG0 = l.getGameTime();
+                });
+                if (sT == 2) ethan.warmachines.PerfStats.CLIENT.flush();
+                if (sT >= 4) aim(mc, sv(-1, 1.0, 0));   // the camera on the squad, so the client draws all 10 (drawing cost measured)
+                if (sT < 5) return;
+                long gt = server.overworld().getGameTime() - sG0;
+                if (gt >= 1150 && sPerf == null) {
+                    var C = ethan.warmachines.PerfStats.CLIENT;
+                    sPerf = new double[]{C.avgMs("soldier"), C.maxMs("soldier"), C.avgMs("soldier-render"), C.maxMs("soldier-render"), 0, 0};
+                    server.execute(() -> { var P = ethan.warmachines.PerfStats.SERVER; sPerf[4] = P.avgMs("soldier"); sPerf[5] = P.maxMs("soldier"); });
+                }
+                if (sT % 200 == 0) log("dbg T-S2b t=" + gt + " damage so far " + String.format("%.1f", sDamage) + " shots " + (ethan.warmachines.entity.Soldier.totalShots - sShots0));
+                if (gt >= 1200 || sT > 2600) {
+                    final long g = gt;
+                    serverHold = null;
+                    server.execute(() -> {
+                        var s = sq;
+                        StringBuilder b = new StringBuilder();
+                        boolean all = true;
+                        for (int i = 0; i < 3; i++) {
+                            var x = s.get(i);
+                            b.append(x.kind()).append(" shots ").append(x.shotCount).append(" reloads ").append(x.reloadCount).append("/").append(x.reloadDoneCount).append("; ");
+                            all &= x.shotCount > 0 && x.reloadDoneCount >= 1;
+                        }
+                        log((all ? "PASS" : "FAIL") + " T-S1c: each kind fires and reloads in " + g + " ticks of war: " + b);
+                        float lost = sDamage;
+                        int shots = ethan.warmachines.entity.Soldier.totalShots - sShots0;
+                        log((lost > 0 && sVill.getHealth() >= sVillHp0 ? "PASS" : "FAIL") + " T-S3b: war: the soldiers shot the golem (it took " + String.format("%.1f", lost)
+                                + " HP), the villager beside it was left alone (" + sVill.getHealth() + "/" + sVillHp0 + ")");
+                        log((lost < 500f ? "PASS" : "FAIL") + " T-S2b: 10 soldiers (4 riflemen, 3 gunners, 3 officers) fired " + shots + " rounds at a 500 HP armour-12 golem for "
+                                + g + " ticks (" + String.format("%.0f", g / 20.0) + " s): " + String.format("%.1f", lost) + " damage (" + String.format("%.1f", lost / (g / 20.0))
+                                + " HP a second; " + (sFirstFull < 0 ? "a 500 HP golem lives through the minute" : "a 500 HP golem would fall after " + sFirstFull + " ticks (" + String.format("%.1f", sFirstFull / 20.0) + " s)")
+                                + "; spec: they kill nothing in 60 s)");
+                        log((ethan.warmachines.entity.Soldier.maxRaysInATick <= 1 ? "PASS" : "FAIL") + " T-S perf rays: at most " + ethan.warmachines.entity.Soldier.maxRaysInATick + " ray a tick per soldier (want 1)");
+                        double a = sPerf[4], m = sPerf[5];
+                        log((a >= 0 && a < 1.0 && m < 4.0 ? "PASS" : "FAIL") + " T-S perf server (R33): 10 soldiers fighting cost the server avg " + String.format("%.3f", a) + " ms a tick, worst " + String.format("%.3f", m)
+                                + " ms from the war's 2nd second to its 58th (want under 1 and 4; the soldiers' own work: targets, sight, orders, firing); slowest single soldier "
+                                + String.format("%.3f", ethan.warmachines.entity.Soldier.worstNs / 1e6) + " ms (" + ethan.warmachines.entity.Soldier.worstWhat + "); war began at game tick " + sG0
+                                + "; a shot costs " + String.format("%.3f", ethan.warmachines.entity.Soldier.shootNsSum / 1e6 / Math.max(1, ethan.warmachines.entity.Soldier.shotsTimed)) + " ms on average, its case "
+                                + String.format("%.3f", ethan.warmachines.entity.Soldier.brassNsSum / 1e6 / Math.max(1, ethan.warmachines.entity.Soldier.shotsTimed)) + " ms");
+                        ethan.warmachines.War.setActive(false);
+                    });
+                    double ta = sPerf[0], tm = sPerf[1], ra = sPerf[2], rm = sPerf[3];
+                    log((ta >= 0 && ta < 1.0 && tm < 4.0 && ra >= 0 && ra < 1.0 && rm < 4.0 ? "PASS" : "FAIL") + " T-S perf client (R33): 10 soldiers on screen: their ticks avg " + String.format("%.4f", ta) + " max " + String.format("%.3f", tm)
+                            + " ms, its pose and draw state avg " + String.format("%.4f", ra) + " max " + String.format("%.3f", rm) + " ms (want under 1 and 4)");
+                    sNext(mc);
+                }
+            }
+            case 2 -> {   // T-S2a: a rifleman's rounds kill a zombie in 4..8 hits; T-S4: the player's tank shell spares a soldier at 3 blocks, hurts a zombie
+                if (sSeatT > 0) { seatTest(mc); return; }
+                if (sT == 1) server.execute(() -> {
+                    var np = gp(mc);
+                    var l = np.level();
+                    sClear(l);
+                    var r = sSoldier(l, 0, 0, ethan.warmachines.entity.Soldier.Kind.RIFLEMAN, 0, 0, -90f);
+                    var z = sMob(l, net.minecraft.world.entity.EntityTypes.ZOMBIE, 8, 0, 90f);
+                    var ak = ethan.warmachines.ModItems.AK;
+                    int hits = 0, shots = 0;
+                    while (z.isAlive() && shots < 40) {
+                        z.setInvulnerableTime(0);
+                        float h0 = z.getHealth();
+                        Vec3 from = r.getEyePosition();
+                        Vec3 d = z.getBoundingBox().getCenter().subtract(from).normalize();
+                        ethan.warmachines.Shooting.shoot(r, from, d, ak.range, 0f, ak.damage * ethan.warmachines.ModItems.SOLDIER_DAMAGE, ak.blastPower, ak.sound, ak.pitch, 0.2f, 0);
+                        shots++;
+                        if (z.getHealth() < h0 || !z.isAlive()) hits++;
+                    }
+                    log((!z.isAlive() && hits >= 4 && hits <= 8 ? "PASS" : "FAIL") + " T-S2a: a rifleman's rounds (" + (ak.damage * ethan.warmachines.ModItems.SOLDIER_DAMAGE)
+                            + " each) killed a 20 HP zombie in " + hits + " hits of " + shots + " shots (want 4..8)");
+                    z.discard();
+                    // T-S4 at the far end of the field (the blast digs a crater)
+                    var sol = sSoldier(l, 120, 3, ethan.warmachines.entity.Soldier.Kind.GUNNER, 0, 1, -90f);
+                    var zz = sMob(l, net.minecraft.world.entity.EntityTypes.ZOMBIE, 120, -3, 90f);
+                    zz.getAttribute(net.minecraft.world.entity.ai.attributes.Attributes.MAX_HEALTH).setBaseValue(200);
+                    zz.setHealth(200f);
+                    float sh0 = sol.getHealth(), zh0 = zz.getHealth();
+                    np.teleportTo(sa.getX() + 100.5, sa.getY() + 2, sa.getZ() + 0.5);
+                    Vec3 from = np.getEyePosition();
+                    Vec3 at = sv(120, -0.5, 0);
+                    var imp = ethan.warmachines.Shooting.shell(np, from, at.subtract(from).normalize(), 600, 0f, 60f, 12f, 2, 6f, 6.0);
+                    log((sol.getHealth() >= sh0 && sol.isAlive() && zz.getHealth() < zh0 ? "PASS" : "FAIL") + " T-S4: the player's tank shell landed "
+                            + (imp == null ? "nowhere" : String.format("%.1f blocks from the soldier", imp.distanceTo(sol.position())))
+                            + ": the soldier at 3 blocks has " + sol.getHealth() + " of " + sh0 + " HP (want unhurt), the zombie at 3 blocks " + zh0 + " -> " + zz.getHealth() + " (want hurt)");
+                    sClear(l);
+                    // T-S5: march 120 blocks
+                    sMarch = sSoldier(l, -20, 10, ethan.warmachines.entity.Soldier.Kind.RIFLEMAN, 1, 2, -90f);
+                    sMarch.advance(sv(100, 0, 10));
+                    sG0 = l.getGameTime();
+                });
+                if (sT < 5) return;
+                long gt = server.overworld().getGameTime() - sG0;
+                double left = sMarch == null ? 999 : sMarch.position().subtract(sv(100, 0, 10)).horizontalDistance();
+                // the player walks along beside the soldier (entities only move near a player); a picture of the march at 20 s
+                if (sT % 10 == 0 && sMarch != null) server.execute(() -> gp(mc).teleportTo(sMarch.getX() + 2.5, sMarch.getY() + 1.6, sMarch.getZ() + 7));
+                if (sT >= 380 && sT <= 400 && sMarch != null) { hideHud(mc, true); aim(mc, sMarch.position().add(0, 1.0, 0)); if (sT == 400) { shot(mc, "soldier_march.png"); } }
+                if (sT == 404) hideHud(mc, false);
+                if (sT % 100 == 0) log("dbg T-S5 t=" + gt + " left " + String.format("%.1f", left) + (sMarch == null ? "" : " mode " + sMarch.mode() + " nav done " + sMarch.getNavigation().isDone() + " on ground " + sMarch.onGround()));
+                if (left <= 3 || gt >= 1200 || sT > 2600) {
+                    log((left <= 3 && gt <= 1200 ? "PASS" : "FAIL") + " T-S5: ADVANCE: a soldier walked 120 blocks over flat ground in " + gt + " ticks (" + String.format("%.1f", gt / 20.0)
+                            + " s, want under 60), " + String.format("%.1f", left) + " blocks from the target");
+                    sSeatT = 1;
+                }
+            }
+            case 3 -> {   // T-S6: the pictures (the builder reads each one)
+                if (sT == 1) { sPics.clear(); sPic = 0; sPicR = 0; sTaken = false; sShotAt = -1; sBuildPics(mc); }
+                if (sPic >= sPics.size()) {
+                    mc.options.keyUse.setDown(false);
+                    StringBuilder b = new StringBuilder();
+                    for (var p : sPics) b.append(p[0]).append(' ');
+                    log("PASS T-S6: soldier pictures taken (" + b.toString().trim() + "): the builder reads each one");
+                    log("dbg soldier render counts: soldiers drawn " + ethan.warmachines.client.SoldierRenderer.extracted + ", guns " + ethan.warmachines.client.SoldierGunLayer.drawn
+                            + ", flashes " + ethan.warmachines.client.SoldierGunLayer.flashes + ", gear " + ethan.warmachines.client.CombatGearLayer.drawn
+                            + ", first-person guns " + ethan.warmachines.client.GunItemRenderer.firstDrawn + ", third-person guns " + ethan.warmachines.client.GunItemRenderer.thirdDrawn);
+                    server.execute(() -> {
+                        var np = gp(mc);
+                        sClear(np.level());
+                        ethan.warmachines.War.setActive(false);
+                        np.getInventory().clearContent();
+                        np.getAbilities().flying = false; np.onUpdateAbilities();
+                        np.setGameMode(net.minecraft.world.level.GameType.SURVIVAL);
+                    });
+                    sNext(mc);
+                    return;
+                }
+                Object[] p = sPics.get(sPic);
+                String name = (String) p[0];
+                int r = sPicR++;
+                int camType = (Integer) p[4];
+                int maxWait = (Integer) p[5];
+                if (r == 0) {
+                    sTaken = false; sShotAt = -1;
+                    if (p[1] != null) server.execute((Runnable) p[1]);
+                    mc.options.keyUse.setDown(false);
+                }
+                if (r == 6) {
+                    @SuppressWarnings("unchecked") var cam = (java.util.function.Supplier<Vec3[]>) p[2];
+                    server.execute(() -> {
+                        Vec3[] c = cam.get();
+                        var np = gp(mc);
+                        np.teleportTo(c[0].x, c[0].y - 1.62, c[0].z);
+                        sLook = c[1];
+                    });
+                }
+                if (r >= 8) {
+                    mc.player.getAbilities().flying = true;
+                    mc.options.setCameraType(camType == 0 ? net.minecraft.client.CameraType.FIRST_PERSON : net.minecraft.client.CameraType.THIRD_PERSON_FRONT);
+                    if (sLook != null) aim(mc, sLook);
+                    // F1 hides the first-person hand and gun too: the player's own first-person pictures keep the HUD
+                    hideHud(mc, !name.startsWith("player") || camType != 0);
+                    if (Boolean.TRUE.equals(p[6])) mc.options.keyUse.setDown(true);
+                }
+                boolean ready = r >= 30 && ((java.util.function.BooleanSupplier) p[3]).getAsBoolean();
+                if (!sTaken && (ready || r >= maxWait)) {
+                    sTaken = true; sShotAt = r;
+                    if (!ready) log("dbg picture " + name + " taken at the time limit, its moment never came");
+                    shot(mc, name);
+                    if (name.endsWith("_a.png")) {
+                        var g = sClient(mc, 1);
+                        sSpinA = g == null ? -1 : g.spin; sSpinPA = ethan.warmachines.client.GunItemRenderer.spin;
+                    }
+                }
+                if (sTaken && name.endsWith("_a.png") && r == sShotAt + 3) {
+                    String nb = name.replace("_a.png", "_b.png");
+                    shot(mc, nb);
+                    var g = sClient(mc, 1);
+                    boolean player = name.startsWith("player");
+                    float a = player ? sSpinPA : sSpinA, bb = player ? ethan.warmachines.client.GunItemRenderer.spin : (g == null ? -1 : g.spin);
+                    double d = Math.toDegrees(Math.abs(bb - a)) % 360;
+                    log(((d > 5 && d < 355) ? "PASS" : "FAIL") + " T-S6 spin: " + name + " and " + nb + " 3 ticks apart: the barrels turned " + String.format("%.0f", Math.toDegrees(bb - a))
+                            + " degrees (" + String.format("%.0f", d) + " mod 360; the brass-striped barrel moves, so the two frames differ)");
+                }
+                if (sTaken && r >= sShotAt + 8) { sPic++; sPicR = 0; }
+            }
+            default -> nextStage(mc);
+        }
+    }
+
+    /** The picture list: {name, server setup or null, camera {eye, look}, ready, camera 0 first person / 1 third person front, the most ticks to wait, hold the use key}. */
+    private void sBuildPics(Minecraft mc) {
+        var R = ethan.warmachines.entity.Soldier.Kind.RIFLEMAN;
+        var G = ethan.warmachines.entity.Soldier.Kind.GUNNER;
+        var P = ethan.warmachines.entity.Soldier.Kind.PISTOLEER;
+        java.util.function.BooleanSupplier now = () -> true;
+        // scene A: two squads on parade (peace), camo left, black right, facing +x
+        Runnable parade = () -> {
+            var l = gp(mc).level();
+            sClear(l);
+            ethan.warmachines.War.setActive(false);
+            gp(mc).getInventory().clearContent();
+            ethan.warmachines.entity.Soldier.Kind[] ks = {R, G, P, R, R, G, P, R};
+            for (int i = 0; i < 8; i++) sSoldier(l, 0, -5.25 + 1.5 * i, ks[i], i < 4 ? 0 : 1, i % 6, -90f);
+        };
+        add("soldier_squads.png", parade, () -> new Vec3[]{sv(7.5, 1.9, 0), sv(0, 1.0, 0)}, now, 0, 40, false);
+        add("soldier_line20.png", null, () -> new Vec3[]{sv(20, 3, 0), sv(0, 1, 0)}, now, 0, 40, false);
+        add("soldier_back.png", null, () -> new Vec3[]{sv(-6.5, 1.9, 0), sv(0, 1.0, 0)}, now, 0, 40, false);
+        add("soldier_face.png", null, () -> new Vec3[]{sv(1.3, 1.75, -4.95), sv(0, 1.62, -5.25)}, now, 0, 40, false);
+        add("soldier_face_black.png", null, () -> new Vec3[]{sv(1.3, 1.75, 1.05), sv(0, 1.62, 0.75)}, now, 0, 40, false);
+        add("soldier_gunner_close.png", null, () -> new Vec3[]{sv(2.3, 1.7, -2.6), sv(0, 1.1, -3.75)}, now, 0, 40, false);
+        add("soldier_officer_close.png", null, () -> new Vec3[]{sv(2.3, 1.7, -1.1), sv(0, 1.1, -2.25)}, now, 0, 40, false);
+        add("soldier_rifleman_close.png", null, () -> new Vec3[]{sv(2.3, 1.7, 2.4), sv(0, 1.1, 3.75)}, now, 0, 40, false);
+        // scene B: the same squads turned to face +z: their left sides
+        add("soldier_side.png", () -> { for (var s : sq) s.setHoldYaw(0f); }, () -> new Vec3[]{sv(8, 1.6, 0), sv(0, 1.0, 0)}, now, 0, 40, false);
+        add("soldier_side_close.png", null, () -> new Vec3[]{sv(2.6, 1.5, -4.5), sv(0, 1.0, -4.5)}, now, 0, 40, false);
+        // scene C: the pilot, and a soldier beside a husk, a pillager and a villager for scale
+        add("soldier_vs_mobs.png", () -> {
+            var l = gp(mc).level();
+            sClear(l);
+            sSoldier(l, 0, -3, P, 0, 3, -90f).setup(ethan.warmachines.entity.Soldier.Kind.PILOT, 0, 3);
+            sSoldier(l, 0, -1.5, R, 0, 0, -90f);
+            sMob(l, net.minecraft.world.entity.EntityTypes.HUSK, 0, 0, -90f);
+            sMob(l, net.minecraft.world.entity.EntityTypes.PILLAGER, 0, 1.5, -90f);
+            sSoldier(l, 0, 3, G, 1, 4, -90f);
+        }, () -> new Vec3[]{sv(6, 1.7, 0), sv(0, 1.0, 0)}, now, 0, 40, false);
+        add("soldier_pilot.png", null, () -> new Vec3[]{sv(2.4, 1.7, -2.0), sv(0, 1.1, -3)}, now, 0, 40, false);
+        // scene D: war, the three kinds aiming and firing at a golem 30 blocks east (it cannot die)
+        add("soldier_ak_right.png", () -> {
+            var l = gp(mc).level();
+            sClear(l);
+            sSoldier(l, 0, -4, R, 0, 1, -90f);
+            sSoldier(l, 0, 0, G, 0, 4, -90f);
+            sSoldier(l, 0, 4, P, 0, 5, -90f);
+            sGolem = sBigGolem(l, 30, 0);
+            sGolem.setPermanentlyInvulnerable(true);
+            ethan.warmachines.War.setActive(true);
+        }, () -> new Vec3[]{sv(0.3, 1.45, -1.4), sv(0.3, 1.3, -4)}, () -> { var s = sClient(mc, 0); return s != null && s.aimT > 0.99f && sPicR > 80; }, 0, 200, false);
+        add("soldier_ak_left.png", null, () -> new Vec3[]{sv(0.3, 1.45, -6.6), sv(0.3, 1.3, -4)}, () -> { var s = sClient(mc, 0); return s != null && s.aimT > 0.99f; }, 0, 200, false);
+        add("soldier_ak_front.png", null, () -> new Vec3[]{sv(3.2, 1.6, -5.6), sv(0, 1.3, -4)}, () -> { var s = sClient(mc, 0); return s != null && s.aimT > 0.99f; }, 0, 200, false);
+        add("soldier_firing_flash.png", null, () -> new Vec3[]{sv(0.6, 1.45, -6.4), sv(0.6, 1.3, -4)}, () -> { var s = sClient(mc, 0); return s != null && s.recoil > 0.7f && s.aimT > 0.99f; }, 0, 300, false);
+        add("soldier_mg_front.png", null, () -> new Vec3[]{sv(3.4, 1.5, 1.6), sv(0, 1.2, 0)}, () -> { var s = sClient(mc, 1); return s != null && s.firing() && s.spinSpeed > 1.0f; }, 0, 300, false);
+        add("soldier_mg_side.png", null, () -> new Vec3[]{sv(0.3, 1.4, 2.7), sv(0.3, 1.2, 0)}, () -> { var s = sClient(mc, 1); return s != null && s.firing() && s.spinSpeed > 1.0f; }, 0, 300, false);
+        add("soldier_mg_spin_a.png", null, () -> new Vec3[]{sv(0.4, 1.3, 1.7), sv(0.6, 1.15, 0)}, () -> { var s = sClient(mc, 1); return s != null && s.firing() && s.spinSpeed >= ethan.warmachines.entity.Soldier.SPIN_FULL; }, 0, 300, false);
+        add("soldier_pistol.png", null, () -> new Vec3[]{sv(2.6, 1.6, 5.9), sv(0, 1.3, 4)}, () -> { var s = sClient(mc, 2); return s != null && s.aimT > 0.99f; }, 0, 200, false);
+        add("soldier_reload.png", null, () -> new Vec3[]{sv(2.6, 1.6, 5.9), sv(0, 1.0, 4)}, () -> { var s = sClient(mc, 2); return s != null && s.reloadT > 0.99f; }, 0, 400, false);
+        add("soldier_mg_reload.png", null, () -> new Vec3[]{sv(3.0, 1.6, 1.6), sv(0, 1.0, 0)}, () -> { var s = sClient(mc, 1); return s != null && s.reloadT > 0.99f; }, 0, 600, false);
+        // scene E: the player's own guns (first person while firing, and the third-person hold)
+        Runnable[] give = new Runnable[3];
+        net.minecraft.world.item.Item[] guns = {ethan.warmachines.ModItems.MACHINE_GUN, ethan.warmachines.ModItems.AK, ethan.warmachines.ModItems.PISTOL};
+        for (int i = 0; i < 3; i++) {
+            final var it = guns[i];
+            give[i] = () -> {
+                var np = gp(mc);
+                np.getInventory().clearContent();
+                np.getInventory().setSelectedSlot(0);
+                np.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(it));
+                np.getInventory().add(new ItemStack(ethan.warmachines.ModItems.BULLET, 64));
+                np.getInventory().add(new ItemStack(ethan.warmachines.ModItems.BULLET, 64));
+            };
+        }
+        java.util.function.Supplier<Vec3[]> fp = () -> new Vec3[]{sv(-12, 1.7, -12), sv(20, 1.0, -12)};
+        add("player_mg_fp_a.png", () -> { give[0].run(); ethan.warmachines.War.setActive(false); },
+                fp, () -> ethan.warmachines.client.GunItemRenderer.spinSpeed >= ethan.warmachines.entity.Soldier.SPIN_FULL && sPicR > 40, 0, 120, true);
+        add("player_ak_fp.png", give[1], fp, () -> sPicR > 45, 0, 120, true);
+        add("player_pistol_fp.png", give[2], fp, () -> sPicR > 45, 0, 120, true);
+        add("player_ak_idle_fp.png", give[1], fp, () -> sPicR > 40, 0, 120, false);
+        add("player_ak_third.png", null, () -> new Vec3[]{sv(-12, 1.7, -12), sv(-6, 1.4, -12)}, () -> sPicR > 40, 1, 120, false);
+        add("player_mg_third.png", give[0], () -> new Vec3[]{sv(-12, 1.7, -12), sv(-6, 1.4, -12)}, () -> sPicR > 40, 1, 120, false);
+    }
+
+    private static void add(String name, Runnable setup, java.util.function.Supplier<Vec3[]> cam, java.util.function.BooleanSupplier ready, int camType, int maxWait, boolean use) {
+        sPics.add(new Object[]{name, setup, cam, ready, camType, maxWait, use});
     }
 }

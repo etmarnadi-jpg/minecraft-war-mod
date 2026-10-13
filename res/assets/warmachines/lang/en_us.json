@@ -24,5 +24,14 @@
  "entity.warmachines.fighter_jet": "Fighter Jet",
  "entity.warmachines.ordnance": "Jet Missile",
  "key.warmachines.reload": "Reload gun",
- "key.category.warmachines.war_machines": "War Machines"
+ "key.category.warmachines.war_machines": "War Machines",
+ "item.warmachines.combat_helmet": "Combat Helmet",
+ "item.warmachines.tactical_vest": "Tactical Vest",
+ "item.warmachines.combat_pants": "Combat Pants",
+ "item.warmachines.combat_boots": "Combat Boots",
+ "item.warmachines.black_combat_helmet": "Black Combat Helmet",
+ "item.warmachines.black_tactical_vest": "Black Tactical Vest",
+ "item.warmachines.black_combat_pants": "Black Combat Pants",
+ "item.warmachines.black_combat_boots": "Black Combat Boots",
+ "entity.warmachines.soldier": "Soldier"
 }

@@ -1,0 +1,14 @@
+{
+ "layers": {
+  "humanoid": [
+   {
+    "texture": "warmachines:combat"
+   }
+  ],
+  "humanoid_leggings": [
+   {
+    "texture": "warmachines:combat"
+   }
+  ]
+ }
+}

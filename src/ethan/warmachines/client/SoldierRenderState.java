@@ -1,0 +1,32 @@
+package ethan.warmachines.client;
+
+import ethan.warmachines.entity.Soldier;
+import net.minecraft.client.renderer.entity.state.HumanoidRenderState;
+import org.joml.Quaternionf;
+
+/** What a soldier's renderer needs for one frame, including the pose worked out by {@link SoldierPose}. */
+public class SoldierRenderState extends HumanoidRenderState {
+    public Soldier.Kind kind = Soldier.Kind.RIFLEMAN;
+    public int variant, face, flags;
+    public float spin, spinSpeed, recoil, aim, reload;
+    public boolean firing;
+    /** Changes each frame while firing (muzzle flash flicker). */
+    public int flicker;
+
+    // ---- the pose (model space, px, y down; see SoldierPose)
+    public boolean posed;
+    /** Body turned (degrees, model Ry) and leaned back (degrees). */
+    public float stance, lean;
+    /** Hand targets (px), and whether the left arm is left to swing. */
+    public final float[] handR = new float[3], handL = new float[3];
+    public boolean leftFree;
+    public float headPitch, headRoll;
+    /** The gun: origin (px), rotation (gun space to model space), scale. */
+    public final float[] gunO = new float[3];
+    public final Quaternionf gunQ = new Quaternionf();
+    public float gunScale = 1f;
+    /** The gun's scale along its length (the AK is drawn thicker than it is longer, see GunMesh.SOLDIER_AK_*). */
+    public float gunScaleZ = 1f;
+    /** Which way each elbow bends (model space; made square to the shoulder-to-fist line). */
+    public final float[] poleR = {-0.6f, 1f, 0.2f}, poleL = {0.6f, 1f, 0.2f};
+}

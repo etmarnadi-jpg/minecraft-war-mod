@@ -29,8 +29,10 @@ import java.util.List;
  * through {@link #autopilot}), tilts its nose up while climbing (synced {@code pitch}), and scales the damage it takes
  * by kind: bullets, explosions, iron golem hits, everything else.
  */
-// TODO phase 5: implement ethan.warmachines.Side (a synced isMilitary flag) here, so every machine knows its side.
-public abstract class Machine extends Mob {
+/** Every machine (tanks, the big tank, cars, jets) is on the MILITARY side (war spec 05). */
+public abstract class Machine extends Mob implements ethan.warmachines.Side.Sided {
+    @Override public ethan.warmachines.Side.Team team() { return ethan.warmachines.Side.Team.MILITARY; }
+
     /** Nose-up tilt in degrees (0..MAX_TILT), written by the server, read by every client's renderer. */
     private static final EntityDataAccessor<Float> DATA_PITCH = SynchedEntityData.defineId(Machine.class, EntityDataSerializers.FLOAT);
     public static final float MAX_TILT = 35f;

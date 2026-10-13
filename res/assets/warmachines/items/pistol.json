@@ -1,1 +1,41 @@
-{"model": {"type": "minecraft:model", "model": "warmachines:item/pistol"}}
+{
+ "model": {
+  "type": "minecraft:select",
+  "property": "minecraft:display_context",
+  "cases": [
+   {
+    "when": [
+     "gui"
+    ],
+    "model": {
+     "type": "minecraft:model",
+     "model": "warmachines:item/pistol"
+    }
+   },
+   {
+    "when": [
+     "firstperson_righthand",
+     "firstperson_lefthand"
+    ],
+    "model": {
+     "type": "minecraft:special",
+     "base": "warmachines:item/pistol_held",
+     "model": {
+      "type": "warmachines:gun",
+      "kind": "pistol",
+      "view": "first"
+     }
+    }
+   }
+  ],
+  "fallback": {
+   "type": "minecraft:special",
+   "base": "warmachines:item/pistol_held",
+   "model": {
+    "type": "warmachines:gun",
+    "kind": "pistol",
+    "view": "third"
+   }
+  }
+ }
+}

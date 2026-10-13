@@ -43,6 +43,8 @@ public final class Shooting {
             // never hurt the shooter, and never blow up the items and XP an animal just dropped
             if (entity instanceof net.minecraft.world.entity.item.ItemEntity
                     || entity instanceof net.minecraft.world.entity.ExperienceOrb) return false;
+            // war spec 05: a unit never hurts its own side (MILITARY blasts spare MILITARY, CITY blasts spare CITY)
+            if (owner != null && Side.friendly(owner, entity)) return false;
             return !own(entity);
         }
         /** The shooter, its vehicle and everyone riding with it. */
@@ -183,7 +185,9 @@ public final class Shooting {
         if (flash >= 2) {
             l.sendParticles(ParticleTypes.ELECTRIC_SPARK, true, true, muzzle.x + dir.x, muzzle.y + dir.y, muzzle.z + dir.z, 1, 0.15, 0.15, 0.15, 0.1);
         }
-        pulseLight(l, p, muzzle.add(dir.scale(0.4)));
+        // a real light for a moment at the player's own muzzle only: soldiers' guns draw their flash in 3D, and a light block
+        // per soldier shot (24 men firing) costs the server a lighting update every shot
+        if (p instanceof net.minecraft.world.entity.player.Player) pulseLight(l, p, muzzle.add(dir.scale(0.4)));
     }
 
     /** Shots fired so far by every shooter (for the self-test). */
@@ -212,7 +216,8 @@ public final class Shooting {
         Vec3 end = blockHit.getType() == HitResult.Type.MISS ? to : blockHit.getLocation();
         AABB box = new AABB(from, end).inflate(1.0);
         EntityHitResult entityHit = ProjectileUtil.getEntityHitResult(level, shooter, from, end, box,
-                e -> !e.isSpectator() && e.isPickable() && e != shooter && e != ignore && !e.isPassengerOfSameVehicle(shooter), 0.3f);
+                e -> !e.isSpectator() && e.isPickable() && e != shooter && e != ignore && !e.isPassengerOfSameVehicle(shooter)
+                        && !passesThrough(shooter, e), 0.3f);
         Vec3 impact = end;
         boolean hit = blockHit.getType() != HitResult.Type.MISS;
         if (entityHit != null) {
@@ -223,17 +228,23 @@ public final class Shooting {
                 if (target instanceof LivingEntity le) le.damageCooldownTime = 0;   // every bullet counts, even rapid fire
                 DamageSource src = shooter instanceof net.minecraft.world.entity.player.Player pl
                         ? level.damageSources().playerAttack(pl) : level.damageSources().mobAttack(shooter);
+                // war spec 05 T-S2 balance: a soldier's rounds do x0.15 to an iron golem (10 soldiers must not kill a 500 HP golem in 60 s)
+                float dmg = shooter instanceof ethan.warmachines.entity.Soldier && target instanceof net.minecraft.world.entity.animal.golem.IronGolem
+                        ? damage * ModItems.SOLDIER_VS_GOLEM : damage;
                 SHOOTING = true;
                 lastHitAt = impact;
-                try { target.hurtServer(level, src, damage); } finally { SHOOTING = false; lastHitAt = null; }
+                try { target.hurtServer(level, src, dmg); } finally { SHOOTING = false; lastHitAt = null; }
             }
         }
         // tracer + muzzle flash
         double len = from.distanceTo(impact);
         Vec3 muzzle = from.add(dir.scale(1.2)).add(0, -0.15, 0);
+        // a soldier's tracer is drawn for its first 48 blocks only (a squad fires 20 rounds a second: a packet per 8 blocks
+        // of a 300-block miss was most of a shot's cost)
+        double tracer = shooter instanceof ethan.warmachines.entity.Soldier ? Math.min(len, 48) : len;
         if (flash > 0) {
             muzzleFlash(level, shooter, muzzle, dir, flash);
-            for (double d = 2.0; d < len; d += d < 100 ? 8.0 : 20.0) {
+            for (double d = 2.0; d < tracer; d += d < 100 ? 8.0 : 20.0) {
                 Vec3 p = from.add(dir.scale(d));
                 level.sendParticles(TRACER, true, true, p.x, p.y - 0.1, p.z, 1, 0.02, 0.02, 0.02, 0.0);
             }
@@ -262,6 +273,16 @@ public final class Shooting {
             if (!st.isAir() && st.getDestroySpeed(level, bp) >= 0f) level.destroyBlock(bp, true, shooter, 512);
         }
         return hit ? impact : null;
+    }
+
+    /**
+     * War spec 05: bullets fly through friends. A soldier's bullets pass through everything MILITARY (the player, other
+     * soldiers, the machines); the player's bullets pass through his soldiers (he can still shoot his own empty vehicles,
+     * as before). A CITY shooter's bullets pass through CITY units.
+     */
+    static boolean passesThrough(LivingEntity shooter, Entity e) {
+        if (shooter instanceof net.minecraft.world.entity.player.Player) return e instanceof ethan.warmachines.entity.Soldier;
+        return Side.friendly(shooter, e);
     }
 
     /** Jet cannon rounds fired and how many hit an entity (self-test). Not counted in shotsFired (that is the hand guns). */

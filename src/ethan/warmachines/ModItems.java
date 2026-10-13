@@ -32,6 +32,8 @@ public final class ModItems {
 
     /** Soldiers (Phase 5) use the same guns with damage x0.7 and spread +1.5 deg. */
     public static final float SOLDIER_DAMAGE = 0.7f, SOLDIER_EXTRA_SPREAD = 1.5f;
+    /** A soldier's round on an iron golem does this much of its damage (war spec 05 T-S2; a balance lever, see PROGRESS.md). */
+    public static final float SOLDIER_VS_GOLEM = 0.15f;
 
     /** No longer given to the player (removed 12 Oct 2026, war spec R3): hidden, no recipe, swept from bags on join and
      *  respawn. Stays registered so old worlds still load. Rockets now live only on tanks (Projectiles.Kind.ROCKET). */
@@ -89,6 +91,51 @@ public final class ModItems {
     public static final Item FLIGHT_SUIT = reg("flight_suit", new Item(pilotGear("flight_suit", net.minecraft.world.entity.EquipmentSlot.CHEST, 3)));
     public static final Item FLIGHT_SUIT_LEGS = reg("flight_suit_legs", new Item(pilotGear("flight_suit_legs", net.minecraft.world.entity.EquipmentSlot.LEGS, 2)));
     public static final Item FLIGHT_BOOTS = reg("flight_boots", new Item(pilotGear("flight_boots", net.minecraft.world.entity.EquipmentSlot.FEET, 1)));
+
+    // ---- my soldiers' combat gear (war spec 05 LOOK): combat helmet, tactical vest, cargo pants with knee pads, laced boots,
+    //      in camouflage and in all black. The armour counts for the player (3/6/2/1); a soldier's own armour stays 6
+    //      (the stacks a soldier wears carry no armour bonus, see Soldier.gear). The 3D parts are drawn by CombatGearLayer.
+    static final ResourceKey<net.minecraft.world.item.equipment.EquipmentAsset> COMBAT_ASSET = ResourceKey.create(
+            net.minecraft.world.item.equipment.EquipmentAssets.ROOT_ID, Identifier.fromNamespaceAndPath("warmachines", "combat"));
+    static final ResourceKey<net.minecraft.world.item.equipment.EquipmentAsset> COMBAT_BLACK_ASSET = ResourceKey.create(
+            net.minecraft.world.item.equipment.EquipmentAssets.ROOT_ID, Identifier.fromNamespaceAndPath("warmachines", "combat_black"));
+
+    private static Item.Properties gear(String name, net.minecraft.world.entity.EquipmentSlot slot, double armour,
+                                        ResourceKey<net.minecraft.world.item.equipment.EquipmentAsset> asset) {
+        var mods = net.minecraft.world.item.component.ItemAttributeModifiers.builder()
+                .add(net.minecraft.world.entity.ai.attributes.Attributes.ARMOR,
+                        new net.minecraft.world.entity.ai.attributes.AttributeModifier(Identifier.fromNamespaceAndPath("warmachines", "armor." + name), armour,
+                                net.minecraft.world.entity.ai.attributes.AttributeModifier.Operation.ADD_VALUE),
+                        net.minecraft.world.entity.EquipmentSlotGroup.bySlot(slot))
+                .build();
+        return new Item.Properties().setId(key(name)).stacksTo(1)
+                .component(net.minecraft.core.component.DataComponents.EQUIPPABLE,
+                        net.minecraft.world.item.equipment.Equippable.builder(slot).setAsset(asset).build())
+                .component(net.minecraft.core.component.DataComponents.ATTRIBUTE_MODIFIERS, mods);
+    }
+
+    private static Item gearItem(String name, net.minecraft.world.entity.EquipmentSlot slot, double armour,
+                                 ResourceKey<net.minecraft.world.item.equipment.EquipmentAsset> asset) {
+        return reg(name, new Item(gear(name, slot, armour, asset)));
+    }
+
+    public static final Item COMBAT_HELMET = gearItem("combat_helmet", net.minecraft.world.entity.EquipmentSlot.HEAD, 3, COMBAT_ASSET);
+    public static final Item TACTICAL_VEST = gearItem("tactical_vest", net.minecraft.world.entity.EquipmentSlot.CHEST, 6, COMBAT_ASSET);
+    public static final Item COMBAT_PANTS = gearItem("combat_pants", net.minecraft.world.entity.EquipmentSlot.LEGS, 2, COMBAT_ASSET);
+    public static final Item COMBAT_BOOTS = gearItem("combat_boots", net.minecraft.world.entity.EquipmentSlot.FEET, 1, COMBAT_ASSET);
+    public static final Item BLACK_COMBAT_HELMET = gearItem("black_combat_helmet", net.minecraft.world.entity.EquipmentSlot.HEAD, 3, COMBAT_BLACK_ASSET);
+    public static final Item BLACK_TACTICAL_VEST = gearItem("black_tactical_vest", net.minecraft.world.entity.EquipmentSlot.CHEST, 6, COMBAT_BLACK_ASSET);
+    public static final Item BLACK_COMBAT_PANTS = gearItem("black_combat_pants", net.minecraft.world.entity.EquipmentSlot.LEGS, 2, COMBAT_BLACK_ASSET);
+    public static final Item BLACK_COMBAT_BOOTS = gearItem("black_combat_boots", net.minecraft.world.entity.EquipmentSlot.FEET, 1, COMBAT_BLACK_ASSET);
+
+    /** Camo or black combat gear (helmet, vest, pants, boots). */
+    public static boolean isCombatGear(net.minecraft.world.item.ItemStack st) {
+        return st.is(COMBAT_HELMET) || st.is(TACTICAL_VEST) || st.is(COMBAT_PANTS) || st.is(COMBAT_BOOTS) || isBlackGear(st);
+    }
+
+    public static boolean isBlackGear(net.minecraft.world.item.ItemStack st) {
+        return st.is(BLACK_COMBAT_HELMET) || st.is(BLACK_TACTICAL_VEST) || st.is(BLACK_COMBAT_PANTS) || st.is(BLACK_COMBAT_BOOTS);
+    }
 
     public static void init() {}
 }
