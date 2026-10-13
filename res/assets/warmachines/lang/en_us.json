@@ -1,0 +1,19 @@
+{
+ "item.warmachines.pistol": "Pistol",
+ "item.warmachines.ak": "AK",
+ "item.warmachines.machine_gun": "Machine Gun",
+ "item.warmachines.rocket_launcher": "Rocket Launcher (retired, tanks only)",
+ "item.warmachines.bullet": "Bullet",
+ "item.warmachines.tank_shell": "Tank Shell",
+ "item.warmachines.mask_of_doom": "Mask of Doom",
+ "item.warmachines.doom_helmet": "Doom Helmet",
+ "item.warmachines.doom_chestplate": "Doom Chestplate",
+ "item.warmachines.doom_leggings": "Doom Leggings",
+ "item.warmachines.doom_boots": "Doom Boots",
+ "item.warmachines.tank": "Tank",
+ "item.warmachines.car": "Car",
+ "entity.warmachines.tank": "Tank",
+ "entity.warmachines.car": "Car",
+ "key.warmachines.reload": "Reload gun",
+ "key.category.warmachines.war_machines": "War Machines"
+}

@@ -1,0 +1,160 @@
+package ethan.warmachines;
+
+import ethan.warmachines.entity.Car;
+import ethan.warmachines.entity.Tank;
+import net.fabricmc.api.ModInitializer;
+import net.fabricmc.fabric.api.creativetab.v1.CreativeModeTabEvents;
+import net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry;
+import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
+import net.fabricmc.fabric.api.object.builder.v1.entity.FabricDefaultAttributeRegistry;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.resources.Identifier;
+import net.minecraft.resources.ResourceKey;
+import net.minecraft.world.item.CreativeModeTab;
+
+public class WarMachines implements ModInitializer {
+    private static boolean has(net.minecraft.server.level.ServerPlayer p, net.minecraft.world.item.Item it) {
+        var inv = p.getInventory();
+        for (int i = 0; i < inv.getContainerSize(); i++) if (inv.getItem(i).is(it)) return true;
+        return false;
+    }
+
+    /** Gives the guns, tank and car (spare ammo is infinite, magazines need reloading). Only what the player does not
+     *  already have. The rocket launcher is no longer part of it (rockets are only on tanks). */
+    public static void giveKit(net.minecraft.server.level.ServerPlayer p) {
+        sweepRocketLaunchers(p);
+        for (net.minecraft.world.item.Item it : new net.minecraft.world.item.Item[]{
+                ModItems.PISTOL, ModItems.AK, ModItems.MACHINE_GUN, ModItems.MASK_OF_DOOM, ModItems.TANK, ModItems.CAR}) {
+            boolean h = has(p, it);
+            if (h) continue;
+            var st = new net.minecraft.world.item.ItemStack(it);
+            if (!p.getInventory().add(st) && !st.isEmpty()) p.spawnAtLocation(p.level(), st);
+        }
+    }
+
+    /** Takes every rocket launcher out of the player's bag, hands, armour slots and ender chest. Returns how many. */
+    public static int sweepRocketLaunchers(net.minecraft.server.level.ServerPlayer p) {
+        int n = 0;
+        var inv = p.getInventory();
+        for (int i = 0; i < inv.getContainerSize(); i++)
+            if (inv.getItem(i).is(ModItems.ROCKET_LAUNCHER)) { inv.setItem(i, net.minecraft.world.item.ItemStack.EMPTY); n++; }
+        for (var hand : net.minecraft.world.InteractionHand.values())
+            if (p.getItemInHand(hand).is(ModItems.ROCKET_LAUNCHER)) { p.setItemInHand(hand, net.minecraft.world.item.ItemStack.EMPTY); n++; }
+        if (p.containerMenu.getCarried().is(ModItems.ROCKET_LAUNCHER)) { p.containerMenu.setCarried(net.minecraft.world.item.ItemStack.EMPTY); n++; }
+        var ender = p.getEnderChestInventory();
+        for (int i = 0; i < ender.getContainerSize(); i++)
+            if (ender.getItem(i).is(ModItems.ROCKET_LAUNCHER)) { ender.setItem(i, net.minecraft.world.item.ItemStack.EMPTY); n++; }
+        if (n > 0) System.out.println("[war] took " + n + " rocket launcher(s) from " + p.getName().getString() + " (rockets are only on tanks now)");
+        return n;
+    }
+
+    private static boolean keep(net.minecraft.world.item.ItemStack st) {
+        if (st.isEmpty()) return true;
+        if (st.is(ModItems.ROCKET_LAUNCHER)) return false;
+        var id = net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(st.getItem());
+        return id.getNamespace().equals("warmachines") && !st.is(ModItems.MASK_OF_DOOM)
+                || st.has(net.minecraft.core.component.DataComponents.FOOD)
+                || st.is(net.minecraft.tags.ItemTags.SWORDS) || st.is(net.minecraft.tags.ItemTags.AXES)
+                || st.is(net.minecraft.world.item.Items.BOW) || st.is(net.minecraft.world.item.Items.CROSSBOW)
+                || st.is(net.minecraft.world.item.Items.TRIDENT) || st.is(net.minecraft.world.item.Items.MACE)
+                || st.is(net.minecraft.world.item.Items.SHIELD) || st.is(net.minecraft.world.item.Items.ARROW);
+    }
+
+    /** Clears the bag down to food, weapons and vehicles, gives the full kit and puts the Mask of Doom in the hand. */
+    public static void cleanKit(net.minecraft.server.level.ServerPlayer p) {
+        var inv = p.getInventory();
+        for (int i = 0; i < 36; i++) if (!keep(inv.getItem(i))) inv.setItem(i, net.minecraft.world.item.ItemStack.EMPTY);
+        giveKit(p);
+        int sel = inv.getSelectedSlot();
+        // the mask goes into the selected hotbar slot; whatever was there moves to a free slot
+        for (int i = 0; i < 36; i++) if (inv.getItem(i).is(ModItems.MASK_OF_DOOM)) inv.setItem(i, net.minecraft.world.item.ItemStack.EMPTY);
+        var old = inv.getItem(sel);
+        inv.setItem(sel, new net.minecraft.world.item.ItemStack(ModItems.MASK_OF_DOOM));
+        if (!old.isEmpty() && !inv.add(old)) p.spawnAtLocation(p.level(), old);
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < 36; i++) if (!inv.getItem(i).isEmpty()) sb.append(i == sel ? "[HAND]" : "").append(inv.getItem(i).getCount()).append('x').append(inv.getItem(i).getItem()).append(' ');
+        System.out.println("[warclean] bag now: " + sb);
+    }
+
+    @Override
+    public void onInitialize() {
+        ModItems.init();
+        ModEntities.init();
+        FabricDefaultAttributeRegistry.register(ModEntities.TANK, Tank.createAttributes());
+        FabricDefaultAttributeRegistry.register(ModEntities.CAR, Car.createAttributes());
+
+        PayloadTypeRegistry.serverboundPlay().register(FirePayload.TYPE, FirePayload.CODEC);
+        PayloadTypeRegistry.serverboundPlay().register(ExitPayload.TYPE, ExitPayload.CODEC);
+        PayloadTypeRegistry.serverboundPlay().register(ReloadPayload.TYPE, ReloadPayload.CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(AmmoPayload.TYPE, AmmoPayload.CODEC);
+        ServerPlayNetworking.registerGlobalReceiver(ReloadPayload.TYPE, (payload, context) -> Weapons.handleReload(context.player()));
+        net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents.END_SERVER_TICK.register(Weapons::tick);
+        net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents.DISCONNECT.register((handler, server) -> Weapons.forget(handler.getPlayer().getUUID()));
+        ServerPlayNetworking.registerGlobalReceiver(ExitPayload.TYPE, (payload, context) -> {
+            if (context.player().getVehicle() instanceof ethan.warmachines.entity.Machine) context.player().stopRiding();
+        });
+        PayloadTypeRegistry.serverboundPlay().register(DoomPayload.TYPE, DoomPayload.CODEC);
+        ServerPlayNetworking.registerGlobalReceiver(DoomPayload.TYPE, (payload, context) -> Doom.handle(context.player(), payload.action()));
+        net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents.END_SERVER_TICK.register(Doom::tick);
+        net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents.END_SERVER_TICK.register(Village::tick);
+        // dying ends the doom power so its armour is not dropped
+        net.fabricmc.fabric.api.entity.event.v1.ServerLivingEntityEvents.ALLOW_DEATH.register((entity, source, amount) -> {
+            if (entity instanceof net.minecraft.server.level.ServerPlayer sp) Doom.onDeath(sp);
+            return true;
+        });
+        ServerPlayNetworking.registerGlobalReceiver(FirePayload.TYPE,
+                (payload, context) -> Weapons.handleFire(context.player()));
+
+        net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents.JOIN.register((handler, sender, server) -> {
+            Weapons.refill(handler.getPlayer());   // every magazine full on joining
+            giveKit(handler.getPlayer());           // also sweeps out any rocket launcher
+            BeamFx.sweep(server);
+            // one-time clean-up the user asked for: a marker file in the game folder triggers it on the next join
+            try {
+                var marker = net.fabricmc.loader.api.FabricLoader.getInstance().getGameDir().resolve("warclean.once");
+                if (java.nio.file.Files.deleteIfExists(marker)) cleanKit(handler.getPlayer());
+                if (java.nio.file.Files.deleteIfExists(marker.resolveSibling("warvillage.once"))) Village.start(handler.getPlayer());
+            } catch (java.io.IOException ignored) {}
+            Village.checkLater(handler.getPlayer());
+            if (Doom.isDoom(handler.getPlayer())) Doom.activate(handler.getPlayer(), false);   // still in doom from last time
+        });
+        // always come back with the kit after dying
+        net.fabricmc.fabric.api.entity.event.v1.ServerPlayerEvents.AFTER_RESPAWN.register((oldPlayer, newPlayer, alive) -> {
+            Weapons.refill(newPlayer);   // every magazine full after respawning
+            giveKit(newPlayer);          // also sweeps out any rocket launcher
+        });
+        // no fall damage for players or the vehicles
+        net.fabricmc.fabric.api.entity.event.v1.ServerLivingEntityEvents.ALLOW_DAMAGE.register((entity, source, amount) -> {
+            if (entity instanceof net.minecraft.world.entity.animal.golem.IronGolem && source.getEntity() instanceof net.minecraft.server.level.ServerPlayer sp) Village.provoke(sp);
+            return !(source.is(net.minecraft.tags.DamageTypeTags.IS_FALL)
+                  && (entity instanceof net.minecraft.server.level.ServerPlayer || entity instanceof ethan.warmachines.entity.Machine));
+        });
+        net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback.EVENT.register((dispatcher, buildContext, selection) -> {
+            dispatcher.register(net.minecraft.commands.Commands.literal("warkit").executes(ctx -> {
+                giveKit(ctx.getSource().getPlayerOrException());
+                return 1;
+            }));
+            dispatcher.register(net.minecraft.commands.Commands.literal("villagecheck").executes(ctx -> {
+                Village.check(ctx.getSource().getPlayerOrException());
+                return 1;
+            }));
+            dispatcher.register(net.minecraft.commands.Commands.literal("warclean").executes(ctx -> {
+                cleanKit(ctx.getSource().getPlayerOrException());
+                return 1;
+            }));
+        });
+
+        ResourceKey<CreativeModeTab> combat = ResourceKey.create(Registries.CREATIVE_MODE_TAB,
+                Identifier.withDefaultNamespace("combat"));
+        CreativeModeTabEvents.modifyOutputEvent(combat).register(out -> {
+            out.accept(ModItems.PISTOL);
+            out.accept(ModItems.AK);
+            out.accept(ModItems.MACHINE_GUN);
+            out.accept(ModItems.MASK_OF_DOOM);
+            out.accept(ModItems.BULLET);
+            out.accept(ModItems.TANK_SHELL);
+            out.accept(ModItems.TANK);
+            out.accept(ModItems.CAR);
+        });
+    }
+}

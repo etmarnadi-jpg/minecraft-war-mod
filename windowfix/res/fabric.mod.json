@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 1,
+  "id": "windowfix",
+  "version": "1.0.0",
+  "name": "Window Fix",
+  "description": "Opens the game window on the monitor under the mouse.",
+  "environment": "client",
+  "mixins": ["windowfix.mixins.json"],
+  "depends": { "fabricloader": ">=0.19.5", "minecraft": "~26.3" }
+}

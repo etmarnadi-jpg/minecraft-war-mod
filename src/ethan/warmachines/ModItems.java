@@ -1,0 +1,67 @@
+package ethan.warmachines;
+
+import ethan.warmachines.item.GunItem;
+import ethan.warmachines.item.VehicleItem;
+import net.minecraft.core.Registry;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.resources.Identifier;
+import net.minecraft.resources.ResourceKey;
+import net.minecraft.sounds.SoundEvents;
+import net.minecraft.world.item.Item;
+
+public final class ModItems {
+    private ModItems() {}
+
+    private static ResourceKey<Item> key(String name) {
+        return ResourceKey.create(Registries.ITEM, Identifier.fromNamespaceAndPath("warmachines", name));
+    }
+
+    private static <T extends Item> T reg(String name, T item) {
+        return Registry.register(BuiltInRegistries.ITEM, key(name), item);
+    }
+
+    // damage (half-hearts, 2 = 1 heart), ticks between shots, spread deg, blast power (0 none, -1 = breaks one block),
+    // range, shots per bullet, recoil deg; then magazine and reload ticks. Numbers: war/SPEC-00-MASTER.md "Numbers".
+    public static final GunItem PISTOL = reg("pistol", new GunItem(new Item.Properties().setId(key("pistol")).stacksTo(1),
+            6f, 6, 0.0f, -1f, 200, 1, 2.2f, SoundEvents.FIREWORK_ROCKET_BLAST, 1.9f).withFlash(1).withMagazine(12, 30));
+    public static final GunItem AK = reg("ak", new GunItem(new Item.Properties().setId(key("ak")).stacksTo(1),
+            5f, 3, 1.2f, 0f, 300, 1, 1.1f, SoundEvents.FIREWORK_ROCKET_BLAST, 1.35f).withFlash(2).withMagazine(30, 45));
+    public static final GunItem MACHINE_GUN = reg("machine_gun", new GunItem(new Item.Properties().setId(key("machine_gun")).stacksTo(1),
+            4f, 2, 2.4f, 0f, 300, 1, 0.7f, SoundEvents.FIREWORK_ROCKET_BLAST, 1.0f).withFlash(1).withMagazine(100, 70));
+
+    /** Soldiers (Phase 5) use the same guns with damage x0.7 and spread +1.5 deg. */
+    public static final float SOLDIER_DAMAGE = 0.7f, SOLDIER_EXTRA_SPREAD = 1.5f;
+
+    /** No longer given to the player (removed 12 Oct 2026, war spec R3): hidden, no recipe, swept from bags on join and
+     *  respawn. Stays registered so old worlds still load. Rockets now live only on tanks (Projectiles.Kind.ROCKET). */
+    public static final ethan.warmachines.item.RocketLauncherItem ROCKET_LAUNCHER = reg("rocket_launcher",
+            new ethan.warmachines.item.RocketLauncherItem(new Item.Properties().setId(key("rocket_launcher")).stacksTo(1)));
+
+    public static final Item BULLET = reg("bullet", new Item(new Item.Properties().setId(key("bullet")).stacksTo(64)));
+    public static final Item TANK_SHELL = reg("tank_shell", new Item(new Item.Properties().setId(key("tank_shell")).stacksTo(16)));
+
+    public static final Item TANK = reg("tank", new VehicleItem(new Item.Properties().setId(key("tank")).stacksTo(1),
+            () -> ModEntities.TANK));
+    public static final Item CAR = reg("car", new VehicleItem(new Item.Properties().setId(key("car")).stacksTo(1),
+            () -> ModEntities.CAR));
+
+    // ---- Mask of Doom and the armour it conjures ----
+    private static final ResourceKey<net.minecraft.world.item.equipment.EquipmentAsset> DOOM_ASSET = ResourceKey.create(
+            net.minecraft.world.item.equipment.EquipmentAssets.ROOT_ID, Identifier.fromNamespaceAndPath("warmachines", "doom"));
+
+    private static Item.Properties armour(String name, net.minecraft.world.entity.EquipmentSlot slot) {
+        return new Item.Properties().setId(key(name)).stacksTo(1)
+                .component(net.minecraft.core.component.DataComponents.EQUIPPABLE,
+                        net.minecraft.world.item.equipment.Equippable.builder(slot).setAsset(DOOM_ASSET).setSwappable(false).build());
+    }
+
+    public static final Item MASK_OF_DOOM = reg("mask_of_doom", new ethan.warmachines.item.MaskOfDoomItem(
+            new Item.Properties().setId(key("mask_of_doom")).stacksTo(1).rarity(net.minecraft.world.item.Rarity.EPIC)));
+    public static final Item DOOM_HELMET = reg("doom_helmet", new Item(armour("doom_helmet", net.minecraft.world.entity.EquipmentSlot.HEAD)));
+    public static final Item DOOM_CHESTPLATE = reg("doom_chestplate", new Item(armour("doom_chestplate", net.minecraft.world.entity.EquipmentSlot.CHEST)));
+    public static final Item DOOM_LEGGINGS = reg("doom_leggings", new Item(armour("doom_leggings", net.minecraft.world.entity.EquipmentSlot.LEGS)));
+    public static final Item DOOM_BOOTS = reg("doom_boots", new Item(armour("doom_boots", net.minecraft.world.entity.EquipmentSlot.FEET)));
+
+    public static void init() {}
+}

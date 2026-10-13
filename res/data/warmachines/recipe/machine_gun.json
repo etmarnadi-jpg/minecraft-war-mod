@@ -1,0 +1,19 @@
+{
+ "type": "minecraft:crafting_shapeless",
+ "category": "equipment",
+ "ingredients": [
+  "minecraft:iron_block",
+  "minecraft:iron_block",
+  "minecraft:iron_ingot",
+  "minecraft:iron_ingot",
+  "minecraft:iron_ingot",
+  "minecraft:redstone",
+  "minecraft:gunpowder",
+  "minecraft:gunpowder",
+  "minecraft:stick"
+ ],
+ "result": {
+  "id": "warmachines:machine_gun",
+  "count": 1
+ }
+}

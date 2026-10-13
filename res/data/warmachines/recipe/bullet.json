@@ -1,0 +1,12 @@
+{
+ "type": "minecraft:crafting_shapeless",
+ "category": "equipment",
+ "ingredients": [
+  "minecraft:gunpowder",
+  "minecraft:iron_ingot"
+ ],
+ "result": {
+  "id": "warmachines:bullet",
+  "count": 24
+ }
+}

@@ -1,0 +1,10 @@
+package ethan.warmachines.client;
+
+import net.minecraft.client.renderer.entity.state.EntityRenderState;
+
+public class VehicleRenderState extends EntityRenderState {
+    public float bodyYaw;
+    public float turretYaw;   // degrees, world
+    public float turretPitch; // degrees
+    public float wheelRot;    // radians
+}

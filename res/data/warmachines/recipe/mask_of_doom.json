@@ -1,0 +1,15 @@
+{
+ "type": "minecraft:crafting_shapeless",
+ "category": "equipment",
+ "ingredients": [
+  "minecraft:nether_star",
+  "minecraft:obsidian",
+  "minecraft:obsidian",
+  "minecraft:emerald_block",
+  "minecraft:wither_skeleton_skull"
+ ],
+ "result": {
+  "id": "warmachines:mask_of_doom",
+  "count": 1
+ }
+}

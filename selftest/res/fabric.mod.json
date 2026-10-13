@@ -1,0 +1,2 @@
+{ "schemaVersion": 1, "id": "bctest", "version": "1.0.0", "name": "BC selftest", "environment": "client",
+  "mixins": ["bctest.mixins.json"], "depends": { "minecraft": "~26.3" } }

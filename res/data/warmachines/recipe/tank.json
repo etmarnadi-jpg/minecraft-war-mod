@@ -1,0 +1,19 @@
+{
+ "type": "minecraft:crafting_shapeless",
+ "category": "equipment",
+ "ingredients": [
+  "minecraft:iron_block",
+  "minecraft:iron_block",
+  "minecraft:iron_block",
+  "minecraft:iron_block",
+  "minecraft:iron_block",
+  "minecraft:tnt",
+  "minecraft:tnt",
+  "minecraft:furnace",
+  "minecraft:minecart"
+ ],
+ "result": {
+  "id": "warmachines:tank",
+  "count": 1
+ }
+}

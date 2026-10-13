@@ -1,0 +1,235 @@
+package ethan.warmachines;
+
+import net.minecraft.core.particles.ParticleTypes;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.sounds.SoundEvent;
+import net.minecraft.sounds.SoundSource;
+import net.minecraft.world.damagesource.DamageSource;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.projectile.ProjectileUtil;
+import net.minecraft.world.level.ClipContext;
+import net.minecraft.world.level.ExplosionDamageCalculator;
+import net.minecraft.world.level.Explosion;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.EntityHitResult;
+import net.minecraft.world.phys.HitResult;
+import net.minecraft.world.phys.Vec3;
+
+/** Instant-hit shots: bullets (spark and puff, no explosion), the pistol (one block) and the tank cannon (explosion). */
+public final class Shooting {
+    private Shooting() {}
+
+    /** An explosion that never hurts the one who fired it. */
+    public static final class NoSelfHarm extends ExplosionDamageCalculator {
+        private final Entity owner;
+        private final boolean soft;
+        public NoSelfHarm(Entity owner) { this(owner, false); }
+        /** soft: every breakable block (even stone, obsidian) is treated as weak, so the blast tears through everything. */
+        public NoSelfHarm(Entity owner, boolean soft) { this.owner = owner; this.soft = soft; }
+        @Override
+        public java.util.Optional<Float> getBlockExplosionResistance(Explosion ex, net.minecraft.world.level.BlockGetter g,
+                net.minecraft.core.BlockPos pos, net.minecraft.world.level.block.state.BlockState st,
+                net.minecraft.world.level.material.FluidState fs) {
+            var r = super.getBlockExplosionResistance(ex, g, pos, st, fs);
+            if (soft && r.isPresent() && st.getDestroySpeed(g, pos) >= 0f) return java.util.Optional.of(Math.min(r.get(), 0.6f));
+            return r;
+        }
+        @Override
+        public boolean shouldDamageEntity(Explosion explosion, Entity entity) {
+            // never hurt the shooter, and never blow up the items and XP an animal just dropped
+            if (entity instanceof net.minecraft.world.entity.item.ItemEntity
+                    || entity instanceof net.minecraft.world.entity.ExperienceOrb) return false;
+            return entity != owner && (owner == null || entity != owner.getRootVehicle());
+        }
+    }
+
+    /** True while a gun is applying its damage, so vehicles can tell bullets from a punch. */
+    public static boolean SHOOTING;
+
+    /** Returns where the shot landed, or null if it hit nothing. */
+    public static Vec3 shoot(ServerPlayer shooter, Vec3 from, Vec3 dir, double range, float spreadDeg,
+                             float damage, float blastPower, SoundEvent sound, float pitch, float volume) {
+        return shoot((LivingEntity) shooter, from, dir, range, spreadDeg, damage, blastPower, sound, pitch, volume, 0);
+    }
+
+    /** Same, for any shooter (players, soldiers, jets). */
+    public static Vec3 shoot(LivingEntity shooter, Vec3 from, Vec3 dir, double range, float spreadDeg,
+                             float damage, float blastPower, SoundEvent sound, float pitch, float volume) {
+        return shoot(shooter, from, dir, range, spreadDeg, damage, blastPower, sound, pitch, volume, 0);
+    }
+
+    /** Kept so callers built against the player-only version still work. */
+    public static Vec3 shoot(ServerPlayer shooter, Vec3 from, Vec3 dir, double range, float spreadDeg,
+                             float damage, float blastPower, SoundEvent sound, float pitch, float volume, int flash) {
+        return shoot((LivingEntity) shooter, from, dir, range, spreadDeg, damage, blastPower, sound, pitch, volume, flash);
+    }
+
+    private static final net.minecraft.core.particles.DustParticleOptions ORANGE = new net.minecraft.core.particles.DustParticleOptions(0xFF8A1E, 1.0f);
+    private static final net.minecraft.core.particles.DustParticleOptions YELLOW = new net.minecraft.core.particles.DustParticleOptions(0xFFE066, 0.8f);
+    private static final net.minecraft.core.particles.DustParticleOptions TRACER = new net.minecraft.core.particles.DustParticleOptions(0xFFA030, 0.7f);
+
+    // ---- a light at the muzzle for a moment (one light per shooter, moved with every shot) ----
+    private static final java.util.Map<java.util.UUID, Object[]> FLASH_LIGHT = new java.util.concurrent.ConcurrentHashMap<>();
+
+    private static void pulseLight(ServerLevel level, Entity p, Vec3 at) {
+        net.minecraft.core.BlockPos pos = net.minecraft.core.BlockPos.containing(at);
+        Object[] cur = FLASH_LIGHT.get(p.getUUID());
+        if (cur != null && cur[0] == level && pos.equals(cur[1])) { cur[2] = level.getGameTime() + 3; return; }
+        clearLight(p.getUUID());
+        if (!level.getBlockState(pos).isAir()) return;
+        level.setBlock(pos, net.minecraft.world.level.block.Blocks.LIGHT.defaultBlockState()
+                .setValue(net.minecraft.world.level.block.LightBlock.LEVEL, 6), 2);
+        FLASH_LIGHT.put(p.getUUID(), new Object[]{level, pos, level.getGameTime() + 3});
+    }
+
+    private static void clearLight(java.util.UUID id) {
+        Object[] cur = FLASH_LIGHT.remove(id);
+        if (cur == null) return;
+        ServerLevel l = (ServerLevel) cur[0];
+        net.minecraft.core.BlockPos pos = (net.minecraft.core.BlockPos) cur[1];
+        if (l.getBlockState(pos).is(net.minecraft.world.level.block.Blocks.LIGHT)) l.setBlock(pos, net.minecraft.world.level.block.Blocks.AIR.defaultBlockState(), 2);
+    }
+
+    /** Takes the muzzle lights away a moment after the last shot. Called every server tick. */
+    public static void tickLights() {
+        for (var e : FLASH_LIGHT.entrySet()) {
+            Object[] cur = e.getValue();
+            if (((ServerLevel) cur[0]).getGameTime() >= (long) cur[2]) clearLight(e.getKey());
+        }
+    }
+
+    /** Movie muzzle flash: a cone of fire, orange glare, smoke and a real light for a moment. */
+    private static void muzzleFlash(ServerLevel l, Entity p, Vec3 muzzle, Vec3 dir, int flash) {
+        var rnd = p.getRandom();
+        int cone = flash >= 2 ? 2 : 1;
+        for (int i = 0; i < cone; i++) {
+            double sp = 0.2 + rnd.nextDouble() * 0.2;
+            Vec3 v = dir.scale(sp).add((rnd.nextDouble() - 0.5) * 0.18, (rnd.nextDouble() - 0.5) * 0.18, (rnd.nextDouble() - 0.5) * 0.18);
+            l.sendParticles(ParticleTypes.FLAME, true, true, muzzle.x, muzzle.y, muzzle.z, 0, v.x, v.y, v.z, 1.0);
+        }
+        l.sendParticles(ORANGE, true, true, muzzle.x + dir.x * 0.3, muzzle.y + dir.y * 0.3, muzzle.z + dir.z * 0.3, 1, 0.08, 0.08, 0.08, 0.0);
+        l.sendParticles(YELLOW, true, true, muzzle.x + dir.x * 0.6, muzzle.y + dir.y * 0.6, muzzle.z + dir.z * 0.6, flash >= 2 ? 1 : 0, 0.05, 0.05, 0.05, 0.0);
+        if (flash >= 2) {
+            l.sendParticles(ParticleTypes.ELECTRIC_SPARK, true, true, muzzle.x + dir.x, muzzle.y + dir.y, muzzle.z + dir.z, 1, 0.15, 0.15, 0.15, 0.1);
+        }
+        pulseLight(l, p, muzzle.add(dir.scale(0.4)));
+    }
+
+    /** Shots fired so far by every shooter (for the self-test). */
+    public static int shotsFired;
+
+    /**
+     * One instant-hit shot. blastPower > 0: an explosion where it lands (only the tank cannon still uses this);
+     * 0: a bullet, a small spark and puff and a hit sound, no block damage, no explosion; negative: the pistol,
+     * breaks exactly the one block it hits and nothing else.
+     */
+    public static Vec3 shoot(LivingEntity shooter, Vec3 from, Vec3 dir, double range, float spreadDeg,
+                             float damage, float blastPower, SoundEvent sound, float pitch, float volume, int flash) {
+        ServerLevel level = (ServerLevel) shooter.level();
+        shotsFired++;
+        var rnd = shooter.getRandom();
+        if (spreadDeg > 0) {
+            double s = Math.tan(Math.toRadians(spreadDeg));
+            Vec3 up = Math.abs(dir.y) > 0.95 ? new Vec3(1, 0, 0) : new Vec3(0, 1, 0);
+            Vec3 right = dir.cross(up).normalize();
+            Vec3 realUp = right.cross(dir).normalize();
+            dir = dir.add(right.scale((rnd.nextDouble() - 0.5) * 2 * s)).add(realUp.scale((rnd.nextDouble() - 0.5) * 2 * s)).normalize();
+        }
+        Vec3 to = from.add(dir.scale(range));
+        Entity ignore = shooter.getRootVehicle();
+        BlockHitResult blockHit = level.clip(new ClipContext(from, to, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, shooter));
+        Vec3 end = blockHit.getType() == HitResult.Type.MISS ? to : blockHit.getLocation();
+        AABB box = new AABB(from, end).inflate(1.0);
+        EntityHitResult entityHit = ProjectileUtil.getEntityHitResult(level, shooter, from, end, box,
+                e -> !e.isSpectator() && e.isPickable() && e != shooter && e != ignore && !e.isPassengerOfSameVehicle(shooter), 0.3f);
+        Vec3 impact = end;
+        boolean hit = blockHit.getType() != HitResult.Type.MISS;
+        if (entityHit != null) {
+            impact = entityHit.getLocation();
+            hit = true;
+            Entity target = entityHit.getEntity();
+            if (target instanceof LivingEntity || target.isAttackable()) {
+                if (target instanceof LivingEntity le) le.damageCooldownTime = 0;   // every bullet counts, even rapid fire
+                DamageSource src = shooter instanceof net.minecraft.world.entity.player.Player pl
+                        ? level.damageSources().playerAttack(pl) : level.damageSources().mobAttack(shooter);
+                SHOOTING = true;
+                try { target.hurtServer(level, src, damage); } finally { SHOOTING = false; }
+            }
+        }
+        // tracer + muzzle flash
+        double len = from.distanceTo(impact);
+        Vec3 muzzle = from.add(dir.scale(1.2)).add(0, -0.15, 0);
+        if (flash > 0) {
+            muzzleFlash(level, shooter, muzzle, dir, flash);
+            for (double d = 2.0; d < len; d += d < 100 ? 8.0 : 20.0) {
+                Vec3 p = from.add(dir.scale(d));
+                level.sendParticles(TRACER, true, true, p.x, p.y - 0.1, p.z, 1, 0.02, 0.02, 0.02, 0.0);
+            }
+        } else {
+            level.sendParticles(ParticleTypes.FLAME, muzzle.x, muzzle.y, muzzle.z, 2, 0.03, 0.03, 0.03, 0.01);
+            level.sendParticles(ParticleTypes.SMOKE, muzzle.x, muzzle.y, muzzle.z, 2, 0.05, 0.05, 0.05, 0.01);
+            for (double d = 2.0; d < len; d += d < 100 ? 2.5 : 8.0) {
+                Vec3 p = from.add(dir.scale(d));
+                level.sendParticles(ParticleTypes.CRIT, p.x, p.y - 0.1, p.z, 1, 0, 0, 0, 0);
+            }
+        }
+        level.playSound(null, shooter.getX(), shooter.getY(), shooter.getZ(), sound, SoundSource.PLAYERS, volume, pitch);
+        if (hit && blastPower > 0f) {
+            if (flash > 0) {
+                level.sendParticles(ParticleTypes.FLAME, true, true, impact.x, impact.y, impact.z, 1, 0.15, 0.15, 0.15, 0.02);
+                level.sendParticles(ORANGE, true, true, impact.x, impact.y, impact.z, 1, 0.2, 0.2, 0.2, 0.0);
+            }
+            blast(level, shooter, impact, blastPower);
+        } else if (hit) {
+            bulletImpact(level, impact, entityHit == null ? blockHit : null);
+        }
+        // negative power = the pistol: breaks exactly the one block it hits, nothing else
+        if (blastPower < 0f && entityHit == null && blockHit.getType() != HitResult.Type.MISS) {
+            net.minecraft.core.BlockPos bp = blockHit.getBlockPos();
+            var st = level.getBlockState(bp);
+            if (!st.isAir() && st.getDestroySpeed(level, bp) >= 0f) level.destroyBlock(bp, true, shooter, 512);
+        }
+        return hit ? impact : null;
+    }
+
+    /** Where a bullet lands: a small spark, a puff of dust and a hit sound. Nothing is broken. */
+    private static void bulletImpact(ServerLevel level, Vec3 at, BlockHitResult block) {
+        level.sendParticles(ParticleTypes.ELECTRIC_SPARK, true, true, at.x, at.y, at.z, 2, 0.08, 0.08, 0.08, 0.08);
+        level.sendParticles(ParticleTypes.SMOKE, true, true, at.x, at.y, at.z, 1, 0.05, 0.05, 0.05, 0.01);
+        net.minecraft.sounds.SoundEvent hitSound = net.minecraft.sounds.SoundEvents.ARROW_HIT;
+        if (block != null) {
+            var st = level.getBlockState(block.getBlockPos());
+            if (!st.isAir()) {
+                level.sendParticles(new net.minecraft.core.particles.BlockParticleOption(ParticleTypes.BLOCK, st), true, true,
+                        at.x, at.y, at.z, 3, 0.05, 0.05, 0.05, 0.05);
+                hitSound = st.getSoundType().getHitSound();
+            }
+        }
+        level.playSound(null, at.x, at.y, at.z, hitSound, SoundSource.PLAYERS, 0.7f, 1.3f);
+    }
+
+    /** An explosion at a point: breaks blocks, every block gives back all of its materials, never hurts the shooter, keeps dropped items. */
+    public static void blast(ServerLevel level, Entity owner, Vec3 at, float power) { blast(level, owner, at, power, false); }
+
+    public static void blast(ServerLevel level, Entity owner, Vec3 at, float power, boolean soft) {
+        // look and sound only: no damage, no blocks
+        level.explode(owner, null, new ExplosionDamageCalculator() {
+            @Override public boolean shouldDamageEntity(Explosion e, Entity en) { return false; }
+        }, at.x, at.y, at.z, power, false, Level.ExplosionInteraction.NONE);
+        // the real blast (DESTROY = no drop decay)
+        new net.minecraft.world.level.ServerExplosion(level, owner, null, new NoSelfHarm(owner, soft), at, power, false,
+                Explosion.BlockInteraction.DESTROY).explode();
+    }
+
+    /** Rocket launcher: a real missile that flies far (see Projectiles) and blows up where it lands. */
+    public static void rocket(ServerPlayer p, Vec3 from, Vec3 dir) {
+        Vec3 aim = Projectiles.aimPoint(p, 600);
+        p.level().playSound(null, p.getX(), p.getY(), p.getZ(), net.minecraft.sounds.SoundEvents.FIREWORK_ROCKET_LAUNCH,
+                SoundSource.PLAYERS, 2.5f, 0.7f);
+        Projectiles.launch(p, Projectiles.Kind.ROCKET, Projectiles.hand(p, 0.5), aim);
+    }
+}

@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 1,
+  "id": "bedrockcontrols",
+  "version": "2.0.0",
+  "name": "Bedrock Controls + War Machines",
+  "description": "Shift to block, F to hit like Bedrock; plus pistol, AK, machine gun, tank and a very fast car.",
+  "environment": "*",
+  "entrypoints": {
+    "main": ["ethan.warmachines.WarMachines"],
+    "client": ["ethan.warmachines.client.WarMachinesClient"]
+  },
+  "mixins": ["bedrockcontrols.mixins.json"],
+  "depends": { "fabricloader": ">=0.19.5", "minecraft": "~26.3", "fabric-api": "*" }
+}

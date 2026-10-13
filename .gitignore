@@ -1,0 +1,11 @@
+# built jars, build output, libraries, test runs, worlds and backups stay out of git
+*.jar
+out/
+selftest/out/
+windowfix/out/
+deps/
+testrun/
+backups/
+installed-copies/
+launch/logs/
+.DS_Store

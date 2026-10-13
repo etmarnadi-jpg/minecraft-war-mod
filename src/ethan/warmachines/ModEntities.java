@@ -1,0 +1,34 @@
+package ethan.warmachines;
+
+import ethan.warmachines.entity.Car;
+import ethan.warmachines.entity.Tank;
+import net.minecraft.core.Registry;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.resources.Identifier;
+import net.minecraft.resources.ResourceKey;
+import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.MobCategory;
+import net.minecraft.world.phys.Vec3;
+
+public final class ModEntities {
+    private ModEntities() {}
+
+    private static <T extends net.minecraft.world.entity.Entity> ResourceKey<EntityType<?>> key(String n) {
+        return ResourceKey.create(Registries.ENTITY_TYPE, Identifier.fromNamespaceAndPath("warmachines", n));
+    }
+
+    public static final EntityType<Tank> TANK = Registry.register(BuiltInRegistries.ENTITY_TYPE, key("tank"),
+            EntityType.Builder.<Tank>of(Tank::new, MobCategory.MISC)
+                    .sized(3.0f, 1.9f).passengerAttachments(1.35f).clientTrackingRange(10).fireImmune()
+                    .build(key("tank")));
+
+    public static final EntityType<Car> CAR = Registry.register(BuiltInRegistries.ENTITY_TYPE, key("car"),
+            EntityType.Builder.<Car>of(Car::new, MobCategory.MISC)
+                    .sized(2.0f, 1.3f)
+                    .passengerAttachments(new Vec3(-0.45, 0.45, 0.25), new Vec3(0.45, 0.45, 0.25))
+                    .clientTrackingRange(12)
+                    .build(key("car")));
+
+    public static void init() {}
+}
