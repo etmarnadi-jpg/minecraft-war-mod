@@ -100,6 +100,41 @@ public class WarMachines implements ModInitializer {
         return n;
     }
 
+    /** /warspawn defender|cannon|catapult|golem: the city's units in a row in front of the player, facing him (CITY side;
+     *  the cannon and catapult from this command are the city's, not his). */
+    private static int spawnCity(net.minecraft.commands.CommandSourceStack src, String what, String rankName, int n) throws com.mojang.brigadier.exceptions.CommandSyntaxException {
+        var p = src.getPlayerOrException();
+        var l = p.level();
+        float yaw = p.getYRot();
+        net.minecraft.world.phys.Vec3 fwd = net.minecraft.world.phys.Vec3.directionFromRotation(0, yaw), side = new net.minecraft.world.phys.Vec3(-fwd.z, 0, fwd.x);
+        float face = yaw + 180f;
+        ethan.warmachines.entity.VillageDefender.Rank rank = null;
+        if (what.equals("defender")) {
+            try { rank = ethan.warmachines.entity.VillageDefender.Rank.valueOf(rankName.toUpperCase(java.util.Locale.ROOT)); }
+            catch (IllegalArgumentException e) { src.sendFailure(net.minecraft.network.chat.Component.literal("ranks: swordsman, knight")); return 0; }
+        }
+        double gap = what.equals("golem") ? 2.0 : what.equals("defender") ? 1.2 : 4.0, ahead = what.equals("defender") ? 4 : 6;
+        for (int i = 0; i < n; i++) {
+            var at = p.position().add(fwd.scale(ahead)).add(side.scale((i - (n - 1) / 2.0) * gap));
+            switch (what) {
+                case "defender" -> ethan.warmachines.entity.VillageDefender.spawn(l, at, rank, net.minecraft.core.BlockPos.containing(at), face);
+                case "cannon" -> ethan.warmachines.entity.VillageCannon.spawn(l, at, face, Side.Team.CITY);
+                case "catapult" -> ethan.warmachines.entity.VillageCatapult.spawn(l, at, face, Side.Team.CITY);
+                default -> {
+                    var g = net.minecraft.world.entity.EntityTypes.IRON_GOLEM.create(l, net.minecraft.world.entity.EntitySpawnReason.COMMAND);
+                    if (g != null) {
+                        g.snapTo(at.x, at.y, at.z, face, 0f);
+                        g.setPersistenceRequired();
+                        l.addFreshEntity(g);   // the buff comes as it loads (Golems)
+                    }
+                }
+            }
+        }
+        String name = what.equals("defender") ? rankName : what;
+        src.sendSuccess(() -> net.minecraft.network.chat.Component.literal(n + " " + name + (n > 1 ? "s" : "")), false);
+        return n;
+    }
+
     @Override
     public void onInitialize() {
         ModItems.init();
@@ -109,6 +144,11 @@ public class WarMachines implements ModInitializer {
         FabricDefaultAttributeRegistry.register(ModEntities.CAR, Car.createAttributes());
         FabricDefaultAttributeRegistry.register(ModEntities.FIGHTER_JET, ethan.warmachines.entity.FighterJet.createAttributes());
         FabricDefaultAttributeRegistry.register(ModEntities.SOLDIER, ethan.warmachines.entity.Soldier.createAttributes());
+        // war phase 6: the city's defenders, cannon and catapult; the golem buff
+        FabricDefaultAttributeRegistry.register(ModEntities.DEFENDER, ethan.warmachines.entity.VillageDefender.createAttributes());
+        FabricDefaultAttributeRegistry.register(ModEntities.VILLAGE_CANNON, ethan.warmachines.entity.VillageCannon.createAttributes());
+        FabricDefaultAttributeRegistry.register(ModEntities.VILLAGE_CATAPULT, ethan.warmachines.entity.VillageCatapult.createAttributes());
+        Golems.init();
         // the jet pilot's game reports throttle, speed, bank, gear and crash damage every tick
         PayloadTypeRegistry.serverboundPlay().register(JetControlPayload.TYPE, JetControlPayload.CODEC);
         ServerPlayNetworking.registerGlobalReceiver(JetControlPayload.TYPE, (payload, context) -> {
@@ -199,6 +239,21 @@ public class WarMachines implements ModInitializer {
                                     .then(net.minecraft.commands.Commands.argument("n", com.mojang.brigadier.arguments.IntegerArgumentType.integer(1, 32))
                                             .executes(ctx -> spawnSoldiers(ctx.getSource(), com.mojang.brigadier.arguments.StringArgumentType.getString(ctx, "kind"),
                                                     com.mojang.brigadier.arguments.IntegerArgumentType.getInteger(ctx, "n")))))));
+            // war phase 6: /warspawn defender <swordsman|knight> [n], /warspawn cannon, /warspawn catapult, /warspawn golem [n]
+            dispatcher.register(net.minecraft.commands.Commands.literal("warspawn")
+                    .requires(net.minecraft.commands.Commands.hasPermission(net.minecraft.commands.Commands.LEVEL_GAMEMASTERS))
+                    .then(net.minecraft.commands.Commands.literal("defender")
+                            .then(net.minecraft.commands.Commands.argument("rank", com.mojang.brigadier.arguments.StringArgumentType.word())
+                                    .suggests((c, b) -> net.minecraft.commands.SharedSuggestionProvider.suggest(new String[]{"swordsman", "knight"}, b))
+                                    .executes(ctx -> spawnCity(ctx.getSource(), "defender", com.mojang.brigadier.arguments.StringArgumentType.getString(ctx, "rank"), 1))
+                                    .then(net.minecraft.commands.Commands.argument("n", com.mojang.brigadier.arguments.IntegerArgumentType.integer(1, 32))
+                                            .executes(ctx -> spawnCity(ctx.getSource(), "defender", com.mojang.brigadier.arguments.StringArgumentType.getString(ctx, "rank"),
+                                                    com.mojang.brigadier.arguments.IntegerArgumentType.getInteger(ctx, "n"))))))
+                    .then(net.minecraft.commands.Commands.literal("cannon").executes(ctx -> spawnCity(ctx.getSource(), "cannon", "", 1)))
+                    .then(net.minecraft.commands.Commands.literal("catapult").executes(ctx -> spawnCity(ctx.getSource(), "catapult", "", 1)))
+                    .then(net.minecraft.commands.Commands.literal("golem").executes(ctx -> spawnCity(ctx.getSource(), "golem", "", 1))
+                            .then(net.minecraft.commands.Commands.argument("n", com.mojang.brigadier.arguments.IntegerArgumentType.integer(1, 16))
+                                    .executes(ctx -> spawnCity(ctx.getSource(), "golem", "", com.mojang.brigadier.arguments.IntegerArgumentType.getInteger(ctx, "n"))))));
             dispatcher.register(net.minecraft.commands.Commands.literal("warclean").executes(ctx -> {
                 cleanKit(ctx.getSource().getPlayerOrException());
                 return 1;
@@ -230,6 +285,8 @@ public class WarMachines implements ModInitializer {
             out.accept(ModItems.BLACK_TACTICAL_VEST);
             out.accept(ModItems.BLACK_COMBAT_PANTS);
             out.accept(ModItems.BLACK_COMBAT_BOOTS);
+            out.accept(ModItems.CANNON);
+            out.accept(ModItems.CATAPULT);
         });
     }
 }

@@ -12,12 +12,12 @@ import net.minecraft.world.level.storage.ValueInput;
 import net.minecraft.world.level.storage.ValueOutput;
 
 /**
- * What the players SEE of a jet missile or bomb in flight: a model only (the flight, hits and blasts are in
+ * What the players SEE of a jet missile or bomb, or a cannonball or catapult boulder, in flight: a model only (the flight, hits and blasts are in
  * {@link ethan.warmachines.Projectiles}, which moves this every tick and removes it when the shot ends). Never saved,
  * cannot be hit, removes itself if nothing moves it any more.
  */
 public class Ordnance extends Entity {
-    public static final int MISSILE = 0, BOMB = 1;
+    public static final int MISSILE = 0, BOMB = 1, CANNONBALL = 2, BOULDER = 3;
     private static final EntityDataAccessor<Integer> DATA_KIND = SynchedEntityData.defineId(Ordnance.class, EntityDataSerializers.INT);
     private int lastMoved;
 

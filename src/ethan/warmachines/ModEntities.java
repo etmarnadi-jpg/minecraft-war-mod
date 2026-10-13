@@ -53,5 +53,23 @@ public final class ModEntities {
                     .sized(0.6f, 1.8f).eyeHeight(1.62f).clientTrackingRange(10)
                     .build(key("soldier")));
 
+    /** The city's swordsmen and knights (war spec 06): player-sized. */
+    public static final EntityType<ethan.warmachines.entity.VillageDefender> DEFENDER = Registry.register(BuiltInRegistries.ENTITY_TYPE, key("defender"),
+            EntityType.Builder.<ethan.warmachines.entity.VillageDefender>of(ethan.warmachines.entity.VillageDefender::new, MobCategory.MISC)
+                    .sized(0.6f, 1.95f).eyeHeight(1.7f).clientTrackingRange(10)
+                    .build(key("defender")));
+
+    /** The city's cannon: barrel 3 long on a two-wheeled carriage (the box is the carriage and the breech). */
+    public static final EntityType<ethan.warmachines.entity.VillageCannon> VILLAGE_CANNON = Registry.register(BuiltInRegistries.ENTITY_TYPE, key("village_cannon"),
+            EntityType.Builder.<ethan.warmachines.entity.VillageCannon>of(ethan.warmachines.entity.VillageCannon::new, MobCategory.MISC)
+                    .sized(1.6f, 1.3f).eyeHeight(1.0f).clientTrackingRange(10).fireImmune()
+                    .build(key("village_cannon")));
+
+    /** The city's catapult: a frame on four wheels with a throwing arm. */
+    public static final EntityType<ethan.warmachines.entity.VillageCatapult> VILLAGE_CATAPULT = Registry.register(BuiltInRegistries.ENTITY_TYPE, key("village_catapult"),
+            EntityType.Builder.<ethan.warmachines.entity.VillageCatapult>of(ethan.warmachines.entity.VillageCatapult::new, MobCategory.MISC)
+                    .sized(2.4f, 2.6f).eyeHeight(2.0f).clientTrackingRange(10)
+                    .build(key("village_catapult")));
+
     public static void init() {}
 }

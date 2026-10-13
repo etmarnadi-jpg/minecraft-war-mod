@@ -19,6 +19,7 @@ import net.minecraft.world.phys.AABB;
 public class OrdnanceRenderer extends EntityRenderer<Ordnance, OrdnanceRenderer.State> {
     private final RenderType solid = RenderTypes.entityCutout(JetRenderer.TEXTURE);
     private final RenderType fire = RenderTypes.lightning();
+    private final RenderType city = RenderTypes.entityCutout(CityKit.TEXTURE);
 
     public static class State extends EntityRenderState {
         public int kind;
@@ -48,7 +49,14 @@ public class OrdnanceRenderer extends EntityRenderer<Ordnance, OrdnanceRenderer.
         pose.pushPose();
         pose.rotateDegrees(Axis.YP, 180f - s.yaw);
         pose.rotateDegrees(Axis.XP, s.pitchUp);
-        if (s.kind == Ordnance.BOMB) {
+        if (s.kind == Ordnance.CANNONBALL || s.kind == Ordnance.BOULDER) {
+            // a cannonball, or the catapult's burning stone tumbling as it flies
+            pose.rotateDegrees(Axis.XP, s.ageInTicks * 23f);
+            pose.rotateDegrees(Axis.ZP, s.ageInTicks * 11f);
+            JetMesh.Part m = s.kind == Ordnance.CANNONBALL ? SiegeMesh.CANNONBALL : SiegeMesh.BURNING_BOULDER;
+            int lit = s.kind == Ordnance.BOULDER ? 0xF000F0 : light;
+            out.submitCustomGeometry(pose, city, (p, vc) -> JetRenderer.draw(m, p, vc, lit, overlay));
+        } else if (s.kind == Ordnance.BOMB) {
             out.submitCustomGeometry(pose, solid, (p, vc) -> JetRenderer.draw(JetMesh.BOMB, p, vc, light, overlay));
         } else {
             out.submitCustomGeometry(pose, solid, (p, vc) -> JetRenderer.draw(JetMesh.MISSILE, p, vc, light, overlay));

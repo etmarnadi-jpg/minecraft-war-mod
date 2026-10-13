@@ -62,6 +62,8 @@ public abstract class Machine extends Mob implements ethan.warmachines.Side.Side
         if (ethan.warmachines.Shooting.SHOOTING) return bulletScale();
         if (source.is(net.minecraft.tags.DamageTypeTags.IS_EXPLOSION)) return explosionScale();
         if (source.getEntity() instanceof net.minecraft.world.entity.animal.golem.IronGolem) return golemScale();
+        // war spec 06: a defender's sword does half of what a golem's blow does to this machine
+        if (source.getEntity() instanceof VillageDefender) return golemScale() * VillageDefender.VS_MACHINE;
         return otherScale();
     }
 

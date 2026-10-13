@@ -32,6 +32,8 @@ public abstract class TestMixin implements ethan.bctest.Acc {
     private static final boolean ONLY_BIG = "bigtank".equals(System.getenv("BCTEST_ONLY"));
     /** Debug runs only: BCTEST_ONLY=soldiers runs just the soldier checks (phase 5). */
     private static final boolean ONLY_SOLDIERS = "soldiers".equals(System.getenv("BCTEST_ONLY"));
+    /** Debug runs only: BCTEST_ONLY=city runs just the city checks (phase 6). */
+    private static final boolean ONLY_CITY = "city".equals(System.getenv("BCTEST_ONLY"));
 
     private static void log(String s) { System.out.println("[BCTEST] " + s); }
 
@@ -52,7 +54,7 @@ public abstract class TestMixin implements ethan.bctest.Acc {
                 n--;
                 return;
             }
-            if ((ONLY_BIG || ONLY_SOLDIERS) && n >= 40) { if (n == 40) { mc.options.keyShift.setDown(false); log("BCTEST_ONLY=" + System.getenv("BCTEST_ONLY") + ": only those checks run (a quick debug run, not the full suite)"); gTest = 8; vStage = 0; vT = 0; } vehicleTests(mc); return; }
+            if ((ONLY_BIG || ONLY_SOLDIERS || ONLY_CITY) && n >= 40) { if (n == 40) { mc.options.keyShift.setDown(false); log("BCTEST_ONLY=" + System.getenv("BCTEST_ONLY") + ": only those checks run (a quick debug run, not the full suite)"); gTest = 8; vStage = 0; vT = 0; } vehicleTests(mc); return; }
             if (n == 0) {
                 var server = mc.getSingleplayerServer();
                 server.execute(() -> {
@@ -1102,7 +1104,7 @@ public abstract class TestMixin implements ethan.bctest.Acc {
                 vb = va.offset(0, 0, 40);
                 log("vehicle arena at " + va + ", crater arena at " + vb);
             });
-            if (vT == 3) { vStage = ONLY_SOLDIERS ? CLIMB.length + 6 : ONLY_BIG ? CLIMB.length + 5 : 1; vT = 0; }
+            if (vT == 3) { vStage = ONLY_CITY ? CLIMB.length + 7 : ONLY_SOLDIERS ? CLIMB.length + 6 : ONLY_BIG ? CLIMB.length + 5 : 1; vT = 0; }
             return;
         }
         if (va == null) return;
@@ -1113,7 +1115,8 @@ public abstract class TestMixin implements ethan.bctest.Acc {
         if (vStage == CLIMB.length + 4) { jetTests(mc); return; }
         if (vStage == CLIMB.length + 5) { bigTankTests(mc); return; }
         if (vStage == CLIMB.length + 6) { soldierTests(mc); return; }
-        if (vStage == CLIMB.length + 7) { log("DONE"); n = -2; }
+        if (vStage == CLIMB.length + 7) { cityTests(mc); return; }
+        if (vStage == CLIMB.length + 8) { log("DONE"); n = -2; }
     }
 
     private void nextStage(Minecraft mc) {
@@ -1228,7 +1231,8 @@ public abstract class TestMixin implements ethan.bctest.Acc {
                 boolean fired = ethan.warmachines.Shooting.shellsFired == vShell0 + 1;
                 boolean ok = fired && vDepth >= 5 && hp == vHp0 && php == vPHp0 && np.getVehicle() == tv;
                 log((ok ? "PASS" : "FAIL") + " T-V3a: the tank shell 20 blocks ahead dug a crater " + vDepth + " deep (" + vDepthC + " under the impact; want 5+), far rim at x+" + vFarRim
-                        + "; tank hp " + vHp0 + " -> " + hp + ", driver hp " + vPHp0 + " -> " + php + " (want no damage), impact " + (vImpact == null ? "none" : String.format("x+%.1f y%+.1f", vImpact.x - vb.getX(), vImpact.y - vb.getY())));
+                        + "; tank hp " + vHp0 + " -> " + hp + ", driver hp " + vPHp0 + " -> " + php + " (want no damage); crater settling (as the big tank's): "
+                        + ethan.warmachines.entity.Tank.lastSettled + " blocks settled in " + String.format("%.2f", ethan.warmachines.PerfStats.SERVER.maxMs("tank-crater")) + " ms; impact " + (vImpact == null ? "none" : String.format("x+%.1f y%+.1f", vImpact.x - vb.getX(), vImpact.y - vb.getY())));
                 np.setPermanentlyInvulnerable(true);
             });
         }
@@ -1576,6 +1580,9 @@ public abstract class TestMixin implements ethan.bctest.Acc {
                 if (jT < 3) return;
                 if (j == null) { if (jT > 60) { log("FAIL T-J5: not in the jet"); jetNext(mc); } return; }
                 if (!jFlag) {   // first sight: set up the approach
+                    // a busy server moves the pilot into the new jet 12 blocks up a few ticks late: until then he still sits in
+                    // the last check's jet on the runway, whose standing on the ground is not this landing (full run 2, phase 6)
+                    if (j.getY() - jR.getY() < 8) { if (jT > 100) { log("FAIL T-J5a: never got into the jet 12 blocks up"); jetNext(mc); } return; }
                     jFlag = true; jLevel = -1; jStall = -1;
                     j.spd = 0.9; j.throttle = 0.133f;
                     server.execute(() -> jHp0 = ((ethan.warmachines.entity.FighterJet) jv).getHealth());
@@ -1771,7 +1778,7 @@ public abstract class TestMixin implements ethan.bctest.Acc {
                     });
                 }
                 // T-J9b: hold F: the other 3 go one every 40 ticks; then the rails are empty for 300 ticks (F does nothing) and all 4 come back
-                if (jFlag && jT == jEval + 20) mc.options.keyAttack.setDown(true);
+                if (jFlag && jT == jEval + 20) { mc.options.keyAttack.setDown(true); ethan.warmachines.entity.FighterJet.heldGapMax = 0; }
                 if (jFlag && fired >= 4 && jReloadAt < 0) { jReloadAt = jT; mc.options.keyAttack.setDown(false); }
                 if (jReloadAt > 0 && jT == jReloadAt + 60) { jReloadHud = ethan.warmachines.client.WarMachinesClient.jetHudText; jMslNow = fired; mc.options.keyAttack.setDown(true); }
                 if (jReloadAt > 0 && jT == jReloadAt + 90) { mc.options.keyAttack.setDown(false); jHeldDuringReload = fired - jMslNow; }
@@ -1788,7 +1795,8 @@ public abstract class TestMixin implements ethan.bctest.Acc {
                     }
                     boolean ok = gapsOk && done - start == 300 && jHeldDuringReload == 0 && j.missilesShown() == 4 && jReloadHud.contains("MSL 0 RELOAD");
                     log((ok ? "PASS" : "FAIL") + " T-J9b: holding F fired the other 3 (gaps between launches " + gaps + " ticks, want 40 while held), then the rails reloaded in " + (done - start) + " ticks (want 300), " + jHeldDuringReload
-                            + " missiles while reloading with F held (want 0), the HUD said \"" + jReloadHud + "\", " + j.missilesShown() + " missiles back on the rails");
+                            + " missiles while reloading with F held (want 0), the HUD said \"" + jReloadHud + "\", " + j.missilesShown() + " missiles back on the rails; longest gap between the client's held-F messages "
+                            + ethan.warmachines.entity.FighterJet.heldGapMax + " server ticks");
                     server.execute(() -> { if (jHusk != null) { jHusk.discard(); jHusk = null; } });
                     jMslT = -1; jReloadAt = -1; jEval = -1;
                     jetNext(mc);
@@ -2255,7 +2263,7 @@ public abstract class TestMixin implements ethan.bctest.Acc {
                         log((ok ? "PASS" : "FAIL") + " T-B2a: one big-tank shell 30 blocks ahead dug a crater " + bDepth + " deep and " + bWidth + " wide in dirt (x " + x0 + ".." + x1 + ", z " + z0 + ".." + z1
                                 + "; want 7+ deep, 12+ wide), far rim x+" + bFarRim + "; tank health " + bHp0 + " -> " + hp + ", rider " + bPHp0 + " -> " + php + " (want no loss), impact "
                                 + (imp == null ? "none" : String.format("x+%.1f y%+.1f", imp.x - vb.getX(), imp.y - vb.getY())) + ", shells " + shells
-                                + ", " + ethan.warmachines.entity.BigTank.lastSettled + " blocks settled (pockets under the rim caved in, walls slumped to steps of 3), settling took "
+                                + ", " + ethan.warmachines.entity.Tank.lastSettled + " blocks settled (pockets under the rim caved in, walls slumped to steps of 3), settling took "
                                 + String.format("%.2f", ethan.warmachines.PerfStats.SERVER.maxMs("bigtank-crater")) + " ms");
                         np.setPermanentlyInvulnerable(true);
                     });
@@ -2667,6 +2675,8 @@ public abstract class TestMixin implements ethan.bctest.Acc {
                     if (ethan.warmachines.Doom.isDoom(np)) ethan.warmachines.Doom.deactivate(np, false);
                     ethan.warmachines.War.setActive(false);
                     sa = va.offset(0, 0, -60);
+                    // the jet tests' runway (200 x 15 stone, 25 up) would hang in the soldiers' and the city's pictures as a grey bar
+                    if (jR != null) for (int x = -100; x <= 100; x++) for (int z = -7; z <= 7; z++) l.setBlock(jR.offset(x, -1, z), AIR, 2);
                     sArena(l);
                     sClear(l);
                     server.getCommands().performPrefixedCommand(server.createCommandSourceStack().withSuppressedOutput(), "time set 6000");
@@ -2893,6 +2903,7 @@ public abstract class TestMixin implements ethan.bctest.Acc {
                     sTaken = true; sShotAt = r;
                     if (!ready) log("dbg picture " + name + " taken at the time limit, its moment never came");
                     shot(mc, name);
+                    logNearCamera(mc, name);
                     if (name.endsWith("_a.png")) {
                         var g = sClient(mc, 1);
                         sSpinA = g == null ? -1 : g.spin; sSpinPA = ethan.warmachines.client.GunItemRenderer.spin;
@@ -2993,6 +3004,683 @@ public abstract class TestMixin implements ethan.bctest.Acc {
         add("player_ak_idle_fp.png", give[1], fp, () -> sPicR > 40, 0, 120, false);
         add("player_ak_third.png", null, () -> new Vec3[]{sv(-12, 1.7, -12), sv(-6, 1.4, -12)}, () -> sPicR > 40, 1, 120, false);
         add("player_mg_third.png", give[0], () -> new Vec3[]{sv(-12, 1.7, -12), sv(-6, 1.4, -12)}, () -> sPicR > 40, 1, 120, false);
+    }
+
+    // ================================================================== PHASE 6: the city's side (war spec 06), T-C1..T-C8
+    private static int cStage = 0, cT = 0;
+    private static long cG0;
+    private static BlockPos ca;   // the city field: a flat grass field 171 x 41 blocks, 6 deep (balls and boulders dig craters)
+    private static ethan.warmachines.entity.VillageDefender cDef;
+    private static ethan.warmachines.entity.VillageCannon cCannon;
+    private static ethan.warmachines.entity.VillageCatapult cCat;
+    private static net.minecraft.world.entity.Mob cGolem;
+    private static ethan.warmachines.entity.Soldier cSol;
+    private static net.minecraft.world.entity.Entity cTank;
+    private static final java.util.List<Float> cHits = new java.util.concurrent.CopyOnWriteArrayList<>();
+    private static final java.util.List<Long> cShotTicks = new java.util.concurrent.CopyOnWriteArrayList<>();
+    private static final java.util.List<Vec3> cLand = new java.util.concurrent.CopyOnWriteArrayList<>();
+    private static final java.util.List<net.minecraft.world.entity.Entity> cUnits = new java.util.concurrent.CopyOnWriteArrayList<>();
+    private static volatile float cDamage, cHp0;
+    private static volatile double cDrift;
+    private static final java.util.List<Double> cLandD = new java.util.concurrent.CopyOnWriteArrayList<>();
+    private static volatile int cLanded0, cSeen, cLastShot;
+    private static volatile boolean cBusy;
+    private static volatile double[] cPerf;
+    private static volatile String cMsg;
+
+    private static Vec3 cv(double x, double y, double z) { return new Vec3(ca.getX() + 0.5 + x, ca.getY() + y, ca.getZ() + 0.5 + z); }
+    private static BlockPos cb(double x, double z) { return BlockPos.containing(cv(x, 0, z)); }
+
+    private static void cField(net.minecraft.server.level.ServerLevel l) {
+        var grass = net.minecraft.world.level.block.Blocks.GRASS_BLOCK.defaultBlockState();
+        var dirt = net.minecraft.world.level.block.Blocks.COARSE_DIRT.defaultBlockState();
+        var soil = net.minecraft.world.level.block.Blocks.DIRT.defaultBlockState();
+        for (int x = -30; x <= 140; x++) for (int z = -20; z <= 20; z++) {
+            for (int y = -6; y <= -2; y++) l.setBlock(ca.offset(x, y, z), y == -6 ? STONE : soil, 2);
+            l.setBlock(ca.offset(x, -1, z), Math.floorMod(x * 7 + z * 13, 11) == 0 ? dirt : grass, 2);
+            for (int y = 0; y <= 12; y++) l.setBlock(ca.offset(x, y, z), AIR, 2);
+            if (x % 6 == 0 && z % 6 == 0) l.setBlock(ca.offset(x, 10, z), net.minecraft.world.level.block.Blocks.LIGHT.defaultBlockState(), 2);
+        }
+    }
+
+    /** Removes everything a city check made on the field. */
+    private static void cClear(net.minecraft.server.level.ServerLevel l) {
+        var box = new net.minecraft.world.phys.AABB(ca).inflate(175, 60, 70);
+        for (var e : l.getEntities((net.minecraft.world.entity.Entity) null, box, e -> e instanceof ethan.warmachines.entity.VillageDefender
+                || e instanceof ethan.warmachines.entity.SiegeEngine || e instanceof net.minecraft.world.entity.animal.golem.IronGolem
+                || e instanceof ethan.warmachines.entity.Soldier || e instanceof ethan.warmachines.entity.Machine || e instanceof ethan.warmachines.entity.Ordnance
+                || e instanceof net.minecraft.world.entity.item.ItemEntity || e instanceof net.minecraft.world.entity.npc.villager.AbstractVillager)) {
+            if (e.getVehicle() != null) e.stopRiding();
+            if (!(e instanceof net.minecraft.world.entity.player.Player)) e.discard();
+        }
+        cDef = null; cCannon = null; cCat = null; cGolem = null; cSol = null; cTank = null; cUnits.clear();
+        if (tv != null && tv.isRemoved()) tv = null;
+        if (jv != null && jv.isRemoved()) jv = null;
+    }
+
+    private static net.minecraft.world.entity.Mob cGolemAt(net.minecraft.server.level.ServerLevel l, double x, double z, float yaw) {
+        var g = net.minecraft.world.entity.EntityTypes.IRON_GOLEM.create(l, EntitySpawnReason.COMMAND);
+        Vec3 p = cv(x, 0, z);
+        g.snapTo(p.x, p.y, p.z, yaw, 0f); g.setYHeadRot(yaw); g.setYBodyRot(yaw);
+        g.setPersistenceRequired();
+        l.addFreshEntity(g);   // ENTITY_LOAD buffs it (Golems.buff)
+        return g;
+    }
+
+    private static net.minecraft.world.entity.Entity cTankAt(ServerPlayer np, double x, double z) {
+        Vec3 p = cv(x, 0, z);
+        var t = ethan.warmachines.ModEntities.TANK.create(np.level(), EntitySpawnReason.COMMAND);
+        t.snapTo(p.x, p.y, p.z, 90f, 0f);   // facing west, toward the city
+        np.level().addFreshEntity(t);
+        return t;
+    }
+
+    private static ethan.warmachines.entity.VillageDefender cDefAt(net.minecraft.server.level.ServerLevel l, double x, double z, boolean knight, float yaw) {
+        var d = ethan.warmachines.entity.VillageDefender.spawn(l, cv(x, 0, z), knight ? ethan.warmachines.entity.VillageDefender.Rank.KNIGHT : ethan.warmachines.entity.VillageDefender.Rank.SWORDSMAN, cb(x, z), yaw);
+        cUnits.add(d);
+        return d;
+    }
+
+    /** The player watches from the air in creative (the city ignores him), or stands on the field in survival. */
+    private static void cWatch(ServerPlayer np, Vec3 at, boolean survival) {
+        np.setGameMode(survival ? net.minecraft.world.level.GameType.SURVIVAL : net.minecraft.world.level.GameType.CREATIVE);
+        np.getAbilities().flying = !survival; np.onUpdateAbilities();
+        np.teleportTo(at.x, at.y, at.z);
+    }
+
+    private void cNext(Minecraft mc) {
+        serverHold = null;
+        mc.options.keyUse.setDown(false);
+        mc.options.setCameraType(net.minecraft.client.CameraType.FIRST_PERSON);
+        hideHud(mc, false);
+        cStage++; cT = 0; cMsg = null; cBusy = false;
+    }
+
+    private void cityTests(Minecraft mc) {
+        var server = mc.getSingleplayerServer();
+        cT++;
+        long gt = cT > 2 ? server.overworld().getGameTime() - cG0 : 0;
+        switch (cStage) {
+            case 0 -> {   // the field; T-C5a the golem buff; T-C1 a swordsman, then a knight, against the player (survival, no armour, 20 HP) in war
+                if (cT == 1) server.execute(() -> {
+                    var np = gp(mc);
+                    var l = np.level();
+                    dropVehicle(np);
+                    clearCrew();
+                    if (ethan.warmachines.Doom.isDoom(np)) ethan.warmachines.Doom.deactivate(np, false);
+                    ethan.warmachines.War.setActive(false);
+                    ca = va.offset(0, 0, -140);
+                    cField(l);
+                    cClear(l);
+                    server.getCommands().performPrefixedCommand(server.createCommandSourceStack().withSuppressedOutput(), "time set 6000");
+                    ethan.warmachines.War.setCity(cb(0, 0), cb(-12, 0));
+                    np.getInventory().clearContent();
+                    cWatch(np, cv(-8, 4, 10), false);
+                    cGolem = cGolemAt(l, 6, -6, 90f);
+                    cG0 = l.getGameTime();
+                });
+                if (cT == 4) server.execute(() -> {
+                    var g = cGolem;
+                    var A = net.minecraft.world.entity.ai.attributes.Attributes.class;
+                    double hp = g.getAttributeValue(net.minecraft.world.entity.ai.attributes.Attributes.MAX_HEALTH), atk = g.getAttributeValue(net.minecraft.world.entity.ai.attributes.Attributes.ATTACK_DAMAGE),
+                            arm = g.getAttributeValue(net.minecraft.world.entity.ai.attributes.Attributes.ARMOR), kb = g.getAttributeValue(net.minecraft.world.entity.ai.attributes.Attributes.KNOCKBACK_RESISTANCE),
+                            spd = g.getAttributeValue(net.minecraft.world.entity.ai.attributes.Attributes.MOVEMENT_SPEED), fol = g.getAttributeValue(net.minecraft.world.entity.ai.attributes.Attributes.FOLLOW_RANGE);
+                    boolean tag = g.entityTags().contains(ethan.warmachines.Golems.TAG);
+                    // buffed once: a second load must not heal or change it again
+                    g.setHealth(300f);
+                    boolean again = ethan.warmachines.Golems.buff((net.minecraft.world.entity.animal.golem.IronGolem) g);
+                    boolean ok = hp == 500 && atk == 40 && arm == 12 && kb == 1.0 && Math.abs(spd - 0.33) < 1e-6 && fol == 64 && tag && !again && g.getHealth() == 300f;
+                    log((ok ? "PASS" : "FAIL") + " T-C5a: a golem added to the world is buffed on load: HP " + hp + ", attack " + atk + ", armour " + arm + ", knockback resistance " + kb
+                            + ", speed " + String.format("%.2f", spd) + ", follow range " + fol + ", tag " + ethan.warmachines.Golems.TAG + " " + tag + "; buffed again: " + again + " (want once only)");
+                    g.discard();
+                    cGolem = null;
+                    // T-C1: the player stands at the city centre in survival, no armour, 20 HP; a swordsman 4 blocks away; war
+                    var np = gp(mc);
+                    np.setPermanentlyInvulnerable(false);
+                    cWatch(np, cv(0, 0, 0), true);
+                    np.setHealth(20f);
+                    np.getFoodData().setFoodLevel(20);
+                    cDef = cDefAt(np.level(), 4, 0, false, 90f);
+                    cHits.clear();
+                    holdOnServer(sv -> {
+                        var p = gp(mc);
+                        float h = p.getHealth();
+                        if (h < 20f && h > 0f) { cHits.add(20f - h); p.setHealth(20f); }
+                    });
+                    ethan.warmachines.War.setActive(true);
+                    cG0 = np.level().getGameTime();
+                });
+                if (cT >= 6 && cT < 600 && cMsg == null && (cHits.size() >= 3 || gt >= 300)) {
+                    final boolean knight = cDef != null && cDef.knight();
+                    var hits = new java.util.ArrayList<>(cHits);
+                    float max = 0;
+                    for (float h : hits) max = Math.max(max, h);
+                    int toDie = max > 0 ? (int) Math.ceil(20f / max) : -1;
+                    boolean ok = hits.size() >= 2 && (knight ? toDie >= 2 && toDie <= 3 : toDie >= 2 && toDie <= 4);
+                    log((ok ? "PASS" : "FAIL") + " T-C1" + (knight ? "b" : "a") + ": in war a " + (knight ? "knight" : "swordsman") + " hit the player (survival, no armour, 20 HP) " + hits.size()
+                            + " times in " + gt + " ticks, each blow " + hits + " HP (healed after each): the player dies in " + toDie + " hits (want " + (knight ? "2..3" : "2..4") + ")");
+                    if (!knight) {
+                        cMsg = "next";
+                        server.execute(() -> {
+                            cDef.discard();
+                            gp(mc).teleportTo(cv(0, 0, 0).x, cv(0, 0, 0).y, cv(0, 0, 0).z);
+                            gp(mc).setHealth(20f);
+                            cHits.clear();
+                            cDef = cDefAt(gp(mc).level(), 4, 0, true, 90f);
+                            cG0 = gp(mc).level().getGameTime();
+                            cMsg = null;
+                        });
+                    } else {
+                        serverHold = null;
+                        server.execute(() -> { ethan.warmachines.War.setActive(false); gp(mc).setHealth(20f); cClear(gp(mc).level()); });
+                        cNext(mc);
+                    }
+                }
+                if (cT >= 1500) { log("FAIL T-C1: timed out"); serverHold = null; cNext(mc); }
+            }
+            case 1 -> {   // T-C2: one swordsman against a tank (no driver) for 10 s of war
+                if (cT == 1) server.execute(() -> {
+                    var np = gp(mc);
+                    cClear(np.level());
+                    cWatch(np, cv(4, 5, 10), false);
+                    cTank = cTankAt(np, 10, 0);
+                    cDef = cDefAt(np.level(), 3, 0, false, -90f);
+                    cBusy = false;
+                    ethan.warmachines.War.setActive(true);
+                    cG0 = np.level().getGameTime();
+                });
+                if (cT == 3) server.execute(() -> { cHp0 = ((ethan.warmachines.entity.Machine) cTank).getHealth(); ethan.warmachines.entity.VillageDefender.totalBlows = 0; cG0 = gp(mc).level().getGameTime(); });
+                if (cT > 5 && (gt >= 200 || cT > 900) && !cBusy) {
+                    cBusy = true;
+                    server.execute(() -> {
+                        float hp = ((ethan.warmachines.entity.Machine) cTank).getHealth(), lost = cHp0 - hp;
+                        boolean ok = lost > 0 && lost <= 40;
+                        log((ok ? "PASS" : "FAIL") + " T-C2: one swordsman against a tank for " + gt + " ticks of war: " + ethan.warmachines.entity.VillageDefender.totalBlows + " blows, the tank lost "
+                                + String.format("%.1f", lost) + " HP (" + cHp0 + " -> " + hp + "; want some, at most 40 in 10 s)");
+                        ethan.warmachines.War.setActive(false);
+                        cClear(gp(mc).level());
+                    });
+                    cNext(mc);
+                }
+            }
+            case 2 -> {   // T-C3: a cannon 80 blocks from a still tank, 5 shots; the reload gap
+                if (cT == 1) server.execute(() -> {
+                    var np = gp(mc);
+                    var l = np.level();
+                    cClear(l);
+                    cWatch(np, cv(40, 12, 16), false);
+                    cCannon = ethan.warmachines.entity.VillageCannon.spawn(l, cb(0, 0), -90f);
+                    cTank = cTankAt(np, 80, 0);
+                    cDamage = 0; cLand.clear(); cLandD.clear(); cShotTicks.clear();
+                    cLanded0 = ethan.warmachines.Projectiles.cannonballsLanded;
+                    final var c = cCannon; final var t = cTank;
+                    final Vec3 home = t.position();
+                    cDrift = 0;
+                    holdOnServer(sv -> {
+                        if (t.isRemoved() || c.isRemoved()) return;
+                        var m = (ethan.warmachines.entity.Machine) t;
+                        // a still target: blasts push a driverless tank about; put it back each tick (the push is logged)
+                        cDrift = Math.max(cDrift, t.position().distanceTo(home));
+                        if (t.position().distanceToSqr(home) > 1e-4) { t.setPos(home.x, home.y, home.z); t.setDeltaMovement(Vec3.ZERO); }
+                        if (m.getHealth() < m.getMaxHealth()) { cDamage += m.getMaxHealth() - m.getHealth(); m.setHealth(m.getMaxHealth()); }
+                        if (c.lastShotTick >= 0 && (cShotTicks.isEmpty() || cShotTicks.get(cShotTicks.size() - 1) != c.lastShotTick)) cShotTicks.add(c.lastShotTick);
+                        int landed = ethan.warmachines.Projectiles.cannonballsLanded;
+                        if (landed > cLanded0 + cLand.size() && ethan.warmachines.Projectiles.lastCannonballAt != null) {
+                            Vec3 at = ethan.warmachines.Projectiles.lastCannonballAt;
+                            cLand.add(at);
+                            var bb = t.getBoundingBox();
+                            cLandD.add(Math.hypot(Math.max(0, Math.max(bb.minX - at.x, at.x - bb.maxX)), Math.max(0, Math.max(bb.minZ - at.z, at.z - bb.maxZ))));
+                            log(String.format("dbg %s landed at x%+.1f y%+.1f z%+.1f from the tank (tick %d)", "cCannon", at.x - home.x, at.y - home.y, at.z - home.z, sv.overworld().getGameTime() - cG0));
+                        }
+                    });
+                    ethan.warmachines.War.setActive(true);
+                    cG0 = l.getGameTime();
+                });
+                if (cT > 5 && (cLand.size() >= 5 || gt >= 1000 || cT > 2000) && !cBusy) {
+                    cBusy = true;
+                    serverHold = null;
+                    server.execute(() -> {
+                        StringBuilder b = new StringBuilder();
+                        int near = 0;
+                        for (double d : cLandD) {
+                            if (d <= 3) near++;
+                            b.append(String.format(" %.1f", d));
+                        }
+                        long gap = Long.MAX_VALUE;
+                        for (int i = 1; i < cShotTicks.size(); i++) gap = Math.min(gap, cShotTicks.get(i) - cShotTicks.get(i - 1));
+                        boolean ok = cLand.size() >= 1 && (near > 0 || cDamage > 0) && cShotTicks.size() >= 2 && gap >= ethan.warmachines.entity.VillageCannon.RELOAD;
+                        log((ok ? "PASS" : "FAIL") + " T-C3: a cannon 80 blocks from a still tank fired " + cShotTicks.size() + " shots in " + gt + " ticks; " + cLand.size()
+                                + " balls landed, distance from the tank's sides:" + b + " blocks (" + near + " within 3); the tank took " + String.format("%.1f", cDamage)
+                                + " HP (healed each tick); shortest gap between shots " + (gap == Long.MAX_VALUE ? "-" : gap) + " ticks (want 80+); shots at ticks " + shotList(cShotTicks)
+                                + "; blasts pushed the tank up to " + String.format("%.1f", cDrift) + " blocks (put back each tick)");
+                        ethan.warmachines.War.setActive(false);
+                        cClear(gp(mc).level());
+                    });
+                    cNext(mc);
+                }
+            }
+            case 3 -> {   // T-C4: a catapult 100 blocks from a still tank, 3 throws; the crater
+                if (cT == 1) server.execute(() -> {
+                    var np = gp(mc);
+                    var l = np.level();
+                    cClear(l);
+                    cWatch(np, cv(50, 14, 18), false);
+                    cCat = ethan.warmachines.entity.VillageCatapult.spawn(l, cb(0, 0), -90f);
+                    cTank = cTankAt(np, 100, 0);
+                    cDamage = 0; cLand.clear(); cShotTicks.clear();
+                    cLanded0 = ethan.warmachines.Projectiles.bouldersLanded;
+                    final var c = cCat; final var t = cTank;
+                    final Vec3 home = t.position();
+                    cDrift = 0;
+                    holdOnServer(sv -> {
+                        if (t.isRemoved() || c.isRemoved()) return;
+                        var m = (ethan.warmachines.entity.Machine) t;
+                        // a still target: blasts push a driverless tank about; put it back each tick (the push is logged)
+                        cDrift = Math.max(cDrift, t.position().distanceTo(home));
+                        if (t.position().distanceToSqr(home) > 1e-4) { t.setPos(home.x, home.y, home.z); t.setDeltaMovement(Vec3.ZERO); }
+                        if (m.getHealth() < m.getMaxHealth()) { cDamage += m.getMaxHealth() - m.getHealth(); m.setHealth(m.getMaxHealth()); }
+                        if (c.lastShotTick >= 0 && (cShotTicks.isEmpty() || cShotTicks.get(cShotTicks.size() - 1) != c.lastShotTick)) cShotTicks.add(c.lastShotTick);
+                        int landed = ethan.warmachines.Projectiles.bouldersLanded;
+                        if (landed > cLanded0 + cLand.size() && ethan.warmachines.Projectiles.lastBoulderAt != null) {
+                            Vec3 at = ethan.warmachines.Projectiles.lastBoulderAt;
+                            cLand.add(at);
+                            log(String.format("dbg %s landed at x%+.1f y%+.1f z%+.1f from the tank (tick %d)", "cCat", at.x - home.x, at.y - home.y, at.z - home.z, sv.overworld().getGameTime() - cG0));
+                        }
+                    });
+                    ethan.warmachines.War.setActive(true);
+                    cG0 = l.getGameTime();
+                });
+                if (cT > 5 && (cLand.size() >= 3 || gt >= 900 || cT > 2000) && !cBusy) {
+                    cBusy = true;
+                    serverHold = null;
+                    server.execute(() -> {
+                        var l = gp(mc).level();
+                        Vec3 tp = cTank.position();
+                        StringBuilder b = new StringBuilder();
+                        double best = 1e9;
+                        int deepest = 0;
+                        for (Vec3 p : cLand) {
+                            double d = Math.hypot(p.x - tp.x, p.z - tp.z);
+                            best = Math.min(best, d);
+                            // the crater: how far down the field is open within 2 blocks of where it struck
+                            int deep = 0;
+                            for (int dx = -2; dx <= 2; dx++) for (int dz = -2; dz <= 2; dz++) {
+                                int k = 0;
+                                BlockPos top = BlockPos.containing(p.x + dx, ca.getY() - 1, p.z + dz);
+                                while (k < 6 && l.getBlockState(top.below(k)).isAir()) k++;
+                                deep = Math.max(deep, k);
+                            }
+                            deepest = Math.max(deepest, deep);
+                            b.append(String.format(" %.1f (crater %d deep)", d, deep));
+                        }
+                        boolean ok = cLand.size() >= 1 && best <= 6 && deepest >= 1;
+                        log((ok ? "PASS" : "FAIL") + " T-C4: a catapult 100 blocks from a still tank threw " + cShotTicks.size() + " boulders in " + gt + " ticks (throw speed "
+                                + String.format("%.2f", cCat.lastSpeed) + "); " + cLand.size() + " landed at" + b + " blocks from the tank (want one within 6, a crater); the tank took "
+                                + String.format("%.1f", cDamage) + " HP (healed each tick); throws at ticks " + shotList(cShotTicks) + "; blasts pushed the tank up to "
+                                + String.format("%.1f", cDrift) + " blocks (put back each tick)");
+                        ethan.warmachines.War.setActive(false);
+                        cClear(l);
+                    });
+                    cNext(mc);
+                }
+            }
+            case 4 -> {   // T-C5b: a buffed golem and a soldier 10 blocks apart: peace, nothing; war, the golem goes for the soldier
+                if (cT == 1) server.execute(() -> {
+                    var np = gp(mc);
+                    var l = np.level();
+                    cClear(l);
+                    cWatch(np, cv(8, 5, 12), false);
+                    cGolem = cGolemAt(l, 4, 0, -90f);
+                    cSol = sSoldierAt(l, cv(14, 0, 0), 90f);
+                    cHp0 = cSol.getHealth();
+                    ethan.warmachines.War.setActive(false);
+                    cMsg = null;
+                    cG0 = l.getGameTime();
+                });
+                if (cT > 5 && gt >= 200 && cMsg == null) {
+                    cMsg = "wait";
+                    server.execute(() -> {
+                        boolean ok = cGolem.getTarget() != cSol && cSol.getHealth() >= cHp0;
+                        log((ok ? "PASS" : "FAIL") + " T-C5b: peace: a buffed golem 10 blocks from a soldier for " + gt + " ticks: target " + (cGolem.getTarget() == null ? "none" : cGolem.getTarget().getType().toShortString())
+                                + ", soldier " + cSol.getHealth() + "/" + cHp0 + " (want left alone)");
+                        cSol.setHealth(cSol.getMaxHealth());
+                        cHp0 = cSol.getHealth();
+                        ethan.warmachines.War.setActive(true);
+                        cG0 = gp(mc).level().getGameTime();
+                        cMsg = "war";
+                    });
+                }
+                if ("war".equals(cMsg) && gt > 2 && (gt >= 300 || cSol.getHealth() < cHp0 || !cSol.isAlive()) && !cBusy) {
+                    cBusy = true;
+                    server.execute(() -> {
+                        boolean hit = !cSol.isAlive() || cSol.getLastHurtByMob() == cGolem;
+                        boolean ok = hit && (cGolem.getTarget() == cSol || !cSol.isAlive());
+                        log((ok ? "PASS" : "FAIL") + " T-C5c: war: the golem went for the soldier: target " + (cGolem.getTarget() == null ? "none" : cGolem.getTarget().getType().toShortString())
+                                + ", soldier " + cSol.getHealth() + "/" + cSol.getMaxHealth() + " hit by the golem " + hit + " after " + gt + " ticks; golem " + cGolem.getHealth() + "/" + cGolem.getMaxHealth()
+                                + "; golems buffed so far " + ethan.warmachines.Golems.buffed + ", war targets given " + ethan.warmachines.Golems.warTargets);
+                        ethan.warmachines.War.setActive(false);
+                        cClear(gp(mc).level());
+                    });
+                    cNext(mc);
+                }
+            }
+            case 5 -> {   // T-C6: flak at a jet circling 40 blocks up at 30 blocks from the cannon
+                if (cT == 1) server.execute(() -> {
+                    var np = gp(mc);
+                    var l = np.level();
+                    cClear(l);
+                    cWatch(np, cv(-14, 8, 20), false);
+                    cCannon = ethan.warmachines.entity.VillageCannon.spawn(l, cb(0, 0), -90f);
+                    var j = jetAt(np, cv(30, 40, 0).x, cv(30, 40, 0).y, cv(30, 40, 0).z, false);
+                    j.setNoGravity(true);
+                    cDamage = 0;
+                    final var c = cCannon;
+                    final long g0 = l.getGameTime();
+                    holdOnServer(sv -> {
+                        if (j.isRemoved() || c.isRemoved()) return;
+                        double a = (sv.overworld().getGameTime() - g0) * 0.04;
+                        Vec3 p = cv(30 * Math.cos(a), 40, 30 * Math.sin(a));
+                        j.setPos(p.x, p.y, p.z);
+                        j.setDeltaMovement(-Math.sin(a) * 1.2, 0, Math.cos(a) * 1.2);
+                        j.setYRot((float) Math.toDegrees(a));
+                        if (j.getHealth() < j.getMaxHealth()) { cDamage += j.getMaxHealth() - j.getHealth(); j.setHealth(j.getMaxHealth()); }
+                    });
+                    ethan.warmachines.War.setActive(true);
+                    cG0 = l.getGameTime();
+                });
+                if (cT > 5 && cCannon != null && (cCannon.flakShots >= 6 || gt >= 900 || cT > 2000) && !cBusy) {
+                    cBusy = true;
+                    serverHold = null;
+                    server.execute(() -> {
+                        int s = cCannon.flakShots, h = cCannon.flakHits;
+                        boolean ok = h >= 1 && h <= (s + 2) / 3 && cCannon.shots == s;
+                        log((ok ? "PASS" : "FAIL") + " T-C6: flak at a jet circling 40 blocks up, 30 out: " + s + " flak shots in " + gt + " ticks, " + h + " hits (" + String.format("%.1f", cDamage)
+                                + " HP; want some, never more than 1 in 3), " + (cCannon.shots - s) + " cannonballs at it (want 0)");
+                        ethan.warmachines.War.setActive(false);
+                        cClear(gp(mc).level());
+                        if (jv != null) { jv.discard(); jv = null; }
+                    });
+                    cNext(mc);
+                }
+            }
+            case 6 -> {   // peace for 600 ticks: cannon, catapult, defenders and a golem beside a tank, a soldier and the player (survival): nothing happens
+                if (cT == 1) server.execute(() -> {
+                    var np = gp(mc);
+                    var l = np.level();
+                    cClear(l);
+                    ethan.warmachines.War.setActive(false);
+                    cCannon = ethan.warmachines.entity.VillageCannon.spawn(l, cb(0, -8), -90f);
+                    cCat = ethan.warmachines.entity.VillageCatapult.spawn(l, cb(0, 8), -90f);
+                    cDefAt(l, 4, -2, false, -90f); cDefAt(l, 4, 2, false, -90f); cDefAt(l, 2, 0, true, -90f);
+                    cGolem = cGolemAt(l, 6, 4, -90f);
+                    cTank = cTankAt(np, 40, 0);
+                    cSol = sSoldierAt(l, cv(12, 0, -3), 90f);
+                    cWatch(np, cv(8, 0, 3), true);
+                    np.setHealth(20f);
+                    cHp0 = cSol.getHealth();
+                    cDamage = ((ethan.warmachines.entity.Machine) cTank).getHealth();
+                    cG0 = l.getGameTime();
+                });
+                if (cT > 5 && (gt >= 600 || cT > 1500) && !cBusy) {
+                    cBusy = true;
+                    server.execute(() -> {
+                        var np = gp(mc);
+                        int shots = cCannon.shots + cCat.shots;
+                        float th = ((ethan.warmachines.entity.Machine) cTank).getHealth();
+                        boolean ok = shots == 0 && th >= cDamage && cSol.getHealth() >= cHp0 && np.getHealth() >= 20f && cGolem.getTarget() == null;
+                        StringBuilder t = new StringBuilder();
+                        for (var u : cUnits) if (u instanceof net.minecraft.world.entity.Mob m && m.getTarget() != null) t.append(' ').append(m.getTarget().getType().toShortString());
+                        log((ok ? "PASS" : "FAIL") + " T-C3p: peace for " + gt + " ticks: cannon and catapult fired " + shots + " (want 0); tank " + th + "/" + cDamage + ", soldier " + cSol.getHealth() + "/" + cHp0
+                                + ", player (survival) " + np.getHealth() + "/20, golem target " + (cGolem.getTarget() == null ? "none" : cGolem.getTarget().getType().toShortString())
+                                + ", defenders' targets:" + (t.length() == 0 ? " none" : t) + " (want all left alone)");
+                        cClear(np.level());
+                    });
+                    cNext(mc);
+                }
+            }
+            case 7 -> {   // the defender line (a picture), then a battle: 8 swordsmen, 4 knights, 2 golems, cannon, catapult against 6 soldiers and a tank; the costs
+                if (cT == 1) server.execute(() -> {
+                    var np = gp(mc);
+                    var l = np.level();
+                    cClear(l);
+                    ethan.warmachines.War.setActive(false);
+                    for (int i = 0; i < 8; i++) cDefAt(l, 10, -7 + 2 * i, false, -90f);
+                    for (int i = 0; i < 4; i++) cDefAt(l, 5, -4.5 + 3 * i, true, -90f);
+                    cUnits.add(cGolemAt(l, 9, -11, -90f));
+                    cUnits.add(cGolemAt(l, 9, 11, -90f));
+                    cCannon = ethan.warmachines.entity.VillageCannon.spawn(l, cb(1, -14), -90f);
+                    cCat = ethan.warmachines.entity.VillageCatapult.spawn(l, cb(-3, 13), -90f);
+                    for (int i = 0; i < 6; i++) cUnits.add(sSoldierAt(l, cv(62, 0, -5 + 2 * i), 90f));
+                    cTank = cTankAt(np, 72, 0);
+                    for (var u : cUnits) if (u instanceof net.minecraft.world.entity.Mob m && !(u instanceof ethan.warmachines.entity.Soldier)) m.setNoAi(true);
+                    cWatch(np, cv(19, 1.6, 9), false);
+                    cPerf = null;
+                    cG0 = l.getGameTime();
+                });
+                if (cT >= 8 && cT <= 40) { hideHud(mc, true); aim(mc, cv(8, 1.0, -1)); }
+                if (cT == 40) shot(mc, "city_defender_line.png");
+                if (cT == 41) logNearCamera(mc, "city_defender_line.png");
+                if (cT == 44) {
+                    hideHud(mc, false);
+                    server.execute(() -> {
+                        gp(mc).teleportTo(cv(30, 14, 26).x, cv(30, 14, 26).y, cv(30, 14, 26).z);
+                        var l = gp(mc).level();
+                        for (var u : cUnits) if (u instanceof net.minecraft.world.entity.Mob m) m.setNoAi(false);
+                        holdOnServer(sv -> { if (sv.overworld().getGameTime() - cG0 == 20) { ethan.warmachines.PerfStats.SERVER.flush(); } });
+                        ethan.warmachines.PerfStats.SERVER.flush();
+                        ethan.warmachines.War.setActive(true);
+                        cG0 = l.getGameTime();
+                    });
+                }
+                if (cT == 47) ethan.warmachines.PerfStats.CLIENT.flush();
+                if (cT > 47) aim(mc, cv(30, 0, 0));
+                if (cT == 70) ethan.warmachines.PerfStats.CLIENT.flush();
+                if (cT > 50 && gt >= 400 && cPerf == null) {
+                    var C = ethan.warmachines.PerfStats.CLIENT;
+                    double[] p = new double[16];
+                    String[] cs = {"defender-render", "cannon-render", "catapult-render"};
+                    for (int i = 0; i < 3; i++) { p[10 + i * 2] = C.avgMs(cs[i]); p[11 + i * 2] = C.maxMs(cs[i]); }
+                    cPerf = p;
+                    serverHold = null;
+                    server.execute(() -> {
+                        var P = ethan.warmachines.PerfStats.SERVER;
+                        String[] ss = {"defender", "golems", "cannon", "catapult", "soldier"};
+                        for (int i = 0; i < 5; i++) { p[i * 2] = P.avgMs(ss[i]); p[i * 2 + 1] = P.maxMs(ss[i]); }
+                        int alive = 0, dead = 0;
+                        for (var u : cUnits) if (u.isAlive()) alive++; else dead++;
+                        boolean ok = true;
+                        StringBuilder b = new StringBuilder();
+                        for (int i = 0; i < 4; i++) {
+                            ok &= p[i * 2] >= 0 && p[i * 2] < 1.0 && p[i * 2 + 1] < 4.0;
+                            b.append(ss[i]).append(String.format(" avg %.3f max %.3f; ", p[i * 2], p[i * 2 + 1]));
+                        }
+                        b.append(String.format("(the soldiers: avg %.3f max %.3f)", p[8], p[9]));
+                        log((ok ? "PASS" : "FAIL") + " T-C perf server (R33): a battle of 12 defenders, 2 golems, a cannon and a catapult against 6 soldiers and a tank, " + gt + " ticks: " + b
+                                + "; " + ethan.warmachines.entity.VillageDefender.totalBlows + " sword blows so far, units alive " + alive + ", fallen " + dead + " (want each system under 1 ms avg, 4 ms worst)");
+                        boolean okc = true;
+                        StringBuilder c = new StringBuilder();
+                        for (int i = 0; i < 3; i++) {
+                            okc &= p[10 + i * 2] < 1.0 && p[11 + i * 2] < 4.0;
+                            c.append(cs[i]).append(String.format(" avg %.4f max %.3f; ", p[10 + i * 2], p[11 + i * 2]));
+                        }
+                        log((okc ? "PASS" : "FAIL") + " T-C perf client (R33): drawing them: " + c + "defenders drawn " + ethan.warmachines.client.DefenderRenderer.extracted + ", gear "
+                                + ethan.warmachines.client.DefenderGearLayer.drawn + ", engines " + ethan.warmachines.client.SiegeRenderer.drawn + " (want under 1 and 4)");
+                        ethan.warmachines.War.setActive(false);
+                        cClear(gp(mc).level());
+                    });
+                    cNext(mc);
+                }
+            }
+            case 8 -> {   // T-C7: the pictures (the builder reads each one)
+                if (cT == 1) { sPics.clear(); sPic = 0; sPicR = 0; sTaken = false; sShotAt = -1; cBuildPics(mc); }
+                if (sPic >= sPics.size()) {
+                    StringBuilder b = new StringBuilder();
+                    for (var p : sPics) b.append(p[0]).append(' ');
+                    log("PASS T-C7: city pictures taken (" + b.toString().trim() + "): the builder reads each one");
+                    server.execute(() -> {
+                        var np = gp(mc);
+                        cClear(np.level());
+                        ethan.warmachines.War.setActive(false);
+                        ethan.warmachines.War.setCity(null, null);
+                        np.getAbilities().flying = false; np.onUpdateAbilities();
+                        np.setGameMode(net.minecraft.world.level.GameType.SURVIVAL);
+                        np.setPermanentlyInvulnerable(true);
+                    });
+                    cNext(mc);
+                    return;
+                }
+                picStep(mc);
+            }
+            default -> nextStage(mc);
+        }
+    }
+
+    private static String shotList(java.util.List<Long> t) {
+        StringBuilder b = new StringBuilder();
+        for (long x : t) b.append(b.length() == 0 ? "" : ",").append(x - cG0);
+        return b.toString();
+    }
+
+    private static ethan.warmachines.entity.Soldier sSoldierAt(net.minecraft.server.level.ServerLevel l, Vec3 p, float yaw) {
+        var s = ethan.warmachines.entity.Soldier.spawn(l, p, ethan.warmachines.entity.Soldier.Kind.RIFLEMAN, BlockPos.containing(p), 0);
+        s.snapTo(p.x, p.y, p.z, yaw, 0f); s.setYHeadRot(yaw); s.setYBodyRot(yaw);
+        s.setHoldYaw(yaw);
+        s.setMode(ethan.warmachines.entity.Soldier.Mode.HOLD);
+        return s;
+    }
+
+    /** Logs what stands within 64 blocks of the camera (to explain anything odd in a picture). */
+    private static void logNearCamera(Minecraft mc, String name) {
+        if (mc.level == null || mc.player == null) return;
+        Vec3 c = mc.player.getEyePosition();
+        StringBuilder b = new StringBuilder();
+        int n = 0;
+        for (var e : mc.level.entitiesForRendering()) {
+            if (e == mc.player || e.distanceToSqr(c) > 64 * 64) continue;
+            if (n++ < 40) b.append(' ').append(e.getType().toShortString()).append(String.format("@%+.0f,%+.0f,%+.0f", e.getX() - c.x, e.getY() - c.y, e.getZ() - c.z));
+        }
+        log("dbg near the camera for " + name + " (" + n + " entities):" + b);
+    }
+
+    /** One step of the picture loop (shared by the soldiers' and the city's pictures). */
+    private static final java.util.Set<String> FREEZE_PICS = java.util.Set.of("city_cannon_firing.png", "city_catapult_throw.png", "city_boulder_flight.png");
+    private static int sFrozenAt = -1;
+
+    private void picStep(Minecraft mc) {
+        var server = mc.getSingleplayerServer();
+        Object[] p = sPics.get(sPic);
+        String name = (String) p[0];
+        int r = sPicR++;
+        int camType = (Integer) p[4];
+        int maxWait = (Integer) p[5];
+        if (r == 0) {
+            sTaken = false; sShotAt = -1;
+            if (p[1] != null) server.execute((Runnable) p[1]);
+            mc.options.keyUse.setDown(false);
+        }
+        if (r == 6) {
+            @SuppressWarnings("unchecked") var cam = (java.util.function.Supplier<Vec3[]>) p[2];
+            server.execute(() -> {
+                Vec3[] c = cam.get();
+                var np = gp(mc);
+                np.teleportTo(c[0].x, c[0].y - 1.62, c[0].z);
+                sLook = c[1];
+            });
+        }
+        if (r >= 8) {
+            mc.player.getAbilities().flying = true;
+            mc.options.setCameraType(camType == 0 ? net.minecraft.client.CameraType.FIRST_PERSON : net.minecraft.client.CameraType.THIRD_PERSON_FRONT);
+            if (sLook != null) aim(mc, sLook);
+            hideHud(mc, true);
+        }
+        boolean ready = r >= 30 && ((java.util.function.BooleanSupplier) p[3]).getAsBoolean();
+        // a moment that lasts a tick or two (the cannon's recoil, the catapult's snap): a grab copies the frame drawn BEFORE
+        // this tick, and a busy client may draw none in between (the full runs caught the catapult still cocked). Freeze the
+        // game's ticks at the moment, let 3 client ticks of frames draw it, grab, then unfreeze.
+        if (FREEZE_PICS.contains(name) && !sTaken) {
+            if (sFrozenAt < 0 && (ready || r >= maxWait)) {
+                sFrozenAt = r;
+                if (!ready) log("dbg picture " + name + " taken at the time limit, its moment never came");
+                server.execute(() -> server.getCommands().performPrefixedCommand(server.createCommandSourceStack().withSuppressedOutput(), "tick freeze"));
+            }
+            if (sFrozenAt >= 0 && r >= sFrozenAt + 3) {
+                sTaken = true; sShotAt = r;
+                shot(mc, name);
+                logNearCamera(mc, name);
+            }
+            return;
+        }
+        if (sTaken && sFrozenAt >= 0 && r == sShotAt + 2) {
+            sFrozenAt = -1;
+            server.execute(() -> server.getCommands().performPrefixedCommand(server.createCommandSourceStack().withSuppressedOutput(), "tick unfreeze"));
+        }
+        if (!sTaken && (ready || r >= maxWait)) {
+            sTaken = true; sShotAt = r;
+            if (!ready) log("dbg picture " + name + " taken at the time limit, its moment never came");
+            shot(mc, name);
+            logNearCamera(mc, name);
+        }
+        if (sTaken && r >= sShotAt + 8) { sPic++; sPicR = 0; }
+    }
+
+    private static net.minecraft.world.entity.Entity cClient(Minecraft mc, net.minecraft.world.entity.Entity server) {
+        return server == null || mc.level == null ? null : mc.level.getEntity(server.getId());
+    }
+
+    /** The city's pictures: {name, server setup or null, camera {eye, look}, ready, camera 0 first person, the most ticks to wait, hold use}. */
+    private void cBuildPics(Minecraft mc) {
+        java.util.function.BooleanSupplier now = () -> true;
+        // scene A (peace): a swordsman, a knight and a golem side by side facing +x; the cannon and the catapult behind them
+        Runnable parade = () -> {
+            var np = gp(mc);
+            var l = np.level();
+            cClear(l);
+            ethan.warmachines.War.setActive(false);
+            np.setGameMode(net.minecraft.world.level.GameType.CREATIVE);
+            cDef = cDefAt(l, 0, 0, false, -90f);
+            cDefAt(l, 0, 3, true, -90f);
+            cGolem = cGolemAt(l, 0, -4, -90f);
+            cGolem.setNoAi(true);
+            for (var u : cUnits) if (u instanceof net.minecraft.world.entity.Mob m) m.setNoAi(true);
+            cCannon = ethan.warmachines.entity.VillageCannon.spawn(l, cb(-6, -8), -90f);
+            cCat = ethan.warmachines.entity.VillageCatapult.spawn(l, cb(-7, 10), -90f);
+        };
+        add("city_swordsman.png", parade, () -> new Vec3[]{cv(2.4, 1.65, -0.9), cv(0, 1.15, 0)}, now, 0, 40, false);
+        add("city_swordsman_side.png", null, () -> new Vec3[]{cv(0.3, 1.5, 2.0), cv(0.1, 1.05, 0)}, now, 0, 40, false);
+        add("city_knight.png", null, () -> new Vec3[]{cv(2.5, 1.7, 2.1), cv(0, 1.2, 3)}, now, 0, 40, false);
+        add("city_knight_shield.png", null, () -> new Vec3[]{cv(1.8, 1.5, 4.9), cv(0, 1.1, 3)}, now, 0, 40, false);
+        add("city_golem.png", null, () -> new Vec3[]{cv(4.2, 2.3, -2.0), cv(0, 1.5, -4)}, now, 0, 40, false);
+        add("city_cannon.png", null, () -> new Vec3[]{cv(-2.6, 1.6, -5.2), cv(-6, 0.8, -8)}, now, 0, 40, false);
+        add("city_cannon_rear.png", null, () -> new Vec3[]{cv(-10.2, 2.2, -10.5), cv(-6, 0.8, -8)}, now, 0, 40, false);
+        add("city_catapult.png", null, () -> new Vec3[]{cv(-1.8, 2.6, 6.0), cv(-7, 1.3, 10)}, now, 0, 40, false);
+        add("city_parade.png", null, () -> new Vec3[]{cv(9, 3.0, 1), cv(-3, 0.8, 1)}, now, 0, 40, false);
+        // scene B (war): the cannon firing at a tank 60 blocks east, the catapult throwing at one 80 blocks east
+        Runnable battle = () -> {
+            var np = gp(mc);
+            var l = np.level();
+            cClear(l);
+            ethan.warmachines.War.setCity(null, null);
+            cCannon = ethan.warmachines.entity.VillageCannon.spawn(l, cb(0, -12), -90f);
+            cCat = ethan.warmachines.entity.VillageCatapult.spawn(l, cb(0, 12), -90f);
+            var t1 = cTankAt(np, 60, -12);
+            var t2 = cTankAt(np, 80, 12);
+            ((net.minecraft.world.entity.Mob) t1).setPermanentlyInvulnerable(true);
+            ((net.minecraft.world.entity.Mob) t2).setPermanentlyInvulnerable(true);
+            ethan.warmachines.War.setActive(true);
+        };
+        add("city_cannon_firing.png", battle, () -> new Vec3[]{cv(3.2, 1.7, -7.2), cv(1.0, 1.2, -12)},
+                () -> cClient(mc, cCannon) instanceof ethan.warmachines.entity.VillageCannon c && c.recoil > 0.7f && c.recoil < 0.9f && sPicR > 40, 0, 400, false);   // 1-2 ticks after the shot: the muzzle's particles arrive with it and join the scene on the next client tick
+        add("city_cannon_fuse.png", null, () -> new Vec3[]{cv(-2.4, 1.8, -9.6), cv(0, 1.0, -12)},
+                () -> cClient(mc, cCannon) instanceof ethan.warmachines.entity.VillageCannon c && c.fuseLit(), 0, 400, false);
+        add("city_catapult_throw.png", null, () -> new Vec3[]{cv(0.5, 2.4, 19.5), cv(0, 2.0, 12)},
+                () -> cClient(mc, cCat) instanceof ethan.warmachines.entity.VillageCatapult c && c.arm() == ethan.warmachines.entity.VillageCatapult.THROWN
+                        && c.armT(0f) > 0.25f && c.armT(0f) < 0.8f, 0, 500, false);
+        add("city_catapult_cocked.png", null, () -> new Vec3[]{cv(-3.5, 2.6, 18.0), cv(0, 1.6, 12)},
+                () -> cClient(mc, cCat) instanceof ethan.warmachines.entity.VillageCatapult c && (c.arm() == ethan.warmachines.entity.VillageCatapult.READY
+                        || (c.arm() == ethan.warmachines.entity.VillageCatapult.WINDING && c.armT(0f) < 0.06f)), 0, 500, false);
+        add("city_boulder_flight.png", null, () -> new Vec3[]{cv(40, 17, 23), cv(40, 19, 12)},
+                () -> mc.level != null && java.util.stream.StreamSupport.stream(mc.level.entitiesForRendering().spliterator(), false)
+                        .anyMatch(e -> e instanceof ethan.warmachines.entity.Ordnance o && o.kind() == ethan.warmachines.entity.Ordnance.BOULDER && e.getX() > cv(34, 0, 0).x && e.getX() < cv(46, 0, 0).x), 0, 600, false);
     }
 
     private static void add(String name, Runnable setup, java.util.function.Supplier<Vec3[]> cam, java.util.function.BooleanSupplier ready, int camType, int maxWait, boolean use) {

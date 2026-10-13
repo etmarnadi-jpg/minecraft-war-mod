@@ -137,5 +137,9 @@ public final class ModItems {
         return st.is(BLACK_COMBAT_HELMET) || st.is(BLACK_TACTICAL_VEST) || st.is(BLACK_COMBAT_PANTS) || st.is(BLACK_COMBAT_BOOTS);
     }
 
+    // ---- the city's old guns (war spec 06): placed from the item they are the player's own (MILITARY) ----
+    public static final Item CANNON = reg("cannon", new ethan.warmachines.item.SiegeItem(new Item.Properties().setId(key("cannon")).stacksTo(1), false));
+    public static final Item CATAPULT = reg("catapult", new ethan.warmachines.item.SiegeItem(new Item.Properties().setId(key("catapult")).stacksTo(1), true));
+
     public static void init() {}
 }

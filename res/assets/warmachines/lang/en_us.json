@@ -33,5 +33,10 @@
  "item.warmachines.black_tactical_vest": "Black Tactical Vest",
  "item.warmachines.black_combat_pants": "Black Combat Pants",
  "item.warmachines.black_combat_boots": "Black Combat Boots",
- "entity.warmachines.soldier": "Soldier"
+ "entity.warmachines.soldier": "Soldier",
+ "item.warmachines.cannon": "Cannon",
+ "item.warmachines.catapult": "Catapult",
+ "entity.warmachines.defender": "City Defender",
+ "entity.warmachines.village_cannon": "Cannon",
+ "entity.warmachines.village_catapult": "Catapult"
 }

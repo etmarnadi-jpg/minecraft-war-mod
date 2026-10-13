@@ -25,7 +25,7 @@ import java.util.List;
 public final class Projectiles {
     private Projectiles() {}
 
-    public enum Kind { ROCKET, DOOM_BALL, DOOM_GIANT, MISSILE, BOMB }
+    public enum Kind { ROCKET, DOOM_BALL, DOOM_GIANT, MISSILE, BOMB, CANNONBALL, BOULDER }
 
     private static final class P {
         ServerLevel level; LivingEntity owner; Vec3 pos, vel; Kind kind; int life, age;
@@ -33,6 +33,36 @@ public final class Projectiles {
         Entity target;         // jet missile: the locked target (null = none or lost)
         Vec3 point;            // jet missile without a lock: the crosshair point it steers to
         Entity visual;         // jet missile and bomb: the model the players see (moved here every tick)
+        float splash;          // boulder: damage to everyone (not on the shooter's side) within SPLASH_RADIUS of where it lands
+    }
+
+    // ---- the city's old guns (war spec 06): cannonballs and catapult boulders, fired by a cannon or catapult (a Mob) ----
+    public static final double CANNONBALL_SPEED = 3.0, CANNONBALL_GRAVITY = 0.01, BOULDER_GRAVITY = 0.05, SPLASH_RADIUS = 4.0;
+    public static final float CANNONBALL_DIRECT = 30f, CANNONBALL_POWER = 3f, BOULDER_DIRECT = 40f, BOULDER_POWER = 6f, BOULDER_SPLASH = 15f;
+    /** Self-test: where the last cannonball and boulder landed, how many of each, and when (game time). */
+    public static Vec3 lastCannonballAt, lastBoulderAt;
+    public static Entity lastBallVictim;
+    public static int cannonballsLanded, bouldersLanded, splashHits;
+    public static long lastBoulderTick;
+
+    /**
+     * A cannonball or boulder from a cannon or catapult: starts at from with velocity vel (blocks a tick); gravity
+     * (cannonball 0.01, boulder 0.05 a tick, applied before each move) bends its path. Never hits or hurts its own side
+     * (it flies through friends; the blast spares them, {@link Shooting.NoSelfHarm}). Its direct hit counts as an
+     * explosion (tanks take x0.5). The blast uses vanilla block resistance.
+     */
+    public static void launchBall(LivingEntity owner, Kind kind, Vec3 from, Vec3 vel, Entity visual) {
+        boolean ball = kind == Kind.CANNONBALL;
+        P p = launch(owner, kind, from, from.add(vel), ball ? CANNONBALL_DIRECT : BOULDER_DIRECT, ball ? CANNONBALL_POWER : BOULDER_POWER, -1);
+        p.vel = vel;
+        p.visual = visual;
+        p.splash = ball ? 0f : BOULDER_SPLASH;
+        place(p);
+    }
+
+    /** Gravity of a kind (blocks a tick per tick), applied before the move. */
+    public static double gravity(Kind k) {
+        return switch (k) { case BOMB -> BOMB_GRAVITY; case CANNONBALL -> CANNONBALL_GRAVITY; case BOULDER -> BOULDER_GRAVITY; default -> 0.0; };
     }
 
     // ---- the jet's missiles and bomb (SPEC-03 "ADDED 12 Oct", SPEC-00 Jet row) ----
@@ -146,9 +176,9 @@ public final class Projectiles {
         p.pos = from;
         Vec3 dir = to.subtract(from);
         dir = dir.lengthSqr() < 1e-4 ? owner.getLookAngle() : dir.normalize();
-        double speed = switch (kind) { case ROCKET -> ROCKET_SPEED; case DOOM_BALL -> 3.0; case DOOM_GIANT -> 2.2; case MISSILE -> MISSILE_SPEED; case BOMB -> 1.0; };
+        double speed = switch (kind) { case ROCKET -> ROCKET_SPEED; case DOOM_BALL -> 3.0; case DOOM_GIANT -> 2.2; case MISSILE -> MISSILE_SPEED; case BOMB -> 1.0; case CANNONBALL -> CANNONBALL_SPEED; case BOULDER -> 2.2; };
         p.vel = dir.scale(speed);
-        p.life = life > 0 ? life : switch (kind) { case ROCKET -> 75; case DOOM_BALL -> 220; case DOOM_GIANT -> 280; case MISSILE -> MISSILE_LIFE; case BOMB -> BOMB_LIFE; };
+        p.life = life > 0 ? life : switch (kind) { case ROCKET -> 75; case DOOM_BALL -> 220; case DOOM_GIANT -> 280; case MISSILE -> MISSILE_LIFE; case BOMB -> BOMB_LIFE; case CANNONBALL -> 160; case BOULDER -> 300; };
         synchronized (LIST) { LIST.add(p); }
         launched++;
         return p;
@@ -173,13 +203,15 @@ public final class Projectiles {
         if (--p.life < 0) { expired++; return false; }
         p.age++;
         if (p.kind == Kind.MISSILE) guide(p);
+        if (p.kind == Kind.CANNONBALL || p.kind == Kind.BOULDER) p.vel = p.vel.add(0, -gravity(p.kind), 0);
         if (p.kind == Kind.BOMB) {
             p.vel = p.vel.add(0, -BOMB_GRAVITY, 0);
             if (p.age % 3 == 0)   // the whistle falls in pitch as it drops
                 p.level.playSound(null, p.pos.x, p.pos.y, p.pos.z, SoundEvents.NOTE_BLOCK_FLUTE.value(), SoundSource.PLAYERS, 1.6f,
                         (float) Math.max(0.5, 2.0 - p.age * 0.035));
         }
-        double radius = p.kind == Kind.DOOM_GIANT ? 2.2 : p.kind == Kind.DOOM_BALL ? 0.7 : 0.5;
+        double radius = p.kind == Kind.DOOM_GIANT ? 2.2 : p.kind == Kind.DOOM_BALL ? 0.7 : p.kind == Kind.BOULDER ? 0.6 : 0.5;
+        boolean sided = p.kind == Kind.CANNONBALL || p.kind == Kind.BOULDER;   // flies through its own side
         int sub = (int) Math.ceil(p.vel.length() / 1.2);
         Vec3 stepV = p.vel.scale(1.0 / sub);
         for (int i = 0; i < sub; i++) {
@@ -189,7 +221,8 @@ public final class Projectiles {
             Entity ignore = p.owner.getRootVehicle();
             EntityHitResult eh = ProjectileUtil.getEntityHitResult(p.level, p.owner, p.pos, next,
                     new AABB(p.pos, next).inflate(radius + 0.6),
-                    e -> !e.isSpectator() && e.isPickable() && e != p.owner && e != ignore && !e.isPassengerOfSameVehicle(p.owner),
+                    e -> !e.isSpectator() && e.isPickable() && e != p.owner && e != ignore && !e.isPassengerOfSameVehicle(p.owner)
+                            && !(sided && Side.friendly(p.owner, e)),
                     (float) radius);
             Vec3 hit = null;
             Entity victim = null;
@@ -260,6 +293,13 @@ public final class Projectiles {
             case BOMB -> {
                 if (p.age % 2 == 0) l.sendParticles(ParticleTypes.SMOKE, true, true, at.x, at.y + 0.4, at.z, 1, 0.02, 0.02, 0.02, 0.0);
             }
+            case CANNONBALL -> {   // a thin grey wisp behind the ball
+                if (p.age % 2 == 0) near(l, ParticleTypes.SMOKE, at.x, at.y, at.z, 1, 0.03, 0.03, 0.03, 0.0);
+            }
+            case BOULDER -> {      // the burning stone: flames and dark smoke
+                near(l, ParticleTypes.FLAME, at.x, at.y, at.z, 2, 0.2, 0.2, 0.2, 0.01);
+                if (p.age % 2 == 0) near(l, ParticleTypes.LARGE_SMOKE, at.x, at.y, at.z, 1, 0.15, 0.15, 0.15, 0.0);
+            }
         }
     }
 
@@ -271,7 +311,7 @@ public final class Projectiles {
         float direct = p.direct;
         if (victim != null && (victim instanceof LivingEntity || victim.isAttackable())) {
             if (victim instanceof LivingEntity le) le.damageCooldownTime = 0;
-            if (p.kind == Kind.ROCKET || p.kind == Kind.MISSILE || p.kind == Kind.BOMB) {
+            if (p.kind == Kind.ROCKET || p.kind == Kind.MISSILE || p.kind == Kind.BOMB || p.kind == Kind.CANNONBALL || p.kind == Kind.BOULDER) {
                 // a rocket is a warhead, not a bullet: its direct hit counts as an explosion (tanks take x0.5)
                 victim.hurtServer(l, l.damageSources().explosion(p.owner, p.owner), direct);
             } else {
@@ -308,6 +348,33 @@ public final class Projectiles {
                 l.playSound(null, at.x, at.y, at.z, SoundEvents.GENERIC_EXPLODE.value(), SoundSource.PLAYERS, 8f, 0.5f);
             }
             case ROCKET -> Shooting.blast(l, p.owner, at, p.power, true);   // one blast (the old 6 extra blasts are gone)
+            case CANNONBALL -> {
+                cannonballsLanded++;
+                lastCannonballAt = at;
+                lastBallVictim = victim;
+                Shooting.blast(l, p.owner, at, p.power, false);
+                near(l, ParticleTypes.LARGE_SMOKE, at.x, at.y + 0.5, at.z, 14, 0.7, 0.6, 0.7, 0.02);
+            }
+            case BOULDER -> {
+                bouldersLanded++;
+                lastBoulderAt = at;
+                lastBoulderTick = l.getGameTime();
+                lastBallVictim = victim;
+                Shooting.blast(l, p.owner, at, p.power, false);
+                // everyone not on the thrower's side within 4 blocks (the one it struck already took its direct hit)
+                if (p.splash > 0f) {
+                    for (LivingEntity e : l.getEntitiesOfClass(LivingEntity.class, new AABB(at, at).inflate(SPLASH_RADIUS),
+                            e -> e.isAlive() && e != victim && e != p.owner && !Side.friendly(p.owner, e) && e.position().distanceTo(at) <= SPLASH_RADIUS)) {
+                        e.damageCooldownTime = 0;
+                        if (e.hurtServer(l, l.damageSources().explosion(p.owner, p.owner), p.splash)) splashHits++;
+                    }
+                }
+                // smashed stone flying off, a dust cloud
+                var stone = new net.minecraft.core.particles.BlockParticleOption(ParticleTypes.BLOCK, net.minecraft.world.level.block.Blocks.COBBLESTONE.defaultBlockState());
+                near(l, stone, at.x, at.y + 0.5, at.z, 60, 1.2, 0.8, 1.2, 0.25);
+                near(l, ParticleTypes.CAMPFIRE_COSY_SMOKE, at.x, at.y + 1, at.z, 10, 1.5, 0.5, 1.5, 0.02);
+                near(l, ParticleTypes.LARGE_SMOKE, at.x, at.y + 1, at.z, 20, 1.5, 1.0, 1.5, 0.03);
+            }
             case DOOM_BALL -> {
                 Shooting.blast(l, p.owner, at, 7f, true);
                 l.sendParticles(GREEN_BIG, true, true, at.x, at.y, at.z, 80, 2.5, 2.5, 2.5, 0.0);
@@ -325,5 +392,12 @@ public final class Projectiles {
             }
         }
         l.playSound(null, at.x, at.y, at.z, SoundEvents.GENERIC_EXPLODE.value(), SoundSource.PLAYERS, 4f, p.kind == Kind.ROCKET ? 0.8f : 0.55f);
+    }
+
+    /** Particles only for players within 128 blocks of the point (SPEC-12: nothing sent further). */
+    private static <T extends net.minecraft.core.particles.ParticleOptions> void near(ServerLevel l, T pt, double x, double y, double z,
+                                                                                      int n, double dx, double dy, double dz, double sp) {
+        for (ServerPlayer pl : l.players())
+            if (pl.distanceToSqr(x, y, z) < 128.0 * 128.0) l.sendParticles(pl, pt, true, false, x, y, z, n, dx, dy, dz, sp);
     }
 }

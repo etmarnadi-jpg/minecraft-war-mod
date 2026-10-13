@@ -106,10 +106,112 @@ public class Tank extends Machine {
     public static int shots;
     public static long lastShotAt;
 
-    /** Where this tank's shell landed, just before its blasts go off (the big tank notes the ground there). */
-    protected void beforeShellBlast(ServerLevel level, Vec3 impact) { }
-    /** After a shell has landed and blown its crater (the big tank settles its crater). */
-    protected void afterShell(ServerLevel level, Vec3 impact) { }
+    // ---- crater settling (phase 4 for the big tank; phase 6 gave the small tank the same, so it always drives out) ----
+    /** Blocks the last crater settling removed, and how many shells settled their crater (self-test). */
+    public static int lastSettled, settledShells;
+    /** The settling box around the impact: columns each way, blocks down and up, the steepest wall step (blocks per column).
+     *  The small tank's shell (12 + 2 x 6 within 6 blocks) digs at most 10 deep and undercuts its rim up to about 14 blocks
+     *  from the impact; the big tank's (16 + 3 x 7 within 7) up to about 24 (BigTank overrides these). */
+    protected int craterR() { return 22; }
+    protected int craterDown() { return 14; }
+    protected int craterUp() { return 1; }
+    protected int craterStep() { return 3; }
+    /** PerfStats name of the settling cost. */
+    protected String craterPerf() { return "tank-crater"; }
+    /** The ground where the shell landed, noted just before its blasts: solid or not, per cell of the settling box. */
+    private boolean[] groundBefore;
+    private int beforeX, beforeY, beforeZ;
+
+    /** Where this tank's shell landed, just before its blasts go off: notes the ground there. */
+    protected void beforeShellBlast(ServerLevel level, Vec3 impact) {
+        long t0 = System.nanoTime();
+        beforeX = net.minecraft.util.Mth.floor(impact.x); beforeY = net.minecraft.util.Mth.floor(impact.y); beforeZ = net.minecraft.util.Mth.floor(impact.z);
+        final int R = craterR(), W = 2 * R + 1, H = craterDown() + craterUp() + 1, yBot = beforeY - craterDown();
+        boolean[] g = new boolean[W * W * H];
+        net.minecraft.core.BlockPos.MutableBlockPos mp = new net.minecraft.core.BlockPos.MutableBlockPos();
+        for (int x = 0; x < W; x++) for (int z = 0; z < W; z++) {
+            for (int y = 0; y < H; y++) g[(x * W + z) * H + y] = !level.getBlockState(mp.set(beforeX + x - R, yBot + y, beforeZ + z - R)).isAir();
+        }
+        groundBefore = g;
+        ethan.warmachines.PerfStats.SERVER.add(craterPerf(), t0);
+    }
+
+    /** After the shell has landed and blown its crater: the crater settles so a tank can drive out of it. */
+    protected void afterShell(ServerLevel level, Vec3 impact) {
+        if (groundBefore == null) return;
+        long t0 = System.nanoTime();
+        lastSettled = settleCrater(level, groundBefore, beforeX, beforeY, beforeZ, craterR(), craterDown(), craterUp(), craterStep());
+        settledShells++;
+        groundBefore = null;
+        ethan.warmachines.PerfStats.SERVER.add(craterPerf(), t0);
+    }
+
+    /**
+     * A shell's crater settles the way loose ground does, so a tank can always drive out of it (SPEC-02/04 "self-exit").
+     * The extra blasts go off inside the fresh hole, their force runs on through the air and digs pockets under the rim, so
+     * the hole can be wider underground than at the top (an overhanging lip the climb cannot get over). Here the ground over
+     * the deepest freshly dug cell of each column caves in, and then the walls slump until no column stands more than STEP
+     * blocks per column of distance over a dug column. Only columns the blasts dug, and the ground around them, are touched;
+     * air that was there before (a cave, the open air under a floating island) never counts as dug. Returns how many blocks fell.
+     */
+    static int settleCrater(ServerLevel level, boolean[] before, int cx, int iy, int cz, int R, int DOWN, int UP, int STEP) {
+        final int W = 2 * R + 1, H = DOWN + UP + 1, yBot = iy - DOWN, yTop = iy + UP;
+        net.minecraft.core.BlockPos.MutableBlockPos mp = new net.minecraft.core.BlockPos.MutableBlockPos();
+        var air = net.minecraft.world.level.block.Blocks.AIR.defaultBlockState();
+        final int NONE = Integer.MIN_VALUE;
+        int[] top = new int[W * W];
+        java.util.Arrays.fill(top, NONE);
+        boolean[] dug = new boolean[W * W];
+        int fell = 0;
+        for (int x = 0; x < W; x++) for (int z = 0; z < W; z++) {
+            int wx = cx + x - R, wz = cz + z - R, base = (x * W + z) * H;
+            // ground higher than the box (a hill): left as it is
+            if (!level.getBlockState(mp.set(wx, yTop + 1, wz)).isAir()) continue;
+            int low = -1;
+            for (int y = 0; y < H && low < 0; y++)
+                if (before[base + y] && level.getBlockState(mp.set(wx, yBot + y, wz)).isAir()) low = y;
+            if (low >= 0) {
+                // 1. the ground over the deepest dug cell caves in
+                for (int y = low + 1; y < H; y++) {
+                    mp.set(wx, yBot + y, wz);
+                    if (!level.getBlockState(mp).isAir()) { level.setBlock(mp, air, 3); fell++; }
+                }
+                top[x * W + z] = yBot + low - 1;
+                dug[x * W + z] = true;
+            } else {
+                // not dug: its ground top (the highest solid block in the box), so the walls can slump into it
+                for (int y = H - 1; y >= 0; y--) if (!level.getBlockState(mp.set(wx, yBot + y, wz)).isAir()) { top[x * W + z] = yBot + y; break; }
+            }
+        }
+        // 2. the walls slump: no column stands more than STEP blocks per column of distance over a dug column (a cone up
+        // from every dug column; steps in the ground away from the crater are left alone)
+        final int FREE = Integer.MAX_VALUE / 2;
+        int[] want = new int[W * W];
+        for (int k = 0; k < W * W; k++) want[k] = top[k] == NONE ? NONE : dug[k] ? top[k] : FREE;
+        boolean changed = true;
+        for (int pass = 0; pass < 4 * R && changed; pass++) {
+            changed = false;
+            for (int x = 0; x < W; x++) for (int z = 0; z < W; z++) {
+                int t = want[x * W + z];
+                if (t == NONE) continue;
+                int lim = t;
+                if (x > 0 && want[(x - 1) * W + z] != NONE) lim = Math.min(lim, want[(x - 1) * W + z] + STEP);
+                if (x < W - 1 && want[(x + 1) * W + z] != NONE) lim = Math.min(lim, want[(x + 1) * W + z] + STEP);
+                if (z > 0 && want[x * W + z - 1] != NONE) lim = Math.min(lim, want[x * W + z - 1] + STEP);
+                if (z < W - 1 && want[x * W + z + 1] != NONE) lim = Math.min(lim, want[x * W + z + 1] + STEP);
+                if (lim < t) { want[x * W + z] = lim; changed = true; }
+            }
+        }
+        for (int x = 0; x < W; x++) for (int z = 0; z < W; z++) {
+            int t = top[x * W + z], w = Math.min(t, want[x * W + z]);
+            if (t == NONE) continue;
+            for (int y = Math.min(t, yTop); y > w && y >= yBot; y--) {
+                mp.set(cx + x - R, y, cz + z - R);
+                if (!level.getBlockState(mp).isAir()) { level.setBlock(mp, air, 3); fell++; }
+            }
+        }
+        return fell;
+    }
 
     /** Where the barrel ends (smoke and flash there). */
     protected Vec3 muzzleAt(Vec3 base, Vec3 look) { return base.add(look.scale(2.4)); }
@@ -128,9 +230,26 @@ public class Tank extends Machine {
         return base.add(dir.scale(2.0)).add(right.scale(side)).add(0, 0.25 + (i / 2) * 0.35, 0);
     }
 
-    /** F while driving: a salvo of rockets where the driver is looking. */
+    /** F while driving: a salvo of rockets where the driver is looking. The client sends this every tick F is held; the hold
+     *  lasts 6 server ticks, so a salvo due while the client hitches still goes on time (a busy test client left gaps of
+     *  5 server ticks between its messages; the next salvo went 3 ticks late). */
     public void fireRockets(ServerPlayer p) {
+        rocketHeldUntil = ((ServerLevel) level()).getGameTime() + 6;
+        rocketHeldBy = p;
         fireRocketsAt(p, Projectiles.aimPoint(p, rocketRange()));
+    }
+
+    private long rocketHeldUntil = -1;
+    private ServerPlayer rocketHeldBy;
+
+    @Override
+    public void tick() {
+        super.tick();
+        if (rocketHeldBy != null && level() instanceof ServerLevel sl) {
+            long now = sl.getGameTime();
+            if (now > rocketHeldUntil || !rocketHeldBy.isAlive() || getControllingPassenger() != rocketHeldBy) rocketHeldBy = null;
+            else if (now >= nextSalvo) fireRocketsAt(rocketHeldBy, Projectiles.aimPoint(rocketHeldBy, rocketRange()));
+        }
     }
 
     /** A salvo of rockets from the left and right launchers at a point. False while the launchers reload. */

@@ -593,6 +593,9 @@ for name, rows in ART.items():
 # three guns' item files written just above) ----------
 import gen_soldiers
 gen_soldiers.generate(A)
+# ---------- the city's defenders, cannon and catapult (war phase 6) ----------
+import gen_city
+gen_city.generate(A)
 
 # ---------- names ----------
 _lang = {
@@ -607,6 +610,7 @@ _lang = {
     "key.warmachines.reload": "Reload gun", "key.category.warmachines.war_machines": "War Machines",
 }
 _lang.update(gen_soldiers.LANG)
+_lang.update(gen_city.LANG)
 json.dump(_lang, open(os.path.join(A, "lang/en_us.json"), "w"), indent=1)
 
 # ---------- recipes (shapeless) ----------

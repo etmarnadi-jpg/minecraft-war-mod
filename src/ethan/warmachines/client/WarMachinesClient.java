@@ -55,6 +55,11 @@ public class WarMachinesClient implements ClientModInitializer {
         EntityRendererRegistry.register(ModEntities.SOLDIER, SoldierRenderer::new);
         GunItemRenderer.register();
         SoldierRenderer.warmUp();
+        // the city's defenders, cannon and catapult (war spec 06)
+        EntityRendererRegistry.register(ModEntities.DEFENDER, DefenderRenderer::new);
+        EntityRendererRegistry.register(ModEntities.VILLAGE_CANNON, SiegeRenderer::new);
+        EntityRendererRegistry.register(ModEntities.VILLAGE_CATAPULT, SiegeRenderer::new);
+        DefenderRenderer.warmUp();
         // the pilot helmet's visor, oxygen mask and hose in 3D on every person (players, zombies, later the AI pilots)
         net.fabricmc.fabric.api.client.rendering.v1.LivingEntityRenderLayerRegistrationCallback.EVENT.register((type, renderer, helper, ctx) -> {
             if (renderer.getModel() instanceof net.minecraft.client.model.HumanoidModel<?>) registerGear(renderer, helper);

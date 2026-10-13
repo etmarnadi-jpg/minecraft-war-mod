@@ -275,10 +275,19 @@ public class FighterJet extends Machine {
     /** F is held (pilot) or tapped: fires a missile now if one is ready, then one every 40 ticks while held. */
     public void missileHeld(LivingEntity by) {
         if (level() instanceof ServerLevel sl) {
-            missileUntil = sl.getGameTime() + 2;
+            long now = sl.getGameTime();
+            // the client says "held" every client tick; a frame hitch on a busy client left up to 5 server ticks without one
+            // (measured), so the hold lasts 6 ticks (a 2-tick window let a hitch push the next launch 2 ticks late: 42, not 40)
+            if (now - lastHeldAt > 1 && now - lastHeldAt < 20) heldGapMax = Math.max(heldGapMax, now - lastHeldAt);
+            lastHeldAt = now;
+            missileUntil = now + 6;
             missileBy = by;
         }
     }
+
+    private long lastHeldAt = -1000;
+    /** Self-test: the longest gap (server ticks) between two "F held" messages from the client. */
+    public static long heldGapMax;
 
     /** Space (the pilot): drops the bomb if it is on the rack and the jet is in the air. */
     public void bombPressed(Player by) {

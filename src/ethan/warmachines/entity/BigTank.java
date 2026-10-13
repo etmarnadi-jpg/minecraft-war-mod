@@ -156,104 +156,10 @@ public class BigTank extends Tank {
         entityData.set(DATA_SHOTS, entityData.get(DATA_SHOTS) + 1);
     }
 
-    /** Blocks the last crater settling removed (self-test). */
-    public static int lastSettled;
-    /** The settling box: 32 columns each way (the extra blasts' force runs through the fresh hole and can dig 24 blocks
-     *  out from the impact underground, and the slumped walls need room beyond that), 18 down, 1 up. */
-    private static final int CRATER_R = 32, CRATER_DOWN = 18, CRATER_UP = 1, CRATER_STEP = 3;
-    /** The ground where the shell landed, noted just before its blasts: solid or not, per cell of the settling box. */
-    private boolean[] groundBefore;
-    private int beforeX, beforeY, beforeZ;
-
-    @Override
-    protected void beforeShellBlast(ServerLevel level, Vec3 impact) {
-        long t0 = System.nanoTime();
-        beforeX = Mth.floor(impact.x); beforeY = Mth.floor(impact.y); beforeZ = Mth.floor(impact.z);
-        final int R = CRATER_R, W = 2 * R + 1, H = CRATER_DOWN + CRATER_UP + 1, yBot = beforeY - CRATER_DOWN;
-        boolean[] g = new boolean[W * W * H];
-        net.minecraft.core.BlockPos.MutableBlockPos mp = new net.minecraft.core.BlockPos.MutableBlockPos();
-        for (int x = 0; x < W; x++) for (int z = 0; z < W; z++) {
-            for (int y = 0; y < H; y++) g[(x * W + z) * H + y] = !level.getBlockState(mp.set(beforeX + x - R, yBot + y, beforeZ + z - R)).isAir();
-        }
-        groundBefore = g;
-        PerfStats.SERVER.add("bigtank-crater", t0);
-    }
-
-    @Override
-    protected void afterShell(ServerLevel level, Vec3 impact) {
-        if (groundBefore == null) return;
-        long t0 = System.nanoTime();
-        lastSettled = settleCrater(level, groundBefore, beforeX, beforeY, beforeZ);
-        groundBefore = null;
-        PerfStats.SERVER.add("bigtank-crater", t0);
-    }
-
-    /**
-     * The big shell's crater settles the way loose ground does, so a tank can always drive out of it (SPEC-04: "self-exit
-     * like the small tank"). The extra blasts go off inside the fresh hole, their force runs on through the air and digs
-     * pockets under the rim, so the hole can be wider underground than at the top. Here the ground over the deepest
-     * freshly dug cell of each column caves in, and then the walls slump until no column stands more than CRATER_STEP
-     * blocks per column of distance over a dug column. Only columns the blasts dug, and the ground around them, are touched; air that
-     * was there before (a cave, the open air under a floating island) never counts as dug. Returns how many blocks fell.
-     */
-    static int settleCrater(ServerLevel level, boolean[] before, int cx, int iy, int cz) {
-        final int R = CRATER_R, W = 2 * R + 1, H = CRATER_DOWN + CRATER_UP + 1, yBot = iy - CRATER_DOWN, yTop = iy + CRATER_UP;
-        net.minecraft.core.BlockPos.MutableBlockPos mp = new net.minecraft.core.BlockPos.MutableBlockPos();
-        var air = net.minecraft.world.level.block.Blocks.AIR.defaultBlockState();
-        final int NONE = Integer.MIN_VALUE;
-        int[] top = new int[W * W];
-        java.util.Arrays.fill(top, NONE);
-        boolean[] dug = new boolean[W * W];
-        int fell = 0;
-        for (int x = 0; x < W; x++) for (int z = 0; z < W; z++) {
-            int wx = cx + x - R, wz = cz + z - R, base = (x * W + z) * H;
-            // ground higher than the box (a hill): left as it is
-            if (!level.getBlockState(mp.set(wx, yTop + 1, wz)).isAir()) continue;
-            int low = -1;
-            for (int y = 0; y < H && low < 0; y++)
-                if (before[base + y] && level.getBlockState(mp.set(wx, yBot + y, wz)).isAir()) low = y;
-            if (low >= 0) {
-                // 1. the ground over the deepest dug cell caves in
-                for (int y = low + 1; y < H; y++) {
-                    mp.set(wx, yBot + y, wz);
-                    if (!level.getBlockState(mp).isAir()) { level.setBlock(mp, air, 3); fell++; }
-                }
-                top[x * W + z] = yBot + low - 1;
-                dug[x * W + z] = true;
-            } else {
-                // not dug: its ground top (the highest solid block in the box), so the walls can slump into it
-                for (int y = H - 1; y >= 0; y--) if (!level.getBlockState(mp.set(wx, yBot + y, wz)).isAir()) { top[x * W + z] = yBot + y; break; }
-            }
-        }
-        // 2. the walls slump: no column stands more than CRATER_STEP blocks per column of distance over a dug column (a cone
-        // up from every dug column; steps in the ground away from the crater are left alone)
-        final int FREE = Integer.MAX_VALUE / 2;
-        int[] want = new int[W * W];
-        for (int k = 0; k < W * W; k++) want[k] = top[k] == NONE ? NONE : dug[k] ? top[k] : FREE;
-        boolean changed = true;
-        for (int pass = 0; pass < 4 * R && changed; pass++) {
-            changed = false;
-            for (int x = 0; x < W; x++) for (int z = 0; z < W; z++) {
-                int t = want[x * W + z];
-                if (t == NONE) continue;
-                int lim = t;
-                if (x > 0 && want[(x - 1) * W + z] != NONE) lim = Math.min(lim, want[(x - 1) * W + z] + CRATER_STEP);
-                if (x < W - 1 && want[(x + 1) * W + z] != NONE) lim = Math.min(lim, want[(x + 1) * W + z] + CRATER_STEP);
-                if (z > 0 && want[x * W + z - 1] != NONE) lim = Math.min(lim, want[x * W + z - 1] + CRATER_STEP);
-                if (z < W - 1 && want[x * W + z + 1] != NONE) lim = Math.min(lim, want[x * W + z + 1] + CRATER_STEP);
-                if (lim < t) { want[x * W + z] = lim; changed = true; }
-            }
-        }
-        for (int x = 0; x < W; x++) for (int z = 0; z < W; z++) {
-            int t = top[x * W + z], w = Math.min(t, want[x * W + z]);
-            if (t == NONE) continue;
-            for (int y = Math.min(t, yTop); y > w && y >= yBot; y--) {
-                mp.set(cx + x - R, y, cz + z - R);
-                if (!level.getBlockState(mp).isAir()) { level.setBlock(mp, air, 3); fell++; }
-            }
-        }
-        return fell;
-    }
+    // the crater settling lives in Tank (phase 6 gave the small tank the same); the big shell's box is bigger
+    @Override protected int craterR() { return 32; }
+    @Override protected int craterDown() { return 18; }
+    @Override protected String craterPerf() { return "bigtank-crater"; }
 
     /** Rockets leave the 2 x 2 tubes of the left and right pods on the turret sides, alternately. */
     @Override
