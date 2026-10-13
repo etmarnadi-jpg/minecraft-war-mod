@@ -40,12 +40,21 @@ public class MachineRenderer<T extends Machine> extends EntityRenderer<T, Vehicl
             s.turretPitch = Mth.lerp(partial, rider.xRotO, rider.getXRot());
         }
         s.wheelRot = -e.walkAnimation.position(partial) * 1.6f;
+        s.pitch = Mth.lerp(partial, e.tiltO, e.tilt);
+        s.length = e.getBbWidth();
     }
 
     @Override
     public void submit(VehicleRenderState s, PoseStack pose, SubmitNodeCollector collector, CameraRenderState camera) {
         pose.pushPose();
         pose.rotateDegrees(Axis.YP, 180f - s.bodyYaw);
+        if (s.pitch > 0.01f) {
+            // nose up while climbing, turning about the back bottom edge (the back is +Z here)
+            float back = s.length * 0.5f;
+            pose.translate(0f, 0f, back);
+            pose.rotateDegrees(Axis.XP, s.pitch);
+            pose.translate(0f, 0f, -back);
+        }
         pose.scale(-1f, -1f, 1f);
         pose.translate(0f, -1.501f, 0f);
         collector.submitModel(model, s, pose, texture, s.lightCoords, OverlayTexture.NO_OVERLAY, s.outlineColor);

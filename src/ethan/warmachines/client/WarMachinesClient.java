@@ -64,6 +64,19 @@ public class WarMachinesClient implements ClientModInitializer {
         hudDrawnAt = System.currentTimeMillis();
     }
 
+    /** Rocket requests sent (self-test). */
+    public static int altSent;
+
+    /** Driving a tank with no menu open: F belongs to the tank's rockets. */
+    public static boolean drivingTank(Minecraft mc) {
+        return mc.player != null && mc.gui.screen() == null && mc.player.getVehicle() instanceof Tank t && t.getControllingPassenger() == mc.player;
+    }
+
+    /** Which keys the game must not see (read by KeyMappingMixin): the attack key while driving a tank. */
+    public static boolean hides(Minecraft mc, KeyMapping k) {
+        return mc != null && mc.options != null && k == mc.options.keyAttack && drivingTank(mc);
+    }
+
     /** Called every tick from the game's key handling: holding the use key fires guns and the tank cannon. */
     private static boolean jumpWas;
 
@@ -79,6 +92,11 @@ public class WarMachinesClient implements ClientModInitializer {
             while (reloadKey.consumeClick()) pressed = true;
             if (pressed && mc.player != null && mc.gui.screen() == null && mc.player.getMainHandItem().getItem() instanceof GunItem)
                 ClientPlayNetworking.send(ReloadPayload.INSTANCE);
+        }
+        // F while driving a tank: rockets. The game itself never sees F then (no hitting, no mining from the tank).
+        if (drivingTank(mc)) {
+            while (mc.options.keyAttack.consumeClick()) { /* eaten */ }
+            if (DoomClient.raw(mc.options.keyAttack)) { ClientPlayNetworking.send(ethan.warmachines.AltFirePayload.INSTANCE); altSent++; }
         }
         if (mc.player == null || mc.gui.screen() != null || !mc.options.keyUse.isDown()) return;
         var p = mc.player;

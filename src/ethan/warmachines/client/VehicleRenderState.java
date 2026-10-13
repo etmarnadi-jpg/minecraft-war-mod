@@ -7,4 +7,6 @@ public class VehicleRenderState extends EntityRenderState {
     public float turretYaw;   // degrees, world
     public float turretPitch; // degrees
     public float wheelRot;    // radians
+    public float pitch;       // nose-up tilt, degrees (climbing)
+    public float length;      // blocks, front to back
 }

@@ -1,17 +1,16 @@
 #!/bin/zsh
-# Runs the full selftest without taking Ethan's mouse or keyboard (war phase 1, 12 Oct 2026).
+# Runs the full selftest without taking Ethan's mouse or keyboard (war phase 1, 12 Oct 2026; phase 2: safe next to his game).
 #  - builds the launch command (login token read from the launcher file, written only to a private 600 temp file, never printed)
 #  - SDL_MAC_BACKGROUND_APP=1: Minecraft 26.3 uses SDL3; this makes the game a background app that never takes focus
-#  - a watcher hands focus back if the game ever comes to the front (logged in $OUT/focus.log)
+#  - a watcher hands focus back if the TEST game ever comes to the front (logged in $OUT/focus.log); it only looks at the
+#    test game's own process id, never at Ethan's game
+#  - Ethan may be playing: his game is never closed; run.sh tests the built jar, muted, 2 GB, memory-pressure aware
 #  - caffeinate keeps the screen on; ~/bin/mac-heavy keeps it to one heavy job at a time
-# Usage: selftest/run-bg.sh [world]   (default "Claude world"). Close the real game first; install the jar first.
+# Usage: selftest/run-bg.sh [world]   (default "Claude world"). Build first (./build.sh); nothing needs installing.
 # Results: printed [BCTEST] lines; full log testrun/logs/latest.log; screenshots testrun/screenshots/.
 set -u
 B="${0:A:h:h}"
 OUT=$(mktemp -d "${TMPDIR:-/tmp}/bctest.XXXXXX")
-if pgrep -f "FabricMcEmu.*--gameDir $HOME/Library/Application Support/minecraft" >/dev/null; then
-  echo "the real game is open: close it first (PICK-UP.md)"; exit 1
-fi
 python3 -I - "$OUT/argv.json" "$B" <<'PY'
 import json, os, sys
 MC = os.path.expanduser("~/Library/Application Support/minecraft")
@@ -22,13 +21,15 @@ fd = os.open(sys.argv[1], os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
 os.write(fd, json.dumps(a).encode()); os.close(fd)
 PY
 export SDL_MAC_BACKGROUND_APP=1 SDL_WINDOW_ACTIVATE_WHEN_SHOWN=0
-( last=""
+( last=""; lastp=""
   while [ ! -f "$OUT/done" ]; do
     f=$(osascript -e 'tell application "System Events" to get name of first process whose frontmost is true' 2>/dev/null)
-    if [ "$f" = "java" ]; then
-      echo "$(date +%T) the game took focus, handed back to $last" >> "$OUT/focus.log"
-      [ -n "$last" ] && osascript -e "tell application \"$last\" to activate" 2>/dev/null
-    elif [ -n "$f" ]; then last=$f; fi
+    fp=$(osascript -e 'tell application "System Events" to get unix id of first process whose frontmost is true' 2>/dev/null)
+    tp=$(pgrep -f "gameDir $B/testrun" | head -1)
+    if [ -n "$tp" ] && [ "$fp" = "$tp" ]; then
+      echo "$(date +%T) the test game took focus, handed back to $last (pid $lastp)" >> "$OUT/focus.log"
+      [ -n "$lastp" ] && osascript -e "tell application \"System Events\" to set frontmost of (first process whose unix id is $lastp) to true" 2>/dev/null
+    elif [ -n "$fp" ]; then last=$f; lastp=$fp; fi
     sleep 0.3
   done ) &
 WORLD="${1:-Claude world}" ARGV="$OUT/argv.json" caffeinate -dims ~/bin/mac-heavy zsh "$B/selftest/run.sh"

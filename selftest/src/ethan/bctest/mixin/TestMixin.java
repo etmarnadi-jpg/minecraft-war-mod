@@ -352,7 +352,7 @@ public abstract class TestMixin implements ethan.bctest.Acc {
                 int left = 0;
                 for (int x = -5; x <= 5; x++) for (int y = -2; y <= 8; y++) for (int z = -5; z <= 5; z++)
                     if (!np.level().getBlockState(BlockPos.containing(cp.x + 22 + x, cp.y + y + 1, cp.z + z)).isAir()) left++;
-                log((rockStart - left > 600 ? "PASS" : "FAIL") + " 23 (adapted): the rocket (kept for the tanks) blows a huge hole (" + (rockStart - left) + " of " + rockStart + " blocks gone)");
+                log((rockStart - left >= 20 && rockStart - left <= 500 ? "PASS" : "FAIL") + " 23 (adapted, phase 2): the tank rocket (direct 25, one blast of 5) blows a hole, no longer a huge one (" + (rockStart - left) + " of " + rockStart + " blocks gone, want 20..500)");
             });
         }
         if (n == 430) {
@@ -792,8 +792,10 @@ public abstract class TestMixin implements ethan.bctest.Acc {
         if (gTest == 6) { noLauncherTests(mc); return; }
         if (gTest == 7) {
             log((mHudOk1 && mHudOk2 ? "PASS" : "FAIL") + " T-G7: the ammo display shows on screen (while firing: \"" + mHud1 + "\", while reloading: \"" + mHud2 + "\"; screenshots hud_ak.png, hud_reload.png)");
-            log("DONE"); n = -2;
+            gTest = 8; vStage = 0; vT = 0;
+            return;
         }
+        if (gTest == 8) vehicleTests(mc);
     }
 
     /** Hold R with the gun in hand: it fires exactly one magazine, stops, reloads by itself and fires again. */
@@ -992,5 +994,330 @@ public abstract class TestMixin implements ethan.bctest.Acc {
             });
         }
         if (gT == 64) { gTest = 7; gT = 0; }
+    }
+
+    // ---------- war phase 2: climbing, crater, tank shell, rockets on F, damage rules (SPEC-02 T-V1..T-V7) ----------
+    private static BlockPos va, vb;                 // lane arena (floor top) and the thick crater arena
+    private static int vStage = 0, vT = 0, vTop, vSalvo0, vLaunch0, vExpl0, vAlt0, vShell0, vFarRim, vDepth, vDepthC;
+    private static net.minecraft.world.entity.Entity tv;   // the server's vehicle in the current check
+    private static float vMaxTilt, vMaxTiltSrv, vMaxTiltOther, vHp0, vPHp0;
+    private static double vMinY;
+    private static boolean vShot;
+    private static Vec3 vImpact;
+    private static final java.util.List<Long> vSalvoTimes = new java.util.ArrayList<>();
+    private static long vLastSalvo;
+    private static BlockPos vG1, vG2;
+    // trials: name, vehicle (0 tank, 1 car, 2 AI tank), wall height, should it get on top
+    private static final Object[][] CLIMB = {
+            {"T-V1a", 0, 3, true}, {"T-V1b", 0, 7, true}, {"T-V1c", 0, 9, false},
+            {"T-V2a", 1, 3, true}, {"T-V2b", 1, 4, false}, {"T-V1d", 2, 7, true}};
+    private static final net.minecraft.world.level.block.state.BlockState STONE = net.minecraft.world.level.block.Blocks.STONE.defaultBlockState();
+    private static final net.minecraft.world.level.block.state.BlockState AIR = net.minecraft.world.level.block.Blocks.AIR.defaultBlockState();
+
+    /** Flat stone lane at va, with a stone wall of height h from x=8 to x=15 (all 15 wide). */
+    private static void lane(net.minecraft.server.level.ServerLevel l, int h) {
+        for (int x = -6; x <= 34; x++) for (int z = -7; z <= 7; z++) {
+            l.setBlock(va.offset(x, -1, z), STONE, 2);
+            for (int y = 0; y <= 14; y++) l.setBlock(va.offset(x, y, z), x >= 8 && x <= 15 && y < h ? STONE : AIR, 2);
+            if (x % 6 == 0 && z % 6 == 0) l.setBlock(va.offset(x, h > 0 && x >= 8 && x <= 15 ? h + 5 : 5, z), net.minecraft.world.level.block.Blocks.LIGHT.defaultBlockState(), 2);
+        }
+    }
+
+    private static void dropVehicle(ServerPlayer np) {
+        if (np.getVehicle() != null) np.stopRiding();
+        if (tv != null) { tv.discard(); tv = null; }
+    }
+
+    private static net.minecraft.world.entity.Entity spawnVehicle(ServerPlayer np, int kind, double x, double y, double z, boolean ride) {
+        net.minecraft.world.entity.Entity t = kind == 1 ? ethan.warmachines.ModEntities.CAR.create(np.level(), EntitySpawnReason.COMMAND)
+                : ethan.warmachines.ModEntities.TANK.create(np.level(), EntitySpawnReason.COMMAND);
+        t.snapTo(x, y, z, -90f, 0f);   // facing +x (east)
+        np.level().addFreshEntity(t);
+        if (ride) { np.teleportTo(x, y, z); np.startRiding(t); }
+        return t;
+    }
+
+    private void vehicleTests(Minecraft mc) {
+        var server = mc.getSingleplayerServer();
+        vT++;
+        if (vStage == 0) {
+            if (vT == 1) server.execute(() -> {
+                var np = gp(mc);
+                np.setPermanentlyInvulnerable(true);
+                np.setGameMode(net.minecraft.world.level.GameType.SURVIVAL);
+                np.getInventory().clearContent();
+                va = np.blockPosition().above(60);
+                vb = va.offset(0, 0, 40);
+                log("vehicle arena at " + va + ", crater arena at " + vb);
+            });
+            if (vT == 3) { vStage = 1; vT = 0; }
+            return;
+        }
+        if (va == null) return;
+        if (vStage >= 1 && vStage <= CLIMB.length) { climbTrial(mc, vStage - 1); return; }
+        if (vStage == CLIMB.length + 1) { craterTest(mc); return; }
+        if (vStage == CLIMB.length + 2) { rocketTest(mc); return; }
+        if (vStage == CLIMB.length + 3) { damageTest(mc); return; }
+        if (vStage == CLIMB.length + 4) { log("DONE"); n = -2; }
+    }
+
+    private void nextStage(Minecraft mc) {
+        mc.options.keyUp.setDown(false);
+        mc.options.keyAttack.setDown(false);
+        mc.options.keyUse.setDown(false);
+        mc.options.setCameraType(net.minecraft.client.CameraType.FIRST_PERSON);
+        vStage++; vT = 0;
+    }
+
+    /** T-V1, T-V2: drive at a wall; on top within 6 s, or stopped at a wall above the limit. */
+    private void climbTrial(Minecraft mc, int i) {
+        var server = mc.getSingleplayerServer();
+        String name = (String) CLIMB[i][0];
+        int kind = (int) CLIMB[i][1], h = (int) CLIMB[i][2];
+        boolean expectTop = (boolean) CLIMB[i][3];
+        boolean ai = kind == 2;
+        if (vT == 1) {
+            server.execute(() -> {
+                var np = gp(mc);
+                dropVehicle(np);
+                lane(np.level(), h);
+                if (ai) np.teleportTo(va.getX() + 0.5, va.getY(), va.getZ() - 6.0);
+                tv = spawnVehicle(np, kind, va.getX() + 1.5, va.getY(), va.getZ() + 0.5, !ai);
+            });
+            vTop = -1; vMaxTilt = 0; vMaxTiltSrv = 0; vMaxTiltOther = 0; vShot = false;
+            return;
+        }
+        if (tv == null) return;
+        if (vT == 8) {
+            if (!ai && !(mc.player.getVehicle() instanceof ethan.warmachines.entity.Machine)) log("dbg " + name + ": not riding yet");
+            if (!ai) mc.options.keyUp.setDown(true);
+        }
+        // the climb picture: camera behind the driver's head, the driver looks sideways at the wall (a side view of
+        // the tank). The camera must stay the player's: the game ignores the driver's keys while it looks from elsewhere.
+        if (name.equals("T-V1b") && vT == 2) mc.options.setCameraType(net.minecraft.client.CameraType.THIRD_PERSON_BACK);
+        if (name.equals("T-V1b") && vT >= 8) { mc.player.setYRot(0f); mc.player.setXRot(12f); }
+        if (vT < 8) return;
+        final net.minecraft.world.entity.Entity srv = tv;
+        if (ai) server.execute(() -> ((ethan.warmachines.entity.Machine) srv).autopilot(-90f, 1f));
+        // the driver's game moves a player-driven machine; the server moves the AI's
+        net.minecraft.world.entity.Entity cv = ai ? mc.level.getEntity(srv.getId()) : mc.player.getVehicle();
+        net.minecraft.world.entity.Entity m = ai ? srv : cv;
+        if (m instanceof ethan.warmachines.entity.Machine mm) vMaxTilt = Math.max(vMaxTilt, mm.tilt);
+        if (srv instanceof ethan.warmachines.entity.Machine sm) vMaxTiltSrv = Math.max(vMaxTiltSrv, sm.syncedPitch());
+        if (ai && cv instanceof ethan.warmachines.entity.Machine om) vMaxTiltOther = Math.max(vMaxTiltOther, om.tilt);
+        if (name.equals("T-V1b") && !vShot && m instanceof ethan.warmachines.entity.Machine mm && mm.tilt >= 30f) {
+            vShot = true;
+            shot(mc, "tank_climb.png");
+            log("dbg T-V6 picture taken at tilt " + String.format("%.1f", mm.tilt) + " deg, height " + String.format("%.2f", m.getY() - va.getY()));
+        }
+        int t = vT - 8;
+        if (m != null && vTop < 0 && m.getY() >= va.getY() + h - 0.05 && m.getX() > va.getX() + 8 && m.onGround()) {
+            vTop = t;
+            mc.options.keyUp.setDown(false);
+            if (ai) server.execute(() -> ((ethan.warmachines.entity.Machine) srv).autopilotStop());
+        }
+        if (t % 20 == 0 && m != null) log("dbg " + name + " t=" + t + " pos=" + String.format("%.2f %.2f", m.getX() - va.getX(), m.getY() - va.getY()) + " tilt=" + String.format("%.1f", m instanceof ethan.warmachines.entity.Machine mm ? mm.tilt : -1f) + " obstacle=" + (m instanceof ethan.warmachines.entity.Machine mm ? mm.lastObstacle : -1));
+        if ((expectTop && vTop >= 0 && t >= vTop + 4) || t >= 120) {
+            String who = kind == 0 ? "tank" : kind == 1 ? "car" : "AI-driven tank (autopilot, no rider)";
+            String where = m == null ? "?" : String.format("x %.1f, height %.2f", m.getX() - va.getX(), m.getY() - va.getY());
+            boolean ok = expectTop ? vTop >= 0 && vTop <= 120 : vTop < 0 && m != null && m.getY() < va.getY() + 1.2;
+            log((ok ? "PASS" : "FAIL") + " " + name + ": " + who + " at a " + h + "-block wall: " + (vTop >= 0 ? "on top in " + vTop + " ticks (" + String.format("%.1f", vTop / 20.0) + " s)" : "not on top after 6 s, it stops")
+                    + " (want " + (expectTop ? "on top within 6 s" : "it stops") + "; " + where + ", most tilt " + String.format("%.1f", vMaxTilt) + " deg, server sync " + String.format("%.1f", vMaxTiltSrv)
+                    + (ai ? ", seen by the client " + String.format("%.1f", vMaxTiltOther) : "") + ")");
+            if (name.equals("T-V1b"))
+                log((vShot ? "PASS" : "FAIL") + " T-V6: picture of the tank climbing nose-up taken (tank_climb.png, tilt reached " + String.format("%.1f", vMaxTilt) + " deg, others see " + String.format("%.1f", vMaxTiltSrv) + " deg)");
+            nextStage(mc);
+        }
+    }
+
+    /** T-V3: the shell digs a crater 5+ deep, the tank and driver take nothing, then the tank drives through and out. */
+    private void craterTest(Minecraft mc) {
+        var server = mc.getSingleplayerServer();
+        if (vT == 1) {
+            server.execute(() -> {
+                var np = gp(mc);
+                var l = np.level();
+                dropVehicle(np);
+                for (int x = -8; x <= 50; x++) for (int z = -14; z <= 14; z++) {
+                    for (int y = -16; y <= -1; y++) l.setBlock(vb.offset(x, y, z), STONE, 2);
+                    for (int y = 0; y <= 12; y++) l.setBlock(vb.offset(x, y, z), AIR, 2);
+                    if (x % 6 == 0 && z % 6 == 0) l.setBlock(vb.offset(x, 6, z), net.minecraft.world.level.block.Blocks.LIGHT.defaultBlockState(), 2);
+                }
+                tv = spawnVehicle(np, 0, vb.getX() + 1.5, vb.getY(), vb.getZ() + 0.5, true);
+                np.setPermanentlyInvulnerable(false);
+                np.setHealth(20f);
+                vShell0 = ethan.warmachines.Shooting.shellsFired;
+            });
+            return;
+        }
+        if (tv == null) return;
+        Vec3 aimAt = new Vec3(vb.getX() + 20.5, vb.getY(), vb.getZ() + 0.5);
+        if (vT >= 8 && vT <= 14) aim(mc, aimAt);
+        if (vT == 9) server.execute(() -> { vHp0 = ((ethan.warmachines.entity.Machine) tv).getHealth(); vPHp0 = gp(mc).getHealth(); });
+        if (vT == 10) mc.options.keyUse.setDown(true);
+        if (vT == 12) mc.options.keyUse.setDown(false);
+        if (vT == 30) {
+            server.execute(() -> {
+                var np = gp(mc);
+                var l = np.level();
+                vImpact = ethan.warmachines.Shooting.lastShellImpact;
+                vDepth = 0; vDepthC = 0; vFarRim = 0;
+                for (int x = 0; x <= 50; x++) for (int z = -12; z <= 12; z++) {
+                    int d = 0;
+                    while (d < 16 && l.getBlockState(vb.offset(x, -1 - d, z)).isAir()) d++;
+                    if (d > vDepth) vDepth = d;
+                    if (d > 0 && x > vFarRim && Math.abs(z) <= 2) vFarRim = x;
+                    if (vImpact != null && x == Math.floor(vImpact.x) - vb.getX() && z == Math.floor(vImpact.z) - vb.getZ()) vDepthC = d;
+                }
+                float hp = ((ethan.warmachines.entity.Machine) tv).getHealth(), php = np.getHealth();
+                boolean fired = ethan.warmachines.Shooting.shellsFired == vShell0 + 1;
+                boolean ok = fired && vDepth >= 5 && hp == vHp0 && php == vPHp0 && np.getVehicle() == tv;
+                log((ok ? "PASS" : "FAIL") + " T-V3a: the tank shell 20 blocks ahead dug a crater " + vDepth + " deep (" + vDepthC + " under the impact; want 5+), far rim at x+" + vFarRim
+                        + "; tank hp " + vHp0 + " -> " + hp + ", driver hp " + vPHp0 + " -> " + php + " (want no damage), impact " + (vImpact == null ? "none" : String.format("x+%.1f y%+.1f", vImpact.x - vb.getX(), vImpact.y - vb.getY())));
+                np.setPermanentlyInvulnerable(true);
+            });
+        }
+        if (vT == 35) { mc.options.keyUp.setDown(true); vMinY = 1e9; vTop = -1; }
+        if (vT > 35) {
+            var cv = mc.player.getVehicle();
+            int t = vT - 35;
+            if (cv != null) {
+                vMinY = Math.min(vMinY, cv.getY());
+                if (t % 20 == 0) log("dbg crater t=" + t + " pos=" + String.format("%.2f %.2f", cv.getX() - vb.getX(), cv.getY() - vb.getY()) + " obstacle=" + ((ethan.warmachines.entity.Machine) cv).lastObstacle + " climbing=" + ((ethan.warmachines.entity.Machine) cv).climbing);
+                if (vTop < 0 && vFarRim > 0 && cv.getX() > vb.getX() + vFarRim + 1.5 && cv.getY() >= vb.getY() - 0.05 && cv.onGround()) vTop = t;
+            }
+            if (vTop >= 0 || t >= 400) {
+                double deep = vb.getY() - vMinY;
+                boolean ok = vTop >= 0 && deep >= 3;
+                log((ok ? "PASS" : "FAIL") + " T-V3b: the tank drove into its own crater (down to " + String.format("%.1f", deep) + " blocks below the ground) and out the far side "
+                        + (vTop >= 0 ? "in " + vTop + " ticks (" + String.format("%.1f", vTop / 20.0) + " s, want 20 s or less)" : "NOT within 20 s (at " + (cv == null ? "?" : String.format("x+%.1f y%+.1f", cv.getX() - vb.getX(), cv.getY() - vb.getY())) + ")"));
+                nextStage(mc);
+            }
+        }
+    }
+
+    /** T-V4: F while driving fires a salvo of 2 rockets that land, keeps its 50-tick cooldown, and never hits or mines. */
+    private static int vExplSeen;
+    private static long vG0, vHeldUntil;
+    private void rocketTest(Minecraft mc) {
+        var server = mc.getSingleplayerServer();
+        if (vT == 1) {
+            server.execute(() -> {
+                var np = gp(mc);
+                dropVehicle(np);
+                lane(np.level(), 0);
+                // where the rockets land: thick ground and a backstop, so no rocket flies out through a fresh hole
+                // (the backstop is 10 thick: a rocket's blast digs about 3 blocks into it, the next rocket must not get through)
+                for (int x = 22; x <= 44; x++) for (int z = -8; z <= 8; z++) for (int y = -10; y <= 12; y++)
+                    np.level().setBlock(va.offset(x, y, z), y < 0 || x >= 34 ? STONE : AIR, 2);
+                np.setGameMode(net.minecraft.world.level.GameType.CREATIVE);   // one click breaks a block in creative
+                np.teleportTo(va.getX() + 0.5, va.getY(), va.getZ() - 5.5);
+                vG1 = va.offset(3, 1, -6);
+                np.level().setBlock(vG1, net.minecraft.world.level.block.Blocks.GLASS.defaultBlockState(), 2);
+            });
+            return;
+        }
+        if (vG1 == null) return;
+        // control: on foot, one click of F breaks the glass
+        if (vT >= 4 && vT <= 8) aim(mc, c(vG1));
+        if (vT == 6) KeyMapping.click(F);
+        if (vT == 10) {
+            server.execute(() -> {
+                var np = gp(mc);
+                boolean broke = np.level().getBlockState(vG1).isAir();
+                log((broke ? "PASS" : "FAIL") + " T-V4a (control): on foot, one click of F breaks a glass block in creative (broken=" + broke + ")");
+                tv = spawnVehicle(np, 0, va.getX() + 1.5, va.getY(), va.getZ() + 0.5, true);
+                vG2 = BlockPos.containing(va.getX() + 4.5, va.getY() + 2, va.getZ() + 0.5);
+                np.level().setBlock(vG2, net.minecraft.world.level.block.Blocks.GLASS.defaultBlockState(), 2);
+                vSalvo0 = ethan.warmachines.entity.Tank.salvos;
+            });
+        }
+        if (vT >= 16 && vT <= 30 && vG2 != null) aim(mc, c(vG2));
+        if (vT == 20 || vT == 24) KeyMapping.click(F);
+        if (vT == 30) {
+            boolean riding = mc.player.getVehicle() instanceof ethan.warmachines.entity.Tank;
+            server.execute(() -> {
+                var np = gp(mc);
+                boolean there = np.level().getBlockState(vG2).is(net.minecraft.world.level.block.Blocks.GLASS);
+                log((there && riding && ethan.warmachines.entity.Tank.salvos == vSalvo0 ? "PASS" : "FAIL") + " T-V4b: while driving the tank, clicks of F do not hit or break anything (glass still there=" + there + ", riding=" + riding + ", no salvo from a click=" + (ethan.warmachines.entity.Tank.salvos == vSalvo0) + ")");
+                np.level().setBlock(vG2, AIR, 2);
+            });
+        }
+        Vec3 ground = new Vec3(va.getX() + 31.5, va.getY(), va.getZ() + 0.5);
+        if (vT >= 32 && vT <= 100) aim(mc, ground);
+        if (vT == 35) {
+            vSalvo0 = ethan.warmachines.entity.Tank.salvos; vLaunch0 = ethan.warmachines.Projectiles.launched;
+            vExpl0 = ethan.warmachines.Projectiles.exploded; vExplSeen = vExpl0; vAlt0 = ethan.warmachines.client.WarMachinesClient.altSent;
+            vSalvoTimes.clear(); vLastSalvo = ethan.warmachines.entity.Tank.lastSalvoAt;
+            vG0 = server.overworld().getGameTime();
+            mc.options.keyAttack.setDown(true);
+        }
+        // timed in server ticks (the salvo cooldown is server time; the test game may run slower than its client
+        // when the Mac is busy): hold F for 60 server ticks, judge 40 server ticks later
+        long gt = vT > 35 ? server.overworld().getGameTime() - vG0 : -1;
+        if (vT > 35 && ethan.warmachines.Projectiles.exploded != vExplSeen) {
+            vExplSeen = ethan.warmachines.Projectiles.exploded;
+            log("dbg T-V4c t=" + vT + " blast #" + (vExplSeen - vExpl0) + " at " + (ethan.warmachines.Projectiles.lastBlastAt == null ? "?" : ethan.warmachines.Projectiles.lastBlastAt.subtract(Vec3.atLowerCornerOf(va))));
+        }
+        if (vT > 35 && ethan.warmachines.entity.Tank.lastSalvoAt != vLastSalvo) { vLastSalvo = ethan.warmachines.entity.Tank.lastSalvoAt; vSalvoTimes.add(vLastSalvo); }
+        if (vT > 35 && vHeldUntil < 0 && gt >= 60) { mc.options.keyAttack.setDown(false); vHeldUntil = gt; }   // held 60 server ticks
+        if (vT == 35) vHeldUntil = -1;
+        if (vT > 35 && (gt >= 100 || vT >= 400)) {
+            int salvos = ethan.warmachines.entity.Tank.salvos - vSalvo0, rockets = ethan.warmachines.Projectiles.launched - vLaunch0;
+            int landed = ethan.warmachines.Projectiles.exploded - vExpl0, sent = ethan.warmachines.client.WarMachinesClient.altSent - vAlt0;
+            long gap = vSalvoTimes.size() >= 2 ? vSalvoTimes.get(1) - vSalvoTimes.get(0) : -1;
+            boolean ok = salvos == 2 && rockets == 4 && landed >= 4 && gap >= 50 && gap <= 52;
+            log("dbg T-V4c expired=" + ethan.warmachines.Projectiles.expired + " unloaded=" + ethan.warmachines.Projectiles.unloaded + " ownerGone=" + ethan.warmachines.Projectiles.ownerGone
+                    + " lastBlast=" + (ethan.warmachines.Projectiles.lastBlastAt == null ? "none" : ethan.warmachines.Projectiles.lastBlastAt.subtract(Vec3.atLowerCornerOf(va))));
+            log((ok ? "PASS" : "FAIL") + " T-V4c: holding F for 60 ticks fired " + salvos + " salvos, " + rockets + " rockets (want 2 and 4), " + landed + " landed, " + gap + " ticks between salvos (cooldown 50), " + sent + " rocket requests sent, F held " + vHeldUntil + " server ticks (" + (vT - 35) + " client ticks to the end)");
+            server.execute(() -> gp(mc).setGameMode(net.minecraft.world.level.GameType.SURVIVAL));
+            nextStage(mc);
+        }
+    }
+
+    /** T-V5: AK bullets do x0.2 to the tank (10 bullets = 8..12), 100 bullets never kill it (HP 600); blasts x0.5, golems x0.5. */
+    private void damageTest(Minecraft mc) {
+        var server = mc.getSingleplayerServer();
+        if (vT == 1) {
+            server.execute(() -> {
+                var np = gp(mc);
+                dropVehicle(np);
+                lane(np.level(), 0);
+                np.teleportTo(va.getX() + 0.5, va.getY(), va.getZ() + 0.5);
+                tv = spawnVehicle(np, 0, va.getX() + 10.5, va.getY(), va.getZ() + 0.5, false);
+            });
+        }
+        if (vT == 6) {
+            server.execute(() -> {
+                var np = gp(mc);
+                var tank = (ethan.warmachines.entity.Tank) tv;
+                var ak = ethan.warmachines.ModItems.AK;
+                float max = tank.getMaxHealth(), h0 = tank.getHealth();
+                int hits = 0;
+                for (int i = 0; i < 100; i++) {
+                    Vec3 d = new Vec3(tank.getX(), tank.getY() + 1.0, tank.getZ()).subtract(np.getEyePosition()).normalize();
+                    if (ethan.warmachines.Shooting.shoot(np, np.getEyePosition(), d, ak.range, 0f, ak.damage, ak.blastPower, ak.sound, ak.pitch, 0.3f, 0) != null) hits++;
+                    if (i == 9) {
+                        float lost = h0 - tank.getHealth();
+                        log((lost >= 8 && lost <= 12 && hits == 10 ? "PASS" : "FAIL") + " T-V5a: 10 AK bullets (" + ak.damage + " each) took " + lost + " from the tank (want 8..12)");
+                    }
+                }
+                boolean alive = tank.isAlive() && !tank.isRemoved();
+                log((alive && max == 600f && hits == 100 ? "PASS" : "FAIL") + " T-V5b: the tank (max HP " + max + ") lives through 100 AK bullets (hp " + h0 + " -> " + tank.getHealth() + ", alive=" + alive + ")");
+                float a = tank.getHealth();
+                tank.damageCooldownTime = 0;
+                tank.hurtServer(np.level(), np.level().damageSources().explosion(np, np), 10f);
+                float b = tank.getHealth();
+                var golem = net.minecraft.world.entity.EntityTypes.IRON_GOLEM.create(np.level(), EntitySpawnReason.COMMAND);
+                golem.snapTo(tank.getX() + 4, tank.getY(), tank.getZ() + 4, 0f, 0f);
+                tank.damageCooldownTime = 0;
+                tank.hurtServer(np.level(), np.level().damageSources().mobAttack(golem), 40f);
+                float c2 = tank.getHealth();
+                boolean ok = Math.abs((a - b) - 5f) < 0.01f && Math.abs((b - c2) - 20f) < 0.01f && tank.isAlive();
+                log((ok ? "PASS" : "FAIL") + " T-V5c: a blast of 10 takes " + (a - b) + " (want 5, x0.5), an iron golem hit of 40 takes " + (b - c2) + " (want 20, x0.5)");
+                dropVehicle(np);
+            });
+        }
+        if (vT == 10) nextStage(mc);
     }
 }

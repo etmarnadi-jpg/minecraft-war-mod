@@ -1,6 +1,6 @@
 # MINECRAFT JAVA MODS: PICK-UP and everything learned (updated 12 Oct 2026)
 
-**WAR MOD (12 Oct 2026): phase 1 (guns: balance, magazines, V reload, ammo on screen, rocket launcher removed) DONE and installed; phases 2 to 8 not started.** Selftest now 62 checks: close the game, `./build.sh --install`, `(cd selftest && ./build.sh)`, `selftest/run-bg.sh` (never takes focus: `SDL_MAC_BACKGROUND_APP=1`, MC 26.3 is SDL3). Details in `war/PROGRESS.md`. Read `war/SPEC-00-MASTER.md` first; phases are `war/SPEC-01..08`; progress in `war/PROGRESS.md`. The build waits for Ethan's go (week meter was 85% on 12 Oct; resets Fri 16 Oct 03:59). One builder at a time, phase order 1 to 8.
+**WAR MOD (12 Oct 2026): phase 1 (guns) DONE and installed; phase 2 (tank/car climbing, crater, tank cannon + F rockets, tank HP 600) DONE, jar STAGED: `war/install-when-closed.sh` installs it when Ethan next closes his game; phases 3+ not started.** Ethan plays while we build: never close his game, never write to the real mods folder while it runs (rules in `war/PROGRESS.md`, "Ethan plays while we build"). Selftest: `./build.sh`, `(cd selftest && ./build.sh)`, `selftest/run-bg.sh` (tests the build output, never takes focus, muted, 2 GB). Read `war/SPEC-00-MASTER.md` first; phases are `war/SPEC-*.md`; progress in `war/PROGRESS.md`. One builder at a time.
 
 Folder: `~/builds/minecraft-java-mods/` (old names `~/builds/minecraft-bedrock-controls` and `~/builds/minecraft-window-fix` are symlinks to it). Everything for Ethan's Java Minecraft lives here: the main mod, the window-fix mod, the launcher, the self-test, backups, copies of what is installed.
 
@@ -42,7 +42,7 @@ Game folder: `~/Library/Application Support/minecraft/` (call it M). Worlds in `
 - Marker files in M (`warclean.once`, `warvillage.once`) consumed on JOIN are a reliable way to make the running mod do a one-time job after a restart.
 - Entity NBT edit for private-setter entities (BlockDisplay): TagValueOutput.createWithContext -> `e.saveWithoutId(out)` -> `out.buildResult()` -> merge -> `e.load(TagValueInput.create(...))`. `block_state` must be a string.
 - Iron golem anger: `setTarget`, `setPersistentAngerTarget(EntityReference.of(p))`, `setPersistentAngerEndTime`, `setPlayerCreated(false)`, `setPersistenceRequired()`.
-- Do not replace the mod jar under a running game; close it, install, relaunch. Test runs copy mods from the real mods folder, so install before testing.
+- Do not replace the mod jar under a running game, and never close Ethan's game to do it: `./build.sh --stage` and the watcher installs it when he closes it. Test runs test the build output, not the installed jar.
 - Foreground `sleep` is blocked in the Claude shell: use a bounded `for ... sleep 5` loop in one command (under the time limit) or a Monitor.
 - Test results depend on the saved world (rock between player and target made tests 2, 5, 9 fail): tests clear their own corridors now.
 - Computer use cannot see the game: the "Minecraft" app it grants is the launcher, so screenshots are black. Verify with logs, `/villagecheck`, and by reading the world files (a small Anvil reader was used: region files `dimensions/minecraft/overworld/region/r.X.Z.mca`, palettes hold plain strings in 26.x).

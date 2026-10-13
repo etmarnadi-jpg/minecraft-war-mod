@@ -104,6 +104,12 @@ public class WarMachines implements ModInitializer {
         });
         ServerPlayNetworking.registerGlobalReceiver(FirePayload.TYPE,
                 (payload, context) -> Weapons.handleFire(context.player()));
+        // F while driving a tank: the rocket salvo (the tank keeps its own cooldown)
+        PayloadTypeRegistry.serverboundPlay().register(AltFirePayload.TYPE, AltFirePayload.CODEC);
+        ServerPlayNetworking.registerGlobalReceiver(AltFirePayload.TYPE, (payload, context) -> {
+            var p = context.player();
+            if (p.isAlive() && !p.isSpectator() && p.getVehicle() instanceof Tank t && t.getControllingPassenger() == p) t.fireRockets(p);
+        });
 
         net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents.JOIN.register((handler, sender, server) -> {
             Weapons.refill(handler.getPlayer());   // every magazine full on joining

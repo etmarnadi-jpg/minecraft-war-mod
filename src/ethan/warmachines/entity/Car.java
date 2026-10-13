@@ -30,4 +30,5 @@ public class Car extends Machine {
     @Override protected float crushDamageAt(double speed) { return speed > 0.45 ? (float) Math.min(40.0, speed * 22.0) : 0f; }
     @Override protected float deathBlast() { return 3f; }
     @Override protected float damageTakenScale(DamageSource source) { return 0.6f; }
+    @Override public int maxClimb() { return 3; }
 }

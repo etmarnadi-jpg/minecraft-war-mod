@@ -13,7 +13,8 @@ public abstract class KeyMappingMixin {
     @Inject(method = "isDown", at = @At("HEAD"), cancellable = true)
     private void bedrockcontrols$holdUse(CallbackInfoReturnable<Boolean> cir) {
         Minecraft mc = Minecraft.getInstance();
-        if (!ethan.warmachines.client.DoomClient.RAW && ethan.warmachines.client.DoomClient.hides(mc, (KeyMapping) (Object) this)) {
+        if (!ethan.warmachines.client.DoomClient.RAW && (ethan.warmachines.client.DoomClient.hides(mc, (KeyMapping) (Object) this)
+                || ethan.warmachines.client.WarMachinesClient.hides(mc, (KeyMapping) (Object) this))) {
             cir.setReturnValue(false);
             return;
         }

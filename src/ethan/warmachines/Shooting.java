@@ -43,8 +43,70 @@ public final class Shooting {
             // never hurt the shooter, and never blow up the items and XP an animal just dropped
             if (entity instanceof net.minecraft.world.entity.item.ItemEntity
                     || entity instanceof net.minecraft.world.entity.ExperienceOrb) return false;
-            return entity != owner && (owner == null || entity != owner.getRootVehicle());
+            return !own(entity);
         }
+        /** The shooter, its vehicle and everyone riding with it. */
+        private boolean own(Entity entity) {
+            return entity == owner || (owner != null && entity.getRootVehicle() == owner.getRootVehicle());
+        }
+        @Override
+        public float getKnockbackMultiplier(Entity entity) {
+            return own(entity) ? 0f : super.getKnockbackMultiplier(entity);
+        }
+    }
+
+    /** Tank shells fired and the last one's numbers (self-test). */
+    public static int shellsFired;
+    public static Vec3 lastShellImpact;
+
+    /**
+     * A tank shell (instant hit): direct damage to what it hits (counted as an explosion, so tanks take x0.5), a soft
+     * blast of mainPower where it lands and extra blasts of extraPower within extraRadius around it (they dig the
+     * crater deeper and wider). Never hurts the shooter, its vehicle or anyone riding with it.
+     */
+    public static Vec3 shell(LivingEntity shooter, Vec3 from, Vec3 dir, double range, float spreadDeg, float direct,
+                             float mainPower, int extraBlasts, float extraPower, double extraRadius) {
+        ServerLevel level = (ServerLevel) shooter.level();
+        shellsFired++;
+        var rnd = shooter.getRandom();
+        if (spreadDeg > 0) {
+            double s = Math.tan(Math.toRadians(spreadDeg));
+            Vec3 up = Math.abs(dir.y) > 0.95 ? new Vec3(1, 0, 0) : new Vec3(0, 1, 0);
+            Vec3 right = dir.cross(up).normalize();
+            Vec3 realUp = right.cross(dir).normalize();
+            dir = dir.add(right.scale((rnd.nextDouble() - 0.5) * 2 * s)).add(realUp.scale((rnd.nextDouble() - 0.5) * 2 * s)).normalize();
+        }
+        Vec3 to = from.add(dir.scale(range));
+        Entity ignore = shooter.getRootVehicle();
+        BlockHitResult blockHit = level.clip(new ClipContext(from, to, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, shooter));
+        Vec3 end = blockHit.getType() == HitResult.Type.MISS ? to : blockHit.getLocation();
+        EntityHitResult entityHit = ProjectileUtil.getEntityHitResult(level, shooter, from, end, new AABB(from, end).inflate(1.0),
+                e -> !e.isSpectator() && e.isPickable() && e != shooter && e != ignore && e.getRootVehicle() != ignore, 0.5f);
+        Vec3 impact = entityHit != null ? entityHit.getLocation() : end;
+        boolean hit = entityHit != null || blockHit.getType() != HitResult.Type.MISS;
+        if (entityHit != null) {
+            Entity target = entityHit.getEntity();
+            if (target instanceof LivingEntity le) le.damageCooldownTime = 0;
+            target.hurtServer(level, level.damageSources().explosion(shooter, shooter), direct);
+        }
+        // smoke trail
+        double len = from.distanceTo(impact);
+        for (double d = 1.0; d < len; d += d < 60 ? 3.0 : 10.0) {
+            Vec3 p = from.add(dir.scale(d));
+            level.sendParticles(ParticleTypes.SMOKE, true, true, p.x, p.y, p.z, 1, 0.05, 0.05, 0.05, 0.0);
+        }
+        level.playSound(null, from.x, from.y, from.z, net.minecraft.sounds.SoundEvents.GENERIC_EXPLODE.value(), SoundSource.PLAYERS, 2.5f, 0.7f);
+        if (!hit) return null;
+        lastShellImpact = impact;
+        blast(level, shooter, impact, mainPower, true);
+        for (int i = 0; i < extraBlasts; i++) {
+            double a = rnd.nextDouble() * Math.PI * 2, r = extraRadius * (0.4 + 0.6 * rnd.nextDouble());
+            Vec3 o = new Vec3(Math.cos(a) * r, -rnd.nextDouble() * 2.0, Math.sin(a) * r);
+            blast(level, shooter, impact.add(o), extraPower, true);
+        }
+        level.sendParticles(ParticleTypes.LARGE_SMOKE, true, true, impact.x, impact.y + 1, impact.z, 40, 2.5, 1.5, 2.5, 0.03);
+        level.sendParticles(ParticleTypes.CAMPFIRE_COSY_SMOKE, true, true, impact.x, impact.y + 1, impact.z, 12, 2.0, 1.0, 2.0, 0.02);
+        return impact;
     }
 
     /** True while a gun is applying its damage, so vehicles can tell bullets from a punch. */
@@ -123,7 +185,7 @@ public final class Shooting {
     public static int shotsFired;
 
     /**
-     * One instant-hit shot. blastPower > 0: an explosion where it lands (only the tank cannon still uses this);
+     * One instant-hit shot. blastPower > 0: an explosion where it lands (nothing uses this now: tanks use shell());
      * 0: a bullet, a small spark and puff and a hit sound, no block damage, no explosion; negative: the pistol,
      * breaks exactly the one block it hits and nothing else.
      */
