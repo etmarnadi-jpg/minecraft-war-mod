@@ -45,6 +45,7 @@ public class CombatGearLayer<S extends HumanoidRenderState, M extends HumanoidMo
             RenderType t = black(head) ? BLACK : CAMO;
             on(pose, out, m.head, t, SoldierMesh.HELMET, light, overlay);
             if (!black(head)) on(pose, out, m.head, t, SoldierMesh.HELMET_NET, light, overlay);
+            if (s instanceof SoldierRenderState ss && ss.aircrew) on(pose, out, m.head, t, SoldierMesh.HEADSET, light, overlay);
             any = true;
         } else if (kind == Soldier.Kind.PISTOLEER) {
             on(pose, out, m.head, soldierBlack ? BLACK : CAMO, SoldierMesh.BERET, light, overlay);
@@ -67,6 +68,13 @@ public class CombatGearLayer<S extends HumanoidRenderState, M extends HumanoidMo
             } else if (kind == Soldier.Kind.PISTOLEER) {
                 on(pose, out, m.body, t, SoldierMesh.PISTOL_RIG, light, overlay);
             }
+            any = true;
+        }
+        if (kind == Soldier.Kind.PARATROOPER) {   // the jump harness, the parachute pack (gone once it has opened), the leg loops
+            on(pose, out, m.body, CAMO, SoldierMesh.HARNESS, light, overlay);
+            if (!(s instanceof SoldierRenderState ss && ss.chute)) on(pose, out, m.body, CAMO, SoldierMesh.CHUTE_PACK, light, overlay);
+            on(pose, out, m.rightLeg, CAMO, SoldierMesh.LEG_LOOP, light, overlay);
+            on(pose, out, m.leftLeg, CAMO, SoldierMesh.LEG_LOOP, light, overlay);
             any = true;
         }
         if (legs != null && ModItems.isCombatGear(legs)) {

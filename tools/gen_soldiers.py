@@ -134,6 +134,16 @@ def kit(path, black):
     patch(13, 1, lambda x, y: jit(rr, (24, 24, 24) if 5 <= y <= 10 and x % 3 != 2 and 1 <= x <= 14 else tape, 3))  # TAPE (letters)
     patch(14, 1, lambda x, y: (255, 230, 150, 255))                                             # FLASH
     patch(15, 1, lambda x, y: jit(rr, TONES[0], 4))                                             # SKIN
+    # row 2 (war phase 7): aircrew headset, the parachute's canopy cloth (white and olive), its cords, the jump harness,
+    # the parachute pack, the boom mic's foam, the jump suit
+    patch(0, 2, lambda x, y: jit(rr, (50, 54, 46) if y % 6 else (66, 70, 60), 3))                 # HEADSET
+    patch(1, 2, lambda x, y: jit(rr, (226, 228, 220) if (x % 5 and y % 5) else (204, 206, 198), 3))   # CANOPY_W (ripstop)
+    patch(2, 2, lambda x, y: jit(rr, (96, 104, 62) if (x % 5 and y % 5) else (82, 90, 52), 3))    # CANOPY_O (ripstop)
+    patch(3, 2, lambda x, y: jit(rr, (192, 188, 172), 4))                                         # CORD
+    patch(4, 2, lambda x, y: jit(rr, shade((74, 80, 50), 0.8) if y % 4 == 0 or x in (0, 15) else (74, 80, 50), 3))   # HARNESS (stitched webbing)
+    patch(5, 2, lambda x, y: jit(rr, (64, 70, 44) if x in (0, 15) or y in (0, 7, 15) else (86, 92, 58), 4))   # CHUTE_PACK (flaps)
+    patch(6, 2, lambda x, y: jit(rr, (22, 22, 24), 3))                                            # MIC (foam)
+    patch(7, 2, lambda x, y: jit(rr, (84, 90, 60) if (x * 3 + y) % 9 else (72, 78, 50), 4))       # JUMP suit
     img.save(path)
 
 
@@ -155,11 +165,13 @@ def box_all(px, u, v, w, h, d, fn):
                     px[fu + x, fv + y] = c
 
 
-def skin(path, black, face):
-    rr = random.Random((1000 if black else 0) + face * 17)
+def skin(path, black, face, para=False):
+    rr = random.Random((1000 if black else 0) + face * 17 + (500 if para else 0))
     img = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
     px = img.load()
     cam = camo_field(64, 64, 300 + face + (50 if black else 0), black, 3)
+    if para:   # the paratrooper's one-piece olive jump suit: plain cloth with a faint weave, no camouflage
+        cam = [[jit(rr, (84, 90, 60) if (x * 3 + y) % 9 else (74, 80, 52), 3) for x in range(64)] for y in range(64)]
     # which face: open faces with features, a balaclava, face paint, glasses
     if black:
         style = ["balaclava", "glasses", "balaclava", "goggles", "balaclava", "stubble"][face]
@@ -542,4 +554,6 @@ def generate(A):
             skin(os.path.join(A, "textures/entity/soldier", ("black" if black else "camo") + "_" + str(face) + ".png"), black, face)
         armour(A, black)
         icons(A, black)
+    for face in range(6):   # war phase 7: the paratroopers in their jump suits
+        skin(os.path.join(A, "textures/entity/soldier", "para_" + str(face) + ".png"), False, face, True)
     gun_items(A)

@@ -52,6 +52,8 @@ public final class ModItems {
 
     public static final Item FIGHTER_JET = reg("fighter_jet", new VehicleItem(new Item.Properties().setId(key("fighter_jet")).stacksTo(1),
             () -> ModEntities.FIGHTER_JET));
+    public static final Item HELICOPTER = reg("helicopter", new VehicleItem(new Item.Properties().setId(key("helicopter")).stacksTo(1),
+            () -> ModEntities.HELICOPTER));
 
     // ---- Mask of Doom and the armour it conjures ----
     private static final ResourceKey<net.minecraft.world.item.equipment.EquipmentAsset> DOOM_ASSET = ResourceKey.create(

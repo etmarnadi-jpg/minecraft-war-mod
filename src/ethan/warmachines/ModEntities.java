@@ -41,6 +41,19 @@ public final class ModEntities {
                     .sized(2.4f, 1.6f).clientTrackingRange(16).updateInterval(1).fireImmune()
                     .build(key("fighter_jet")));
 
+    /** The helicopter (war spec 07): 13 long, the 14-wide rotor drawn above; the box is the cabin and fuselage. */
+    public static final EntityType<ethan.warmachines.entity.Helicopter> HELICOPTER = Registry.register(BuiltInRegistries.ENTITY_TYPE, key("helicopter"),
+            EntityType.Builder.<ethan.warmachines.entity.Helicopter>of(ethan.warmachines.entity.Helicopter::new, MobCategory.MISC)
+                    .sized(3.4f, 3.4f).clientTrackingRange(16).updateInterval(1).fireImmune()
+                    .build(key("helicopter")));
+
+    /** A paratrooper's (or a bailing player's) parachute: the rider hangs at its position. Never saved (Parachute.shouldBeSaved);
+     *  the type must stay serializable, or vanilla startRiding refuses it as a vehicle on the server. */
+    public static final EntityType<ethan.warmachines.entity.Parachute> PARACHUTE = Registry.register(BuiltInRegistries.ENTITY_TYPE, key("parachute"),
+            EntityType.Builder.<ethan.warmachines.entity.Parachute>of(ethan.warmachines.entity.Parachute::new, MobCategory.MISC)
+                    .sized(0.6f, 0.6f).clientTrackingRange(10).updateInterval(1).fireImmune()
+                    .build(key("parachute")));
+
     /** A jet missile or bomb in flight (the model only; Projectiles flies it). */
     public static final EntityType<ethan.warmachines.entity.Ordnance> ORDNANCE = Registry.register(BuiltInRegistries.ENTITY_TYPE, key("ordnance"),
             EntityType.Builder.<ethan.warmachines.entity.Ordnance>of(ethan.warmachines.entity.Ordnance::new, MobCategory.MISC)

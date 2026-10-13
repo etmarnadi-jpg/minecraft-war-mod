@@ -23,13 +23,13 @@ public class SoldierGunLayer extends RenderLayer<SoldierRenderState, SoldierMode
 
     @Override
     public void submit(PoseStack pose, SubmitNodeCollector out, int light, SoldierRenderState s, float yRot, float xRot) {
-        if (!s.posed || s.isInvisible) return;
+        if (!s.posed || s.isInvisible || s.noGun) return;
         pose.pushPose();
         pose.translate(s.gunO[0] / 16f, s.gunO[1] / 16f, s.gunO[2] / 16f);
         pose.rotate(s.gunQ);
         pose.scale(s.gunScale, s.gunScale, s.gunScaleZ);
         int kind = switch (s.kind) { case GUNNER -> MG; case PISTOLEER, PILOT -> PISTOL; default -> AK; };
-        if (kind == MG) sling(pose, out, s, light);
+        if (kind == MG && !s.doorGunner) sling(pose, out, s, light);
         boolean flash = s.firing && s.recoil > 0.45f && (s.flicker & 1) == 0;
         drawGun(pose, out, kind, s.spin, s.spinSpeed / Soldier.SPIN_FULL, flash ? 0.75f + 0.25f * ((s.flicker >> 1) % 3) / 2f : 0f, light);
         pose.popPose();

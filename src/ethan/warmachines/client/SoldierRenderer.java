@@ -20,11 +20,12 @@ import net.minecraft.world.entity.HumanoidArm;
  * the gun in 3D by {@link SoldierGunLayer}, held in the pose of {@link SoldierPose} (no flat item in the hand).
  */
 public class SoldierRenderer extends HumanoidMobRenderer<Soldier, SoldierRenderState, SoldierModel> {
-    private static final Identifier[][] SKINS = new Identifier[2][Soldier.FACES];
+    /** Skins: camouflage, all black, and the paratrooper's olive jump suit; six faces each. */
+    private static final Identifier[][] SKINS = new Identifier[3][Soldier.FACES];
     static {
-        for (int v = 0; v < 2; v++)
+        for (int v = 0; v < 3; v++)
             for (int f = 0; f < Soldier.FACES; f++)
-                SKINS[v][f] = Identifier.fromNamespaceAndPath("warmachines", "textures/entity/soldier/" + (v == 1 ? "black" : "camo") + "_" + f + ".png");
+                SKINS[v][f] = Identifier.fromNamespaceAndPath("warmachines", "textures/entity/soldier/" + (v == 2 ? "para" : v == 1 ? "black" : "camo") + "_" + f + ".png");
     }
     /** Self-test: frames drawn, and the slowest pose-and-state work (ns). */
     public static int extracted;
@@ -45,9 +46,13 @@ public class SoldierRenderer extends HumanoidMobRenderer<Soldier, SoldierRenderS
         SoldierRenderState s = new SoldierRenderState();
         for (Soldier.Kind k : Soldier.Kind.values())
             for (float a = 0f; a <= 1f; a += 0.25f) {
-                s.kind = k; s.aim = a; s.reload = 0f; s.recoil = a; SoldierPose.compute(s);
-                s.reload = a; SoldierPose.compute(s);
+                for (int m = 0; m < 4; m++) {
+                    s.doorGunner = m == 1; s.heliPilot = m == 2; s.chute = m == 3;
+                    s.kind = k; s.aim = a; s.reload = 0f; s.recoil = a; SoldierPose.compute(s);
+                    s.reload = a; SoldierPose.compute(s);
+                }
             }
+        s.doorGunner = s.heliPilot = s.chute = false;
         System.out.println("[warmachines] soldier meshes and poses ready: " + tri + " triangles in " + (System.nanoTime() - t0) / 1_000_000 + " ms");
     }
 
@@ -56,7 +61,7 @@ public class SoldierRenderer extends HumanoidMobRenderer<Soldier, SoldierRenderS
 
     @Override
     public Identifier getTextureLocation(SoldierRenderState s) {
-        return SKINS[s.variant == Soldier.BLACK ? 1 : 0][Math.floorMod(s.face, Soldier.FACES)];
+        return SKINS[s.kind == Soldier.Kind.PARATROOPER ? 2 : s.variant == Soldier.BLACK ? 1 : 0][Math.floorMod(s.face, Soldier.FACES)];
     }
 
     @Override
@@ -78,6 +83,25 @@ public class SoldierRenderer extends HumanoidMobRenderer<Soldier, SoldierRenderS
         s.reload = Mth.lerp(partial, e.reloadTO, e.reloadT);
         s.flicker = (int) (System.nanoTime() / 16_000_000L) + e.getId() * 7;
         s.isCrouching = false;
+        // war phase 7: in a helicopter (at a door gun, flying it, in the cabin) or under a parachute
+        s.doorGunner = s.heliPilot = s.aircrew = s.chute = false;
+        net.minecraft.world.entity.Entity v = e.getVehicle();
+        if (v instanceof ethan.warmachines.entity.Helicopter h) {
+            int seat = h.seatOf(e);
+            s.doorGunner = h.isGunSeat(seat) && s.kind == Soldier.Kind.GUNNER;
+            s.heliPilot = seat == 0;
+            s.aircrew = s.doorGunner;
+            if (s.doorGunner) {
+                // vanilla turns a passenger's body with the vehicle; a door gunner turns with his gun on the pintle
+                s.bodyRot = Mth.rotLerp(partial, e.yBodyRotO, e.yBodyRot);
+                s.yRot = Mth.wrapDegrees(Mth.rotLerp(partial, e.yHeadRotO, e.yHeadRot) - s.bodyRot);
+            }
+        } else if (v instanceof ethan.warmachines.entity.Parachute) {
+            s.chute = true;
+            s.isPassenger = false;   // hanging in the harness, legs down
+            s.bodyRot = Mth.rotLerp(partial, e.yBodyRotO, e.yBodyRot);
+            s.yRot = 0f;
+        }
         if (s.deathTime > 0) { s.aim = 0; s.reload = 0; }
         SoldierPose.compute(s);
         extracted++;

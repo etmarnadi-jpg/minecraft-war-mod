@@ -596,6 +596,9 @@ gen_soldiers.generate(A)
 # ---------- the city's defenders, cannon and catapult (war phase 6) ----------
 import gen_city
 gen_city.generate(A)
+# ---------- the helicopters (war phase 7): their paint and the item icon ----------
+import gen_heli
+gen_heli.generate(A)
 
 # ---------- names ----------
 _lang = {
@@ -611,6 +614,7 @@ _lang = {
 }
 _lang.update(gen_soldiers.LANG)
 _lang.update(gen_city.LANG)
+_lang.update(gen_heli.LANG)
 json.dump(_lang, open(os.path.join(A, "lang/en_us.json"), "w"), indent=1)
 
 # ---------- recipes (shapeless) ----------
@@ -631,6 +635,7 @@ recipe("tank", ["minecraft:iron_block"] * 5 + ["minecraft:tnt", "minecraft:tnt",
 recipe("big_tank", ["warmachines:tank"] * 4 + ["minecraft:iron_block"] * 3 + ["minecraft:glass"] * 2, "big_tank")
 recipe("car", [I] * 5 + ["minecraft:redstone_block", "minecraft:black_wool", "minecraft:black_wool", "minecraft:glass_pane"], "car")
 recipe("fighter_jet", ["minecraft:iron_block"] * 4 + ["minecraft:glass_pane", "minecraft:redstone_block", "minecraft:blaze_rod", "minecraft:blaze_rod", "minecraft:firework_rocket"], "fighter_jet")
+recipe("helicopter", ["minecraft:iron_block"] * 4 + ["minecraft:glass_pane", "minecraft:redstone_block", "minecraft:blaze_rod", "minecraft:phantom_membrane", "minecraft:phantom_membrane"], "helicopter")
 recipe("mask_of_doom", ["minecraft:nether_star", "minecraft:obsidian", "minecraft:obsidian", "minecraft:emerald_block", "minecraft:wither_skeleton_skull"], "mask_of_doom")
 
 # ---------- doom armour on the player: the vanilla iron armour layers recoloured black-purple with green glow ----------
@@ -690,23 +695,7 @@ def pilot_layers():
         out = Image.new("RGBA", src.size, (0, 0, 0, 0))
         sp, op = src.load(), out.load()
         if layer == "humanoid":
-            # helmet shell over the whole head: white with a grey seam
-            for y in range(0, 16):
-                for x in range(0, 32):
-                    op[x, y] = jit((226, 228, 222))
-            for x in range(8, 16):
-                op[x, 4] = jit((170, 172, 168))                       # seam on the top
-            # front face u8..16 v8..16: brow, gold tinted visor, oxygen mask, cheeks
-            for x in range(9, 15):
-                for y in range(9, 12):
-                    op[x, y] = jit((196, 150, 46) if y == 9 else (150, 108, 30), 4)
-            for x in range(10, 14):
-                for y in range(12, 16):
-                    op[x, y] = jit((66, 74, 52))
-            op[11, 14] = op[12, 14] = jit((120, 126, 134), 3)        # valve
-            # bayonet fittings: right side face u0..8 (front edge u7), left side face u16..24 (front edge u16)
-            for (x, y) in [(6, 12), (7, 12), (6, 13), (16, 12), (17, 12), (17, 13)]:
-                op[x, y] = jit(STEEL, 3)
+            # the head is left empty: the helmet is drawn in 3D (JetMesh.gearHead, a rounded shell; phase 7), not as the armour cube
             # flight suit top: body u16..40 v16..32, right arm u40..56 v16..32 (mirrored for the left)
             for y in range(16, 32):
                 for x in range(16, 56):

@@ -635,14 +635,21 @@ public final class JetMesh {
 
     // ------------------------------------------------------------------ the pilot helmet worn by a person (the armour shell is the
     // helmet; these are the parts that stand out from it). Head model space: the neck at 0, the face at z -0.25, the armour shell 1 px out.
+    /** The flight helmet's shell (head space, y down): a rounded dome that covers the crown, the ears and the nape and
+     *  leaves the face open below the visor housing. Big enough to hold the skin's hat layer (the vanilla armour cube is
+     *  not drawn for this helmet: its texture leaves the head empty). Phase 7: the cube looked boxy from behind. */
+    public static final float[] HELMET_C = {0f, -0.26f, 0.005f};
+    public static final float HELMET_RX = 0.35f, HELMET_RY = 0.335f, HELMET_RZ = 0.36f, HELMET_N = 5f;
+
     static void gearHead(B b) {
-        b.box(new float[]{-0.285f, -0.43f, -0.345f}, new float[]{0.285f, -0.25f, -0.315f}, patch(VISOR));                 // tinted visor, down
-        b.box(new float[]{-0.30f, -0.47f, -0.35f}, new float[]{0.30f, -0.43f, -0.31f}, patch(HELMET));                     // visor housing
+        DefenderMesh.shell(b, HELMET_C, HELMET_RX, HELMET_RY, HELMET_RZ, HELMET_N, -0.43f, -0.12f, -0.06f, HELMET, MASK);
+        b.box(new float[]{-0.285f, -0.43f, -0.37f}, new float[]{0.285f, -0.25f, -0.335f}, patch(VISOR));                  // tinted visor, down
+        b.box(new float[]{-0.31f, -0.475f, -0.385f}, new float[]{0.31f, -0.425f, -0.34f}, patch(HELMET));                  // visor housing
         b.tube(new float[]{0, -0.13f, -0.30f}, new float[]{0, -0.11f, -0.42f}, 0.125f, 0.085f, 12, patch(MASK), true, false); // oxygen mask over nose and mouth
         b.tube(new float[]{0, -0.11f, -0.42f}, new float[]{0, -0.105f, -0.465f}, 0.05f, 0.04f, 10, patch(RAIL), false, true); // valve
         for (int side = -1; side <= 1; side += 2) {
-            float[] fit = {0.315f * side, -0.17f, -0.215f};
-            b.tube(new float[]{0.30f * side, -0.17f, -0.215f}, new float[]{0.35f * side, -0.17f, -0.215f}, 0.042f, 0.036f, 8, patch(RAIL), true, true); // bayonet fitting
+            float[] fit = {0.345f * side, -0.17f, -0.215f};
+            b.tube(new float[]{0.33f * side, -0.17f, -0.215f}, new float[]{0.38f * side, -0.17f, -0.215f}, 0.042f, 0.036f, 8, patch(RAIL), true, true); // bayonet fitting
             b.tube(new float[]{0.105f * side, -0.15f, -0.37f}, fit, 0.017f, 0.017f, 5, patch(MASK), false, false);          // mask strap
         }
         // the hose leaves the mask at the lower right (the person's right is -x) and runs down past the chin

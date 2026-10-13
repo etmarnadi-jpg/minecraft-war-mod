@@ -51,6 +51,15 @@ public final class Weapons {
         return st.getItem() instanceof GunItem g && !(g instanceof ethan.warmachines.item.RocketLauncherItem) && g.magazine > 0 ? g : null;
     }
 
+    /** The gun this player fires: the door (or ramp) machine gun in a helicopter gun seat, none for its pilot, else the gun in hand. */
+    public static GunItem heldGun(ServerPlayer p) {
+        if (p.getVehicle() instanceof ethan.warmachines.entity.Helicopter h) {
+            if (h.isGunSeat(p)) return ModItems.MACHINE_GUN;
+            if (h.seatOf(p) == 0) return null;
+        }
+        return gunOf(p.getMainHandItem());
+    }
+
     public static Ammo ammo(ServerPlayer p, GunItem gun) {
         return AMMO.computeIfAbsent(p.getUUID(), k -> new ConcurrentHashMap<>()).computeIfAbsent(gun, k -> {
             Ammo a = new Ammo();
@@ -85,7 +94,7 @@ public final class Weapons {
     /** Fires the gun in hand if it is ready and has a round. */
     private static void tryFire(ServerPlayer p) {
         if (p.isSpectator() || !p.isAlive() || p.getVehicle() instanceof Tank || p.getVehicle() instanceof ethan.warmachines.entity.FighterJet) return;
-        GunItem gun = gunOf(p.getMainHandItem());
+        GunItem gun = heldGun(p);
         if (gun == null) return;   // includes the old rocket launcher: rockets are only on tanks now
         long now = p.level().getGameTime();
         if (now < NEXT_SHOT.getOrDefault(p.getUUID(), 0L)) return;
@@ -102,8 +111,12 @@ public final class Weapons {
         NEXT_SHOT.put(p.getUUID(), now + gun.cooldownTicks);
         lastShotAt = now;
         a.inMag--;
-        Vec3 look = p.getLookAngle();
-        Shooting.shoot(p, p.getEyePosition(), look, gun.range, gun.spreadDeg, gun.damage, gun.blastPower,
+        Vec3 look = p.getLookAngle(), from = p.getEyePosition();
+        if (p.getVehicle() instanceof ethan.warmachines.entity.Helicopter h) {
+            Vec3[] g = h.playerGun(p);   // the pintle gun: from its muzzle toward his crosshair, inside its arc
+            if (g != null) { from = g[0]; look = g[1]; }
+        }
+        Shooting.shoot(p, from, look, gun.range, gun.spreadDeg, gun.damage, gun.blastPower,
                 gun.sound, gun.pitch, 1.4f, gun.flash);
         if (a.inMag <= 0) startReload(p, gun, a);   // empty: reloads by itself, no extra key press
         show(p);
@@ -112,7 +125,7 @@ public final class Weapons {
     /** The V key: reload the gun in hand if its magazine is not full. */
     public static void handleReload(ServerPlayer p) {
         if (p.isSpectator() || !p.isAlive()) return;
-        GunItem gun = gunOf(p.getMainHandItem());
+        GunItem gun = heldGun(p);
         if (gun == null) return;
         Ammo a = ammo(p, gun);
         if (a.reloading() || a.inMag >= gun.magazine) return;
@@ -136,7 +149,7 @@ public final class Weapons {
     public static void tick(MinecraftServer server) {
         for (ServerPlayer p : server.getPlayerList().getPlayers()) {
             Map<Item, Ammo> mine = AMMO.get(p.getUUID());
-            GunItem held = gunOf(p.getMainHandItem());
+            GunItem held = heldGun(p);
             long now = p.level().getGameTime();
             if (mine != null) {
                 for (Map.Entry<Item, Ammo> e : mine.entrySet()) {
@@ -169,7 +182,7 @@ public final class Weapons {
 
     /** Sends the ammo display (gun name, rounds, magazine, reloading) when it changed. */
     private static void show(ServerPlayer p) {
-        GunItem held = gunOf(p.getMainHandItem());
+        GunItem held = heldGun(p);
         AmmoPayload now;
         if (held == null) now = AmmoPayload.NONE;
         else {

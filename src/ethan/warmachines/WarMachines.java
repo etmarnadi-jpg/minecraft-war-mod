@@ -30,7 +30,8 @@ public class WarMachines implements ModInitializer {
                 ModItems.PISTOL, ModItems.AK, ModItems.MACHINE_GUN, ModItems.MASK_OF_DOOM, ModItems.TANK, ModItems.CAR, ModItems.FIGHTER_JET,
                 ModItems.PILOT_HELMET, ModItems.FLIGHT_SUIT, ModItems.FLIGHT_SUIT_LEGS, ModItems.FLIGHT_BOOTS,
                 ModItems.BIG_TANK,   // phase 4 added last: in a nearly full bag the older items keep their place, the big tank drops beside him
-                ModItems.COMBAT_HELMET, ModItems.TACTICAL_VEST, ModItems.COMBAT_PANTS, ModItems.COMBAT_BOOTS}) {   // phase 5: the soldiers' gear, so he can wear it too
+                ModItems.COMBAT_HELMET, ModItems.TACTICAL_VEST, ModItems.COMBAT_PANTS, ModItems.COMBAT_BOOTS,
+                ModItems.HELICOPTER}) {   // phase 7   // phase 5: the soldiers' gear, so he can wear it too
             boolean h = has(p, it);
             if (h) continue;
             var st = new net.minecraft.world.item.ItemStack(it);
@@ -87,7 +88,7 @@ public class WarMachines implements ModInitializer {
         var p = src.getPlayerOrException();
         ethan.warmachines.entity.Soldier.Kind kind;
         try { kind = ethan.warmachines.entity.Soldier.Kind.valueOf(kindName.toUpperCase(java.util.Locale.ROOT)); }
-        catch (IllegalArgumentException e) { src.sendFailure(net.minecraft.network.chat.Component.literal("kinds: rifleman, gunner, pistoleer, pilot")); return 0; }
+        catch (IllegalArgumentException e) { src.sendFailure(net.minecraft.network.chat.Component.literal("kinds: rifleman, gunner, pistoleer, pilot, paratrooper")); return 0; }
         var l = p.level();
         float yaw = p.getYRot();
         net.minecraft.world.phys.Vec3 fwd = net.minecraft.world.phys.Vec3.directionFromRotation(0, yaw), side = new net.minecraft.world.phys.Vec3(-fwd.z, 0, fwd.x);
@@ -135,6 +136,13 @@ public class WarMachines implements ModInitializer {
         return n;
     }
 
+    private static int captainOrder(net.minecraft.server.level.ServerPlayer p, ethan.warmachines.entity.Helicopter.Order o) {
+        var h = ethan.warmachines.entity.Helicopter.captainOf(p);
+        if (h == null) { p.sendSystemMessage(net.minecraft.network.chat.Component.literal("No Captain's helicopter: /warcaptain calls it"), true); return 0; }
+        h.order(o);
+        return 1;
+    }
+
     @Override
     public void onInitialize() {
         ModItems.init();
@@ -143,6 +151,7 @@ public class WarMachines implements ModInitializer {
         FabricDefaultAttributeRegistry.register(ModEntities.BIG_TANK, ethan.warmachines.entity.BigTank.createAttributes());
         FabricDefaultAttributeRegistry.register(ModEntities.CAR, Car.createAttributes());
         FabricDefaultAttributeRegistry.register(ModEntities.FIGHTER_JET, ethan.warmachines.entity.FighterJet.createAttributes());
+        FabricDefaultAttributeRegistry.register(ModEntities.HELICOPTER, ethan.warmachines.entity.Helicopter.createAttributes());
         FabricDefaultAttributeRegistry.register(ModEntities.SOLDIER, ethan.warmachines.entity.Soldier.createAttributes());
         // war phase 6: the city's defenders, cannon and catapult; the golem buff
         FabricDefaultAttributeRegistry.register(ModEntities.DEFENDER, ethan.warmachines.entity.VillageDefender.createAttributes());
@@ -156,6 +165,12 @@ public class WarMachines implements ModInitializer {
             if (p.getVehicle() instanceof ethan.warmachines.entity.FighterJet jet)
                 jet.control(p, payload.throttle(), payload.speed(), payload.roll(), payload.gearDown(), payload.trigger(), payload.impact());
         });
+        // war phase 7: the helicopter pilot's game reports bank, rotor and crash damage every tick
+        PayloadTypeRegistry.serverboundPlay().register(HeliControlPayload.TYPE, HeliControlPayload.CODEC);
+        ServerPlayNetworking.registerGlobalReceiver(HeliControlPayload.TYPE, (payload, context) -> {
+            var p = context.player();
+            if (p.getVehicle() instanceof ethan.warmachines.entity.Helicopter h) h.control(p, payload.roll(), payload.rotor(), payload.impact());
+        });
         // R33: every system's tick cost, printed once a minute
         net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents.END_SERVER_TICK.register(server -> PerfStats.SERVER.endTick());
 
@@ -167,7 +182,10 @@ public class WarMachines implements ModInitializer {
         net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents.END_SERVER_TICK.register(Weapons::tick);
         net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents.DISCONNECT.register((handler, server) -> Weapons.forget(handler.getPlayer().getUUID()));
         ServerPlayNetworking.registerGlobalReceiver(ExitPayload.TYPE, (payload, context) -> {
-            if (context.player().getVehicle() instanceof ethan.warmachines.entity.Machine) context.player().stopRiding();
+            var v = context.player().getVehicle();
+            // the helicopter lets you out only on the ground or low (Shift+Space up high is the parachute jump)
+            if (v instanceof ethan.warmachines.entity.Helicopter h) { if (h.lowOrLanded()) context.player().stopRiding(); }
+            else if (v instanceof ethan.warmachines.entity.Machine) context.player().stopRiding();
         });
         PayloadTypeRegistry.serverboundPlay().register(DoomPayload.TYPE, DoomPayload.CODEC);
         ServerPlayNetworking.registerGlobalReceiver(DoomPayload.TYPE, (payload, context) -> Doom.handle(context.player(), payload.action()));
@@ -217,6 +235,9 @@ public class WarMachines implements ModInitializer {
             if (entity instanceof net.minecraft.world.entity.animal.golem.IronGolem && source.getEntity() instanceof net.minecraft.server.level.ServerPlayer sp) Village.provoke(sp);
             // inside the big tank: armoured, nothing aimed at the tank (bullets, arrows, blasts, blows from outside) gets through
             if (entity.getVehicle() instanceof ethan.warmachines.entity.BigTank bt && bt.shields(entity, source)) { shieldedInBigTank++; return false; }
+            // in a helicopter: the crew and riders are safe until it is below 25% health
+            if (entity.getVehicle() instanceof ethan.warmachines.entity.Helicopter h && h.shields(entity, source)) return false;
+            if (entity.getVehicle() instanceof ethan.warmachines.entity.Parachute && source.is(net.minecraft.tags.DamageTypeTags.IS_FALL)) return false;
             return !(source.is(net.minecraft.tags.DamageTypeTags.IS_FALL)
                   && (entity instanceof net.minecraft.server.level.ServerPlayer || entity instanceof ethan.warmachines.entity.Machine));
         });
@@ -234,7 +255,7 @@ public class WarMachines implements ModInitializer {
                     .requires(net.minecraft.commands.Commands.hasPermission(net.minecraft.commands.Commands.LEVEL_GAMEMASTERS))
                     .then(net.minecraft.commands.Commands.literal("soldier")
                             .then(net.minecraft.commands.Commands.argument("kind", com.mojang.brigadier.arguments.StringArgumentType.word())
-                                    .suggests((c, b) -> net.minecraft.commands.SharedSuggestionProvider.suggest(new String[]{"rifleman", "gunner", "pistoleer", "pilot"}, b))
+                                    .suggests((c, b) -> net.minecraft.commands.SharedSuggestionProvider.suggest(new String[]{"rifleman", "gunner", "pistoleer", "pilot", "paratrooper"}, b))
                                     .executes(ctx -> spawnSoldiers(ctx.getSource(), com.mojang.brigadier.arguments.StringArgumentType.getString(ctx, "kind"), 1))
                                     .then(net.minecraft.commands.Commands.argument("n", com.mojang.brigadier.arguments.IntegerArgumentType.integer(1, 32))
                                             .executes(ctx -> spawnSoldiers(ctx.getSource(), com.mojang.brigadier.arguments.StringArgumentType.getString(ctx, "kind"),
@@ -254,6 +275,32 @@ public class WarMachines implements ModInitializer {
                     .then(net.minecraft.commands.Commands.literal("golem").executes(ctx -> spawnCity(ctx.getSource(), "golem", "", 1))
                             .then(net.minecraft.commands.Commands.argument("n", com.mojang.brigadier.arguments.IntegerArgumentType.integer(1, 16))
                                     .executes(ctx -> spawnCity(ctx.getSource(), "golem", "", com.mojang.brigadier.arguments.IntegerArgumentType.getInteger(ctx, "n"))))));
+            // war phase 7: /warspawn helicopter (empty, to fly), /warspawn gunship (crewed, hovering), /warcaptain [follow|attack|return]
+            dispatcher.register(net.minecraft.commands.Commands.literal("warspawn")
+                    .requires(net.minecraft.commands.Commands.hasPermission(net.minecraft.commands.Commands.LEVEL_GAMEMASTERS))
+                    .then(net.minecraft.commands.Commands.literal("helicopter").executes(ctx -> {
+                        var p = ctx.getSource().getPlayerOrException();
+                        var at = p.position().add(net.minecraft.world.phys.Vec3.directionFromRotation(0, p.getYRot()).scale(10));
+                        var h = ModEntities.HELICOPTER.create((net.minecraft.server.level.ServerLevel) p.level(), net.minecraft.world.entity.EntitySpawnReason.COMMAND);
+                        if (h == null) return 0;
+                        h.snapTo(at.x, p.getY(), at.z, p.getYRot(), 0f);
+                        p.level().addFreshEntity(h);
+                        return 1;
+                    }))
+                    .then(net.minecraft.commands.Commands.literal("gunship").executes(ctx -> {
+                        var p = ctx.getSource().getPlayerOrException();
+                        var at = p.position().add(net.minecraft.world.phys.Vec3.directionFromRotation(0, p.getYRot()).scale(20)).add(0, 15, 0);
+                        var h = ethan.warmachines.entity.Helicopter.spawnGunship((net.minecraft.server.level.ServerLevel) p.level(), at, p.getYRot(), false, null);
+                        if (h == null) return 0;
+                        h.setMode(ethan.warmachines.entity.Helicopter.Mode.HOVER);
+                        return 1;
+                    })));
+            dispatcher.register(net.minecraft.commands.Commands.literal("warcaptain")
+                    .requires(net.minecraft.commands.Commands.hasPermission(net.minecraft.commands.Commands.LEVEL_GAMEMASTERS))
+                    .executes(ctx -> ethan.warmachines.entity.Helicopter.callCaptain(ctx.getSource().getPlayerOrException()) != null ? 1 : 0)
+                    .then(net.minecraft.commands.Commands.literal("follow").executes(ctx -> captainOrder(ctx.getSource().getPlayerOrException(), ethan.warmachines.entity.Helicopter.Order.FOLLOW_PLAYER)))
+                    .then(net.minecraft.commands.Commands.literal("attack").executes(ctx -> captainOrder(ctx.getSource().getPlayerOrException(), ethan.warmachines.entity.Helicopter.Order.ATTACK_CITY)))
+                    .then(net.minecraft.commands.Commands.literal("return").executes(ctx -> captainOrder(ctx.getSource().getPlayerOrException(), ethan.warmachines.entity.Helicopter.Order.RETURN_BASE))));
             dispatcher.register(net.minecraft.commands.Commands.literal("warclean").executes(ctx -> {
                 cleanKit(ctx.getSource().getPlayerOrException());
                 return 1;
@@ -273,6 +320,7 @@ public class WarMachines implements ModInitializer {
             out.accept(ModItems.BIG_TANK);
             out.accept(ModItems.CAR);
             out.accept(ModItems.FIGHTER_JET);
+            out.accept(ModItems.HELICOPTER);
             out.accept(ModItems.PILOT_HELMET);
             out.accept(ModItems.FLIGHT_SUIT);
             out.accept(ModItems.FLIGHT_SUIT_LEGS);

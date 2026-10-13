@@ -50,7 +50,7 @@ import java.util.List;
  * check or a shot, never both).
  */
 public class Soldier extends PathfinderMob implements Side.Sided {
-    public enum Kind { RIFLEMAN, GUNNER, PISTOLEER, PILOT }
+    public enum Kind { RIFLEMAN, GUNNER, PISTOLEER, PILOT, PARATROOPER }
     public enum Mode { GUARD, ADVANCE, RETREAT, HOLD }
 
     private static final EntityDataAccessor<Byte> DATA_KIND = SynchedEntityData.defineId(Soldier.class, EntityDataSerializers.BYTE);
@@ -61,7 +61,13 @@ public class Soldier extends PathfinderMob implements Side.Sided {
     private static final EntityDataAccessor<Integer> DATA_SHOTS = SynchedEntityData.defineId(Soldier.class, EntityDataSerializers.INT);
 
     public static final int AIMING = 1, FIRING = 2, RELOADING = 4;
-    public static final int CAMO = 0, BLACK = 1, FACES = 6;
+    public static final int CAMO = 0, BLACK = 1, GOLD = 2, FACES = 6;
+    /** A helicopter door gunner sees and fires this far (SPEC-07); his round flies a little further. */
+    public static final double HELI_RANGE = 120, HELI_SHOT = 130;
+    /** Self-test: when this paratrooper left the helicopter (game time), and when he landed. */
+    public long jumpedAt = -1, landedAt = -1;
+    /** Self-test: paratroopers landed, and how many of them were hurt on the way down. */
+    public static int paraLanded, paraHurt;
     /** How far a soldier's round flies (they fight within 50 blocks; a shorter ray is a cheaper shot). */
     public static final double RANGE = 96;
     public static final double GUARD_RADIUS = 12, GUARD_RANGE = 45, ADVANCE_RANGE = 40, SEAT_RANGE = 50, CLOSE = 15;
@@ -128,7 +134,7 @@ public class Soldier extends PathfinderMob implements Side.Sided {
         if (s == null) return null;
         long seed = Mth.getSeed((int) Math.floor(pos.x), (int) Math.floor(pos.y), (int) Math.floor(pos.z));
         java.util.Random r = new java.util.Random(seed);
-        float blackChance = switch (kind) { case RIFLEMAN -> 0.3f; case GUNNER -> 0.65f; case PISTOLEER -> 0.4f; case PILOT -> 0f; };
+        float blackChance = switch (kind) { case RIFLEMAN -> 0.3f; case GUNNER -> 0.65f; case PISTOLEER -> 0.4f; case PILOT -> 0f; case PARATROOPER -> 0f; };
         int v = variant >= 0 ? variant : (r.nextFloat() < blackChance ? BLACK : CAMO);
         float yaw = level.getRandom().nextFloat() * 360f;
         s.snapTo(pos.x, pos.y, pos.z, yaw, 0f);
@@ -147,6 +153,11 @@ public class Soldier extends PathfinderMob implements Side.Sided {
         entityData.set(DATA_FACE, (byte) Mth.clamp(face, 0, FACES - 1));
         dress();
         inMag = gun().magazine;
+        if (kind == Kind.PILOT) {   // a pilot: no gun, 30 HP (SPEC-07)
+            var hp = getAttribute(Attributes.MAX_HEALTH);
+            if (hp != null) hp.setBaseValue(30.0);
+            setHealth(30f);
+        }
     }
 
     public Kind kind() { return Kind.values()[Mth.clamp(entityData.get(DATA_KIND), 0, Kind.values().length - 1)]; }
@@ -175,7 +186,7 @@ public class Soldier extends PathfinderMob implements Side.Sided {
     public Entity target() { return target; }
 
     public GunItem gun() {
-        return switch (kind()) { case RIFLEMAN -> ModItems.AK; case GUNNER -> ModItems.MACHINE_GUN; default -> ModItems.PISTOL; };
+        return switch (kind()) { case RIFLEMAN, PARATROOPER -> ModItems.AK; case GUNNER -> ModItems.MACHINE_GUN; default -> ModItems.PISTOL; };
     }
 
     /** The gear: combat helmet for riflemen (the officer a beret and the gunner a bandana, drawn by the gear layer), vest, pants, boots, in the
@@ -188,13 +199,23 @@ public class Soldier extends PathfinderMob implements Side.Sided {
             gear(EquipmentSlot.CHEST, ModItems.FLIGHT_SUIT);
             gear(EquipmentSlot.LEGS, ModItems.FLIGHT_SUIT_LEGS);
             gear(EquipmentSlot.FEET, ModItems.FLIGHT_BOOTS);
+        } else if (k == Kind.PARATROOPER) {   // combat helmet and boots; the jump suit and harness are the skin and the gear layer
+            gear(EquipmentSlot.HEAD, ModItems.COMBAT_HELMET);
+            gear(EquipmentSlot.CHEST, null);
+            gear(EquipmentSlot.LEGS, null);
+            gear(EquipmentSlot.FEET, ModItems.COMBAT_BOOTS);
         } else {
             gear(EquipmentSlot.HEAD, k != Kind.RIFLEMAN ? null : black ? ModItems.BLACK_COMBAT_HELMET : ModItems.COMBAT_HELMET);
             gear(EquipmentSlot.CHEST, black ? ModItems.BLACK_TACTICAL_VEST : ModItems.TACTICAL_VEST);
             gear(EquipmentSlot.LEGS, black ? ModItems.BLACK_COMBAT_PANTS : ModItems.COMBAT_PANTS);
             gear(EquipmentSlot.FEET, black ? ModItems.BLACK_COMBAT_BOOTS : ModItems.COMBAT_BOOTS);
         }
-        setItemSlot(EquipmentSlot.MAINHAND, new ItemStack(gun()));
+        setItemSlot(EquipmentSlot.MAINHAND, k == Kind.PILOT ? ItemStack.EMPTY : new ItemStack(gun()));
+    }
+
+    /** A helicopter door gunner: the combat helmet (the headset over it is drawn while he sits at the gun). */
+    public void aircrewHelmet() {
+        gear(EquipmentSlot.HEAD, variant() == BLACK ? ModItems.BLACK_COMBAT_HELMET : ModItems.COMBAT_HELMET);
     }
 
     private void gear(EquipmentSlot slot, net.minecraft.world.item.Item it) {
@@ -224,7 +245,12 @@ public class Soldier extends PathfinderMob implements Side.Sided {
     public boolean hurtServer(ServerLevel level, DamageSource source, float amount) {
         if (Side.of(source.getEntity()) == Side.Team.MILITARY) return false;
         if (source.getEntity() != source.getDirectEntity() && Side.of(source.getDirectEntity()) == Side.Team.MILITARY) return false;
-        return super.hurtServer(level, source, amount);
+        // helicopter crew: safe while the helicopter is at 25% health or more (SPEC-07)
+        if (getVehicle() instanceof Helicopter h && h.shields(this, source)) return false;
+        if (getVehicle() instanceof Parachute && source.is(net.minecraft.tags.DamageTypeTags.IS_FALL)) return false;
+        boolean hurt = super.hurtServer(level, source, amount);
+        if (hurt && kind() == Kind.PARATROOPER && jumpedAt >= 0 && landedAt < 0) paraHurt++;
+        return hurt;
     }
 
     /** Falls with the normal death animation and drops nothing; the helmet pops off in a small puff. */
@@ -259,7 +285,7 @@ public class Soldier extends PathfinderMob implements Side.Sided {
     protected void readAdditionalSaveData(ValueInput in) {
         super.readAdditionalSaveData(in);
         entityData.set(DATA_KIND, (byte) Mth.clamp(in.getIntOr("SoldierKind", 0), 0, Kind.values().length - 1));
-        entityData.set(DATA_VARIANT, (byte) Mth.clamp(in.getIntOr("SoldierVariant", 0), 0, 1));
+        entityData.set(DATA_VARIANT, (byte) Mth.clamp(in.getIntOr("SoldierVariant", 0), 0, 2));
         entityData.set(DATA_FACE, (byte) Mth.clamp(in.getIntOr("SoldierFace", 0), 0, FACES - 1));
         entityData.set(DATA_MODE, (byte) Mth.clamp(in.getIntOr("SoldierMode", 0), 0, Mode.values().length - 1));
         holdYaw = in.getFloatOr("SoldierHoldYaw", getYRot());
@@ -338,9 +364,15 @@ public class Soldier extends PathfinderMob implements Side.Sided {
             reloadDoneCount++;
             level.playSound(null, getX(), getY(), getZ(), SoundEvents.CROSSBOW_LOADING_END, SoundSource.HOSTILE, 0.7f, 1.2f);
         }
-        boolean seated = getVehicle() instanceof BigTank;
-        double range = seated ? SEAT_RANGE : mode() == Mode.ADVANCE ? ADVANCE_RANGE : GUARD_RANGE;
+        Entity veh = getVehicle();
+        boolean heli = veh instanceof Helicopter;
+        boolean seated = veh instanceof BigTank || heli || veh instanceof Parachute;
+        if (kind() == Kind.PARATROOPER && veh == null && jumpedAt >= 0 && landedAt < 0) freeFall(level, now);
+        double range = heli ? HELI_RANGE : seated ? SEAT_RANGE : mode() == Mode.ADVANCE ? ADVANCE_RANGE : GUARD_RANGE;
         boolean mayFight = War.active() || hitByCityRecently(now);
+        // in a helicopter only a door gunner fights (the pilot flies, the cabin waits for the jump); a pilot never fires; nor does anyone under a canopy
+        if (kind() == Kind.PILOT || veh instanceof Parachute || heli && !(kind() == Kind.GUNNER && ((Helicopter) veh).isGunSeat(this))) mayFight = false;
+        if (veh == null && jumpedAt >= 0 && landedAt < 0 && !onGround()) mayFight = false;
         if (mode() == Mode.RETREAT && !hitByCityRecently(now)) mayFight = false;
         // the target: searched every 10 ticks (staggered), sight checked one candidate a tick, the target itself every 5
         if (!mayFight) { target = null; candidates.clear(); }
@@ -414,6 +446,10 @@ public class Soldier extends PathfinderMob implements Side.Sided {
             Vec3 w = bt.crewFire(this, e.getBoundingBox().getCenter());
             if (w == null) return false;   // not out of my side's windows
             from = w;
+        } else if (getVehicle() instanceof Helicopter h) {
+            Vec3 w = h.doorGunFire(this, e.getBoundingBox().getCenter(), false);
+            if (w == null) return false;   // not in my door's half
+            from = w;
         }
         Vec3 to = new Vec3(e.getX(), e.getY() + e.getBbHeight() * 0.6, e.getZ());
         var hit = level().clip(new net.minecraft.world.level.ClipContext(from, to, net.minecraft.world.level.ClipContext.Block.COLLIDER,
@@ -440,20 +476,26 @@ public class Soldier extends PathfinderMob implements Side.Sided {
         if (burstLeft <= 0) {
             if (now < pauseUntil) return;
             var r = getRandom();
-            burstLeft = switch (kind()) { case RIFLEMAN -> 3 + r.nextInt(3); case GUNNER -> 10 + r.nextInt(11); default -> 1; };
+            burstLeft = switch (kind()) { case RIFLEMAN, PARATROOPER -> 3 + r.nextInt(3); case GUNNER -> 10 + r.nextInt(11); default -> 1; };
             double err = Math.sqrt(distanceToSqr(target)) * 0.035;   // this burst's aiming error, about 2 degrees
             burstError = new Vec3((r.nextDouble() - 0.5) * 2 * err, (r.nextDouble() - 0.5) * err, (r.nextDouble() - 0.5) * 2 * err);
         }
         Vec3 from = getEyePosition().add(0, -0.25, 0);
+        double range = Math.min(gun.range, RANGE);
         if (seated && getVehicle() instanceof BigTank bt) {
             Vec3 w = bt.crewFire(this, aimAt);
             if (w == null) return;
             from = w;
+        } else if (seated && getVehicle() instanceof Helicopter h) {
+            Vec3 w = h.doorGunFire(this, aimAt, true);
+            if (w == null) return;
+            from = w;
+            range = HELI_SHOT;
         }
         Vec3 dir = aimAt.subtract(from).normalize();
         raysThisTick++;
         long t0 = System.nanoTime();
-        Shooting.shoot(this, from, dir, Math.min(gun.range, RANGE), gun.spreadDeg + ModItems.SOLDIER_EXTRA_SPREAD, gun.damage * ModItems.SOLDIER_DAMAGE,
+        Shooting.shoot(this, from, dir, range, gun.spreadDeg + ModItems.SOLDIER_EXTRA_SPREAD, gun.damage * ModItems.SOLDIER_DAMAGE,
                 Math.max(0f, gun.blastPower), gun.sound, gun.pitch, 1.1f, gun.flash);   // never the pistol's block breaking: see PROGRESS.md
         long t1 = System.nanoTime();
         brass(level, from, dir);
@@ -468,7 +510,7 @@ public class Soldier extends PathfinderMob implements Side.Sided {
         nextShotAt = now + (kind() == Kind.PISTOLEER || kind() == Kind.PILOT ? 15 : gun.cooldownTicks);
         if (burstLeft <= 0) {
             var r = getRandom();
-            pauseUntil = now + switch (kind()) { case RIFLEMAN -> 20 + r.nextInt(21); case GUNNER -> 20; default -> 15; };
+            pauseUntil = now + switch (kind()) { case RIFLEMAN, PARATROOPER -> 20 + r.nextInt(21); case GUNNER -> 20; default -> 15; };
         }
         if (inMag <= 0) startReload(level, now, gun);
     }
@@ -487,6 +529,41 @@ public class Soldier extends PathfinderMob implements Side.Sided {
         reloadCount++;
         burstLeft = 0;
         level.playSound(null, getX(), getY(), getZ(), SoundEvents.CROSSBOW_LOADING_MIDDLE, SoundSource.HOSTILE, 0.7f, 1.1f);
+    }
+
+    /**
+     * A paratrooper out of the door: falls (no fall damage), and 40 blocks above the ground his parachute opens; he then
+     * comes down at 0.15 a tick steering for his drop point (Parachute), and on landing advances on the nearest city unit.
+     */
+    private void freeFall(ServerLevel level, long now) {
+        freeFallCalls++;
+        if ((onGround() && now - jumpedAt > 2) || isInWater()) { lastFreeFall = "landed without a canopy at y " + (int) getY() + " after " + (now - jumpedAt) + " ticks"; landed(level, now); return; }
+        int gy = level.getHeight(net.minecraft.world.level.levelgen.Heightmap.Types.MOTION_BLOCKING, getBlockX(), getBlockZ());
+        if (getY() - gy <= 40 || now - jumpedAt > 200) {
+            var p = Parachute.open(level, this, advanceTarget);
+            if (p == null) lastFreeFall = "the canopy did not open at y " + (int) getY() + " (ground " + gy + ")";
+        }
+    }
+
+    /** Self-test: free-fall ticks seen, and the last thing that went wrong in one. */
+    public static int freeFallCalls;
+    public static String lastFreeFall = "";
+
+    /** Down: his canopy is collapsing; he marches on the nearest city unit within 150 blocks (else on his drop point). */
+    public void landed(ServerLevel level, long now) {
+        if (landedAt >= 0) return;
+        landedAt = now;
+        paraLanded++;
+        resetFallDistance();
+        home = blockPosition();
+        Entity best = null;
+        double bd = 150 * 150;
+        for (Entity e : level.getEntities(this, getBoundingBox().inflate(150, 64, 150), e -> e.isAlive() && Side.of(e) == Side.Team.CITY
+                && !(e instanceof net.minecraft.world.entity.npc.villager.AbstractVillager))) {
+            double d = distanceToSqr(e);
+            if (d < bd) { bd = d; best = e; }
+        }
+        advance(best != null ? best.position() : advanceTarget != null ? advanceTarget : position());
     }
 
     /** Walking by order. */

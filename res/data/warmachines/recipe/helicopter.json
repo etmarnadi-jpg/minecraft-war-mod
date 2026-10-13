@@ -1,0 +1,19 @@
+{
+ "type": "minecraft:crafting_shapeless",
+ "category": "equipment",
+ "ingredients": [
+  "minecraft:iron_block",
+  "minecraft:iron_block",
+  "minecraft:iron_block",
+  "minecraft:iron_block",
+  "minecraft:glass_pane",
+  "minecraft:redstone_block",
+  "minecraft:blaze_rod",
+  "minecraft:phantom_membrane",
+  "minecraft:phantom_membrane"
+ ],
+ "result": {
+  "id": "warmachines:helicopter",
+  "count": 1
+ }
+}

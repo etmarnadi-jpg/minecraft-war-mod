@@ -1,0 +1,183 @@
+package ethan.warmachines.client;
+
+import com.mojang.blaze3d.vertex.PoseStack;
+import com.mojang.math.Axis;
+import ethan.warmachines.PerfStats;
+import ethan.warmachines.entity.Helicopter;
+import ethan.warmachines.entity.Soldier;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.renderer.SubmitNodeCollector;
+import net.minecraft.client.renderer.entity.EntityRenderer;
+import net.minecraft.client.renderer.entity.EntityRendererProvider;
+import net.minecraft.client.renderer.entity.state.EntityRenderState;
+import net.minecraft.client.renderer.rendertype.RenderType;
+import net.minecraft.client.renderer.rendertype.RenderTypes;
+import net.minecraft.client.renderer.state.level.CameraRenderState;
+import net.minecraft.client.renderer.texture.OverlayTexture;
+import net.minecraft.network.chat.Component;
+import net.minecraft.resources.Identifier;
+import net.minecraft.util.Mth;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.phys.AABB;
+
+/**
+ * Draws the helicopter from {@link HeliMesh} (built once): the olive (or the Captain's black and gold) body, the dark
+ * inside, the glass bubble, the 4-blade main rotor and the tail rotor turning (with a see-through blur disc at speed;
+ * beyond 64 blocks only the discs), and the six-barrel machine guns on the pintles that no soldier holds (a soldier
+ * gunner's gun is drawn in his hands by {@link SoldierGunLayer}, on the same pintle).
+ */
+public class HeliRenderer extends EntityRenderer<Helicopter, HeliRenderer.State> {
+    public static final Identifier TEXTURE = Identifier.fromNamespaceAndPath("warmachines", "textures/entity/heli.png");
+    public static final Identifier TEXTURE_CAPTAIN = Identifier.fromNamespaceAndPath("warmachines", "textures/entity/heli_captain.png");
+    private final RenderType solid = RenderTypes.entityCutout(TEXTURE), solidC = RenderTypes.entityCutout(TEXTURE_CAPTAIN);
+    private final RenderType glass = RenderTypes.entityTranslucent(TEXTURE), blur = RenderTypes.entityTranslucent(TEXTURE),
+            blurC = RenderTypes.entityTranslucent(TEXTURE_CAPTAIN);
+    /** Disc only (no blades) beyond this distance. */
+    public static final double DISC_ONLY = 64;
+    /** Self-test: frames drawn, and the last frame's choice (true = discs only). */
+    public static int drawn;
+    public static boolean lastFar;
+
+    public static class State extends EntityRenderState {
+        public float yaw, pitchUp, roll, rotorAngle, tailAngle, rotor;
+        public boolean captain, far;
+        public int overlay = OverlayTexture.NO_OVERLAY;
+        /** Per gun seat (index = seat): draw the gun here (no soldier holds it), its yaw from the nose (degrees, + right), pitch down, firing. */
+        public final boolean[] gun = new boolean[10], firing = new boolean[10];
+        public final float[] gunYaw = new float[10], gunPitch = new float[10];
+        public final double[][] pivot = new double[10][];
+    }
+
+    public HeliRenderer(EntityRendererProvider.Context ctx) {
+        super(ctx);
+        this.shadowRadius = 2.6f;
+        this.shadowStrength = 0.6f;
+    }
+
+    @Override
+    public State createRenderState() { return new State(); }
+
+    @Override
+    protected AABB getBoundingBoxForCulling(Helicopter e, float partial) {
+        return e.getBoundingBox().inflate(7.5, 3.0, 7.5);
+    }
+
+    @Override
+    protected Component getNameTag(Helicopter e) { return null; }
+
+    @Override
+    public void extractRenderState(Helicopter e, State s, float partial) {
+        super.extractRenderState(e, s, partial);
+        s.yaw = Mth.rotLerp(partial, e.yRotO, e.getYRot());
+        s.pitchUp = -Mth.lerp(partial, e.xRotO, e.getXRot());
+        s.roll = Mth.lerp(partial, e.rollO, e.roll);
+        s.rotorAngle = Mth.lerp(partial, e.rotorAngleO, e.rotorAngle);
+        s.tailAngle = Mth.lerp(partial, e.tailAngleO, e.tailAngle);
+        s.rotor = e.rotorShown();
+        s.captain = e.isCaptain();
+        s.overlay = OverlayTexture.pack(0f, e.hurtTime > 0 && e.deathTime == 0);
+        s.far = s.distanceToCameraSq > DISC_ONLY * DISC_ONLY;
+        int fire = e.firingShown();
+        java.util.Arrays.fill(s.gun, false);
+        for (int seat = 1; seat < 10; seat++) {
+            if (!e.isGunSeat(seat)) continue;
+            Entity o = e.occupant(seat);
+            if (o instanceof Soldier so && so.kind() == Soldier.Kind.GUNNER) continue;   // he holds it
+            s.gun[seat] = true;
+            s.pivot[seat] = e.gunPivot(seat);
+            s.gunYaw[seat] = Mth.wrapDegrees(e.drawGunYaw(seat, partial) - s.yaw);
+            s.gunPitch[seat] = e.drawGunPitch(seat, partial);
+            s.firing[seat] = (fire & (1 << seat)) != 0;
+        }
+    }
+
+    @Override
+    public void submit(State s, PoseStack pose, SubmitNodeCollector out, CameraRenderState camera) {
+        long t0 = System.nanoTime();
+        final int light = s.lightCoords, overlay = s.overlay;
+        RenderType body = s.captain ? solidC : solid, disc = s.captain ? blurC : blur;
+        pose.pushPose();
+        pose.rotateDegrees(Axis.YP, 180f - s.yaw);
+        float pv = (float) Helicopter.PIVOT_Y;
+        pose.translate(0f, pv, 0f);
+        pose.rotateDegrees(Axis.XP, s.pitchUp);
+        pose.rotateDegrees(Axis.ZP, -s.roll);
+        pose.translate(0f, -pv, 0f);
+
+        final JetMesh.Part hull = s.captain ? HeliMesh.BODY_CAPTAIN : HeliMesh.BODY, inside = s.captain ? HeliMesh.INSIDE_CAPTAIN : HeliMesh.INSIDE;
+        out.submitCustomGeometry(pose, body, (p, vc) -> JetRenderer.draw(hull, p, vc, light, overlay));
+        out.submitCustomGeometry(pose, body, (p, vc) -> JetRenderer.draw(inside, p, vc, light, overlay));
+        out.submitCustomGeometry(pose, glass, (p, vc) -> SoldierGunLayer.drawTinted(HeliMesh.GLASS_PART, p, vc, light, overlay, 0x8CFFFFFF));
+
+        // the main rotor: the blades turning (not beyond 64 blocks at speed), and the blur disc as it speeds up
+        boolean spinning = s.rotor > 0.3f;
+        int discA = (int) (Mth.clamp((s.rotor - 0.35f) / 0.65f, 0f, 1f) * (s.far ? 120 : 70));
+        pose.pushPose();
+        pose.translate(0f, HeliMesh.ROTOR_Y, HeliMesh.MAST_Z);
+        if (!(s.far && spinning)) {
+            pose.pushPose();
+            pose.rotate(Axis.YP, -s.rotorAngle);
+            out.submitCustomGeometry(pose, body, (p, vc) -> JetRenderer.draw(HeliMesh.ROTOR, p, vc, light, overlay));
+            pose.popPose();
+        }
+        if (discA > 0) {
+            pose.pushPose();
+            pose.translate(0f, -0.02f, 0f);
+            pose.scale(HeliMesh.ROTOR_R + 0.05f, 1f, HeliMesh.ROTOR_R + 0.05f);
+            final int a = discA;
+            out.submitCustomGeometry(pose, disc, (p, vc) -> SoldierGunLayer.drawTinted(HeliMesh.DISC_PART, p, vc, light, overlay, a << 24 | 0x404440));
+            pose.popPose();
+        }
+        pose.popPose();
+        // the tail rotor (turns about x, on the left of the fin)
+        pose.pushPose();
+        pose.translate(HeliMesh.TAIL_HUB[0], HeliMesh.TAIL_HUB[1], HeliMesh.TAIL_HUB[2]);
+        if (!(s.far && spinning)) {
+            pose.pushPose();
+            pose.rotate(Axis.XP, s.tailAngle);
+            out.submitCustomGeometry(pose, body, (p, vc) -> JetRenderer.draw(HeliMesh.TAIL_ROTOR, p, vc, light, overlay));
+            pose.popPose();
+        }
+        if (discA > 0) {
+            pose.pushPose();
+            pose.rotate(Axis.ZP, (float) (Math.PI / 2));
+            pose.scale(HeliMesh.TAIL_R + 0.03f, 1f, HeliMesh.TAIL_R + 0.03f);
+            final int a = discA;
+            out.submitCustomGeometry(pose, disc, (p, vc) -> SoldierGunLayer.drawTinted(HeliMesh.DISC_PART, p, vc, light, overlay, a << 24 | 0x404440));
+            pose.popPose();
+        }
+        pose.popPose();
+
+        // the pintle guns nobody holds (empty seats and the player's: his aims where he looks)
+        if (!s.far) {
+            for (int seat = 1; seat < 10; seat++) {
+                if (!s.gun[seat] || s.pivot[seat] == null) continue;
+                double[] pv3 = s.pivot[seat];
+                pose.pushPose();
+                pose.translate((float) pv3[0], (float) pv3[1], (float) pv3[2]);
+                pose.rotateDegrees(Axis.YP, -s.gunYaw[seat]);
+                pose.rotateDegrees(Axis.XP, -s.gunPitch[seat]);
+                pose.translate(0f, GUN_UP, GUN_BACK);
+                pose.scale(GunMesh.SOLDIER_MG_SCALE, GunMesh.SOLDIER_MG_SCALE, GunMesh.SOLDIER_MG_SCALE);
+                boolean f = s.firing[seat];
+                float spin = f ? s.ageInTicks * Soldier.SPIN_FULL : 0f;
+                SoldierGunLayer.drawGun(pose, out, SoldierGunLayer.MG, spin, f ? 1f : 0f, f && ((int) (System.nanoTime() / 33_000_000L) & 1) == 0 ? 0.9f : 0f, light);
+                pose.popPose();
+            }
+        }
+        pose.popPose();
+        super.submit(s, pose, out, camera);
+        drawn++;
+        lastFar = s.far;
+        PerfStats.CLIENT.add("heli-render", t0);
+    }
+
+    /** From the pintle top to the gun's origin (its rear handle), in the gun's turned frame (blocks): up and back. */
+    public static final float GUN_UP = (0.19f + 0.08f) * GunMesh.SOLDIER_MG_SCALE, GUN_BACK = 0.10f * GunMesh.SOLDIER_MG_SCALE;
+
+    /** Builds the mesh at start-up (not on the first frame a helicopter is seen). */
+    public static void warmUp() {
+        int t = HeliMesh.triangles() + ParachuteMesh.triangles();
+        System.out.println("[warmachines] helicopter and parachute meshes: " + t + " triangles");
+    }
+}

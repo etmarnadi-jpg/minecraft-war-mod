@@ -29,4 +29,6 @@ public class SoldierRenderState extends HumanoidRenderState {
     public float gunScaleZ = 1f;
     /** Which way each elbow bends (model space; made square to the shoulder-to-fist line). */
     public final float[] poleR = {-0.6f, 1f, 0.2f}, poleL = {0.6f, 1f, 0.2f};
+    /** War phase 7: at a helicopter's door gun, flying one, aircrew (the headset), under a parachute; no gun to draw. */
+    public boolean doorGunner, heliPilot, aircrew, chute, noGun;
 }

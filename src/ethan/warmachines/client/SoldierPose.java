@@ -162,6 +162,54 @@ public final class SoldierPose {
         p.headPitch = 25f;
     }
 
+    /** How far behind his pintle a door gunner sits (blocks; Helicopter.GUNNER_BACK) and the pintle's height above his feet. */
+    static final float DOOR_BACK = (float) ethan.warmachines.entity.Helicopter.GUNNER_BACK,
+            DOOR_UP = (float) (ethan.warmachines.entity.Helicopter.DOOR_GUN[0][1] - ethan.warmachines.entity.Helicopter.FEET_Y);
+
+    /**
+     * At a helicopter's door gun, seated: the gun turns on its pintle in front of him (the pintle fixed, the gun pitched
+     * about it), the right fist on the rear carry handle and the left on the front T handle. Reloading: the left hand
+     * down on the ammo box.
+     */
+    static void doorGun(P p, float pitch, boolean reload) {
+        p.stance = 0f;
+        p.lean = -5f;
+        fwd(p.f, 0, Mth.clamp(pitch, -25f, 70f));
+        down(p.u, p.f, 0, 1, 0);
+        float[] pivot = {0, (1.5f - DOOR_UP) * 16f, -DOOR_BACK * 16f};
+        float up = HeliRenderer.GUN_UP * 16f, back = HeliRenderer.GUN_BACK * 16f;
+        for (int i = 0; i < 3; i++) p.o[i] = pivot[i] - p.u[i] * up - p.f[i] * back;
+        at(p.hr, p.o, p, 0f, -1.0f);
+        at(p.hl, p.o, p, MG_FRONT, -1.0f);
+        if (reload) {
+            float[] gx = {p.u[1] * p.f[2] - p.u[2] * p.f[1], p.u[2] * p.f[0] - p.u[0] * p.f[2], p.u[0] * p.f[1] - p.u[1] * p.f[0]};
+            for (int i = 0; i < 3; i++) p.hl[i] = p.o[i] + gx[i] * 2.4f + p.u[i] * 1.6f - p.f[i] * 0.7f;
+        }
+        p.headPitch = Mth.clamp(pitch, -25f, 70f) * 0.3f;
+    }
+
+    /** Flying the helicopter: the right fist on the cyclic between the knees, the left on the collective by the seat. */
+    static void heliPilot(P p) {
+        p.stance = 0f;
+        set(p.f, 0, 0, -1);
+        set(p.u, 0, 1, 0);
+        set(p.hr, -1.0f, 10.0f, -4.0f);
+        set(p.hl, 6.5f, 10.5f, -2.0f);
+        set(p.o, 0, 0, 0);
+        p.headPitch = 6f;
+    }
+
+    /** Under the canopy: both fists up on the risers above the shoulders, looking down at the ground. */
+    static void chute(P p) {
+        p.stance = 0f;
+        set(p.f, 0, 0, -1);
+        set(p.u, 0, 1, 0);
+        set(p.hr, -3.4f, -6.6f, 0.6f);
+        set(p.hl, 3.4f, -6.6f, 0.6f);
+        set(p.o, 0, 0, 0);
+        p.headPitch = 25f;
+    }
+
     private static void lerp(P a, P b, float t) {
         a.stance += (b.stance - a.stance) * t;
         a.lean += (b.lean - a.lean) * t;
@@ -187,8 +235,29 @@ public final class SoldierPose {
         float bob = Mth.cos(s.walkAnimationPos * 0.6662f * 2f) * 0.35f * Math.min(1f, s.walkAnimationSpeed);
         P base = new P(), aim = new P(), rel = new P();
         float scale;
+        s.noGun = false;
+        if (s.chute || s.heliPilot || s.kind == Soldier.Kind.PILOT) {
+            // no gun: the pilot never carries one (SPEC-07); a paratrooper's rifle is slung while he hangs under the canopy
+            if (!s.chute && !s.heliPilot) { s.posed = false; s.noGun = true; return; }
+            if (s.chute) chute(base); else heliPilot(base);
+            s.posed = true;
+            s.noGun = true;
+            s.stance = base.stance; s.lean = base.lean; s.headPitch = base.headPitch; s.headRoll = 0f; s.leftFree = false;
+            System.arraycopy(base.hr, 0, s.handR, 0, 3);
+            System.arraycopy(base.hl, 0, s.handL, 0, 3);
+            set(s.poleR, -0.6f, 1f, 0.2f);
+            set(s.poleL, 0.6f, 1f, 0.2f);
+            return;
+        }
         switch (s.kind) {
             case GUNNER -> {
+                if (s.doorGunner) {
+                    doorGun(base, pitch, false);
+                    doorGun(aim, pitch, false);
+                    doorGun(rel, pitch, true);
+                    scale = GunMesh.SOLDIER_MG_SCALE;
+                    break;
+                }
                 mg(base, pitch, false, bob);
                 mg(aim, pitch, true, bob * 0.5f);
                 mgReload(rel);
@@ -242,6 +311,7 @@ public final class SoldierPose {
         boolean mgHold = s.kind == Soldier.Kind.GUNNER && s.reload < 0.5f;
         set(s.poleR, -0.6f, mgHold ? 0f : 1f, mgHold ? 0.8f : 0.2f);
         set(s.poleL, mgHold ? 0.7f : 0.6f, mgHold ? -0.3f : 1f, mgHold ? -0.6f : 0.2f);
+        if (s.doorGunner) { set(s.poleR, -0.8f, 1f, 0.3f); set(s.poleL, 0.8f, 1f, 0.3f); }
         rotation(s, p.f, p.u);
     }
 

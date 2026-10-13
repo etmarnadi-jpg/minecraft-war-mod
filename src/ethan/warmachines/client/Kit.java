@@ -22,4 +22,7 @@ public final class Kit {
     static final float[] NVG = p(0, 1), LENS = p(1, 1), BRASS = p(2, 1), GUNMETAL = p(3, 1), WOOD = p(4, 1), PARK = p(5, 1),
             STEEL = p(6, 1), MAG = p(7, 1), AMMOBOX = p(8, 1), BELT = p(9, 1), GRIP = p(10, 1), LEATHER = p(11, 1), FLAG = p(12, 1),
             TAPE = p(13, 1), FLASH = p(14, 1), SKIN = p(15, 1);
+    // row 2 (war phase 7): aircrew and parachutes (the same in both pictures)
+    static final float[] HEADSET = p(0, 2), CANOPY_W = p(1, 2), CANOPY_O = p(2, 2), CORD = p(3, 2), HARNESS = p(4, 2),
+            CHUTE_PACK = p(5, 2), MIC = p(6, 2), JUMP = p(7, 2);
 }

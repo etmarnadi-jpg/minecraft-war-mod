@@ -55,6 +55,18 @@ public class WarMachinesClient implements ClientModInitializer {
         EntityRendererRegistry.register(ModEntities.SOLDIER, SoldierRenderer::new);
         GunItemRenderer.register();
         SoldierRenderer.warmUp();
+        // the helicopters and parachutes (war spec 07): meshes built now, not on the first frame one is seen
+        EntityRendererRegistry.register(ModEntities.HELICOPTER, HeliRenderer::new);
+        EntityRendererRegistry.register(ModEntities.PARACHUTE, ParachuteRenderer::new);
+        HeliRenderer.warmUp();
+        // the helicopter's crew sit inside its box: their crosshair passes through it
+        ethan.warmachines.entity.Helicopter.hideFromLocalPick = h -> {
+            var mc = Minecraft.getInstance();
+            return mc.player != null && h.hasPassenger(mc.player);
+        };
+        net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry.attachElementAfter(
+                net.fabricmc.fabric.api.client.rendering.v1.hud.VanillaHudElements.HOTBAR,
+                Identifier.fromNamespaceAndPath("warmachines", "heli"), WarMachinesClient::drawHeli);
         // the city's defenders, cannon and catapult (war spec 06)
         EntityRendererRegistry.register(ModEntities.DEFENDER, DefenderRenderer::new);
         EntityRendererRegistry.register(ModEntities.VILLAGE_CANNON, SiegeRenderer::new);
@@ -83,10 +95,18 @@ public class WarMachinesClient implements ClientModInitializer {
         Minecraft mc = Minecraft.getInstance();
         AmmoPayload a = ammo;
         if (mc.player == null || a.item().isEmpty()) return;
-        // only while that gun is really in the hand (the server's note can be a tick behind)
-        var heldId = net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(mc.player.getMainHandItem().getItem());
-        if (!heldId.toString().equals(a.item())) return;
-        String name = mc.player.getMainHandItem().getHoverName().getString();
+        String name;
+        var hg = heliGunSeat(mc);
+        if (hg != null) {
+            // at a helicopter's door gun (or the Captain's ramp gun): its belt, whatever is in the hand
+            if (!a.item().equals("warmachines:machine_gun")) return;
+            name = hg.isRampSeat(hg.seatOf(mc.player)) ? "Captain's gun" : "Door gun";
+        } else {
+            // only while that gun is really in the hand (the server's note can be a tick behind)
+            var heldId = net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(mc.player.getMainHandItem().getItem());
+            if (!heldId.toString().equals(a.item())) return;
+            name = mc.player.getMainHandItem().getHoverName().getString();
+        }
         String text = name + " " + a.inMag() + "/" + a.magazine();
         int color = 0xFFFFFFFF;
         if (a.reloading()) { text += "  RELOADING"; color = 0xFFFF9A1E; }
@@ -99,6 +119,49 @@ public class WarMachinesClient implements ClientModInitializer {
         hudText = text;
         hudColor = color;
         hudDrawnAt = System.currentTimeMillis();
+    }
+
+    /** The helicopter whose gun this player is at (a door gun or the Captain's ramp gun), or null. */
+    public static ethan.warmachines.entity.Helicopter heliGunSeat(Minecraft mc) {
+        return mc != null && mc.player != null && mc.player.getVehicle() instanceof ethan.warmachines.entity.Helicopter h
+                && h.isGunSeat(mc.player) ? h : null;
+    }
+
+    /** The helicopter this player is flying (null if none). */
+    public static ethan.warmachines.entity.Helicopter pilotedHeli(Minecraft mc) {
+        return mc != null && mc.player != null && mc.player.getVehicle() instanceof ethan.warmachines.entity.Helicopter h
+                && h.getControllingPassenger() == mc.player ? h : null;
+    }
+
+    /** The helicopter display's last text (self-test), control messages sent, door-gun trigger messages sent. */
+    public static volatile String heliHudText = "";
+    public static int heliControlSent, heliFireSent;
+
+    /** The helicopter's flight display, left of the crosshair: speed, height above the ground, hull strength, warnings. */
+    private static void drawHeli(net.minecraft.client.gui.GuiGraphicsExtractor g, net.minecraft.client.DeltaTracker delta) {
+        Minecraft mc = Minecraft.getInstance();
+        var h = pilotedHeli(mc);
+        if (h == null) return;
+        var font = mc.font;
+        var v = h.getDeltaMovement();
+        int kmh = Math.round((float) v.horizontalDistance() * 72f);
+        int alt = (int) Math.floor(h.heightAboveGround());
+        int vs = Math.round((float) v.y * 20f);
+        float hp = h.getHealth() / h.getMaxHealth();
+        int x = g.guiWidth() / 2 - 150, y = g.guiHeight() / 2 - 30;
+        int green = 0xFF8CFF8C;
+        g.fill(x - 4, y - 4, x + 104, y + 58, 0x70000000);
+        g.text(font, "SPD " + kmh + " km/h", x, y, green, true);
+        g.text(font, "ALT " + alt + " m", x, y + 11, green, true);
+        g.text(font, "V/S " + (vs > 0 ? "+" : "") + vs + " m/s", x, y + 22, vs < -10 && alt < 12 ? 0xFFFF4040 : green, true);
+        g.text(font, "HP", x, y + 33, green, true);
+        int bx = x + 24, bw = 60;
+        g.fill(bx, y + 34, bx + bw, y + 40, 0xFF203020);
+        int hc = hp < ethan.warmachines.entity.Helicopter.CREW_SAFE ? 0xFFFF4040 : hp < 0.5f ? 0xFFFF9A1E : green;
+        g.fill(bx, y + 34, bx + Math.round(bw * net.minecraft.util.Mth.clamp(hp, 0f, 1f)), y + 40, hc);
+        String warn = hp < ethan.warmachines.entity.Helicopter.CREW_SAFE ? "DAMAGE" : h.lowOrLanded() ? "SHIFT: OUT" : "";
+        if (!warn.isEmpty()) g.text(font, warn, x, y + 45, warn.equals("DAMAGE") ? 0xFFFF4040 : 0xFFFFE070, true);
+        heliHudText = "SPD " + kmh + " km/h | ALT " + alt + " m | V/S " + vs + " | HP " + Math.round(hp * 100) + "%" + (warn.isEmpty() ? "" : " | " + warn);
     }
 
     /** The jet this player is flying (null if none). */
@@ -122,6 +185,13 @@ public class WarMachinesClient implements ClientModInitializer {
             ClientPlayNetworking.send(new ethan.warmachines.JetControlPayload(jet.throttle, (float) jet.spd, jet.roll, jet.gearWanted(),
                     DoomClient.raw(mc.options.keyUse), impact));
             jetControlSent++;
+        }
+        var heli = pilotedHeli(mc);
+        if (heli != null) {
+            float impact = heli.pendingImpact;
+            heli.pendingImpact = 0f;
+            ClientPlayNetworking.send(new ethan.warmachines.HeliControlPayload(heli.roll, heli.rotor, impact));
+            heliControlSent++;
         }
         ethan.warmachines.PerfStats.CLIENT.endTick();
     }
@@ -198,6 +268,8 @@ public class WarMachinesClient implements ClientModInitializer {
     public static boolean hides(Minecraft mc, KeyMapping k) {
         if (mc == null || mc.options == null) return false;
         if (k == mc.options.keyAttack && drivingTank(mc)) return true;
+        // at a helicopter's gun the use key is its trigger (no using what is in the hand)
+        if (k == mc.options.keyUse && mc.gui.screen() == null && heliGunSeat(mc) != null) return true;
         // flying the jet: the use key is the trigger and F does nothing; the game sees neither
         return (k == mc.options.keyUse || k == mc.options.keyAttack) && mc.gui.screen() == null && pilotedJet(mc) != null;
     }
@@ -209,15 +281,20 @@ public class WarMachinesClient implements ClientModInitializer {
         if (mc.player != null && mc.gui.screen() == null) {
             boolean jump = mc.options.keyJump.isDown();
             if (jump && !jumpWas && mc.player.getVehicle() instanceof ethan.warmachines.entity.Machine
-                    && !(mc.player.getVehicle() instanceof ethan.warmachines.entity.FighterJet))   // in the jet Space is the bomb
+                    && !(mc.player.getVehicle() instanceof ethan.warmachines.entity.FighterJet)   // in the jet Space is the bomb
+                    && !(mc.player.getVehicle() instanceof ethan.warmachines.entity.Helicopter))   // in the helicopter Space climbs (Shift+Space: jump out)
                 ClientPlayNetworking.send(ethan.warmachines.ExitPayload.INSTANCE);   // Space gets you out (Shift too)
             if (jump && !jumpWas && pilotedJet(mc) != null) { ClientPlayNetworking.send(ethan.warmachines.JetBombPayload.INSTANCE); jetBombSent++; }
             jumpWas = jump;
         }
+        // the helicopter pilot: Space climbs, left Ctrl comes down (read here, before the helicopter moves this tick)
+        boolean flying = mc.gui.screen() == null && pilotedHeli(mc) != null;
+        ethan.warmachines.entity.Helicopter.clientClimb = flying && mc.options.keyJump.isDown();
+        ethan.warmachines.entity.Helicopter.clientDescend = flying && mc.options.keySprint.isDown();
         if (reloadKey != null) {
             boolean pressed = false;
             while (reloadKey.consumeClick()) pressed = true;
-            if (pressed && mc.player != null && mc.gui.screen() == null && mc.player.getMainHandItem().getItem() instanceof GunItem)
+            if (pressed && mc.player != null && mc.gui.screen() == null && (mc.player.getMainHandItem().getItem() instanceof GunItem || heliGunSeat(mc) != null))
                 ClientPlayNetworking.send(ReloadPayload.INSTANCE);
         }
         // F while driving a tank: rockets. The game itself never sees F then (no hitting, no mining from the tank).
@@ -231,6 +308,12 @@ public class WarMachinesClient implements ClientModInitializer {
             while (mc.options.keyAttack.consumeClick()) { /* eaten */ }
             if (DoomClient.raw(mc.options.keyUse)) { ClientPlayNetworking.send(FirePayload.INSTANCE); jetFireSent++; }
             if (DoomClient.raw(mc.options.keyAttack)) { ClientPlayNetworking.send(ethan.warmachines.AltFirePayload.INSTANCE); jetMissileSent++; }
+            return;
+        }
+        // a helicopter's door gun (or the Captain's ramp gun): the use key fires it, whatever is in the hand
+        if (mc.gui.screen() == null && heliGunSeat(mc) != null) {
+            while (mc.options.keyUse.consumeClick()) { /* eaten */ }
+            if (DoomClient.raw(mc.options.keyUse)) { ClientPlayNetworking.send(FirePayload.INSTANCE); heliFireSent++; }
             return;
         }
         if (mc.player == null || mc.gui.screen() != null || !mc.options.keyUse.isDown()) return;

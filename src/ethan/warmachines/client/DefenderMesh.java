@@ -68,7 +68,7 @@ public final class DefenderMesh {
     }
 
     /** A band round a rounded-box outline (exponent n) at heights y0..y1, half sizes hx hz. */
-    private static void band(JetMesh.B b, float[] c, float hx, float hz, float n, float y0, float y1, float grow, float[] uv) {
+    static void band(JetMesh.B b, float[] c, float hx, float hz, float n, float y0, float y1, float grow, float[] uv) {
         int m = 36;
         float[][][] rings = new float[2][m][];
         for (int j = 0; j < m; j++) {

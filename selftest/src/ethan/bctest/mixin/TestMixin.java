@@ -34,6 +34,8 @@ public abstract class TestMixin implements ethan.bctest.Acc {
     private static final boolean ONLY_SOLDIERS = "soldiers".equals(System.getenv("BCTEST_ONLY"));
     /** Debug runs only: BCTEST_ONLY=city runs just the city checks (phase 6). */
     private static final boolean ONLY_CITY = "city".equals(System.getenv("BCTEST_ONLY"));
+    /** Debug runs only: BCTEST_ONLY=heli runs just the helicopter checks (phase 7). */
+    private static final boolean ONLY_HELI = "heli".equals(System.getenv("BCTEST_ONLY"));
 
     private static void log(String s) { System.out.println("[BCTEST] " + s); }
 
@@ -54,7 +56,7 @@ public abstract class TestMixin implements ethan.bctest.Acc {
                 n--;
                 return;
             }
-            if ((ONLY_BIG || ONLY_SOLDIERS || ONLY_CITY) && n >= 40) { if (n == 40) { mc.options.keyShift.setDown(false); log("BCTEST_ONLY=" + System.getenv("BCTEST_ONLY") + ": only those checks run (a quick debug run, not the full suite)"); gTest = 8; vStage = 0; vT = 0; } vehicleTests(mc); return; }
+            if ((ONLY_BIG || ONLY_SOLDIERS || ONLY_CITY || ONLY_HELI) && n >= 40) { if (n == 40) { mc.options.keyShift.setDown(false); log("BCTEST_ONLY=" + System.getenv("BCTEST_ONLY") + ": only those checks run (a quick debug run, not the full suite)"); gTest = 8; vStage = 0; vT = 0; } vehicleTests(mc); return; }
             if (n == 0) {
                 var server = mc.getSingleplayerServer();
                 server.execute(() -> {
@@ -280,7 +282,7 @@ public abstract class TestMixin implements ethan.bctest.Acc {
         if (n == 325) { server.execute(() -> { sp.stopRiding(); veh.discard();
             long c = server.getRecipeManager().getRecipes().stream().filter(r -> r.id().toString().contains("warmachines")).count();
             long rr = server.getRecipeManager().getRecipes().stream().filter(r -> r.id().toString().contains("rocket_launcher")).count();
-            log((c == 10 && rr == 0 ? "PASS" : "FAIL") + " 16 (adapted): all 10 crafting recipes loaded (phase 3 added the fighter jet, phase 4 the big tank), none for the rocket launcher (" + c + ", rocket " + rr + ")"); }); }
+            log((c == 11 && rr == 0 ? "PASS" : "FAIL") + " 16 (adapted): all 11 crafting recipes loaded (phase 3 added the fighter jet, phase 4 the big tank, phase 7 the helicopter), none for the rocket launcher (" + c + ", rocket " + rr + ")"); }); }
         if (n == 335) {
             server.execute(() -> { sp.setPermanentlyInvulnerable(false); sp.getInventory().clearContent(); sp.kill(sp.level()); });
         }
@@ -509,14 +511,16 @@ public abstract class TestMixin implements ethan.bctest.Acc {
             mc.options.keyUse.setDown(true);
         }
         if (n == 531) shot(mc, "ak_fire.png");
-        if (n == 532) {
+        if (n >= 529 && n <= 533) {
+            // looked for on 5 ticks while the trigger is held (the light lasts 3 ticks after each shot; full run 1 of phase 7
+            // looked on one tick only and missed it once on a busy start)
+            final boolean last = n == 533;
             server.execute(() -> {
                 var np = server.getPlayerList().getPlayers().get(0);
-                boolean light = false;
                 var eye = np.blockPosition();
                 for (int dx = -3; dx <= 3; dx++) for (int dy = -2; dy <= 3; dy++) for (int dz = -3; dz <= 3; dz++)
-                    if (np.level().getBlockState(eye.offset(dx, dy, dz)).is(net.minecraft.world.level.block.Blocks.LIGHT)) light = true;
-                log((light ? "PASS" : "FAIL") + " 39: the AK lights up the muzzle (light block at the barrel while firing)");
+                    if (np.level().getBlockState(eye.offset(dx, dy, dz)).is(net.minecraft.world.level.block.Blocks.LIGHT)) akLight = true;
+                if (last) log((akLight ? "PASS" : "FAIL") + " 39: the AK lights up the muzzle (light block at the barrel while firing)");
             });
         }
         if (n == 534) mc.options.keyUse.setDown(false);
@@ -1104,7 +1108,7 @@ public abstract class TestMixin implements ethan.bctest.Acc {
                 vb = va.offset(0, 0, 40);
                 log("vehicle arena at " + va + ", crater arena at " + vb);
             });
-            if (vT == 3) { vStage = ONLY_CITY ? CLIMB.length + 7 : ONLY_SOLDIERS ? CLIMB.length + 6 : ONLY_BIG ? CLIMB.length + 5 : 1; vT = 0; }
+            if (vT == 3) { vStage = ONLY_HELI ? CLIMB.length + 8 : ONLY_CITY ? CLIMB.length + 7 : ONLY_SOLDIERS ? CLIMB.length + 6 : ONLY_BIG ? CLIMB.length + 5 : 1; vT = 0; }
             return;
         }
         if (va == null) return;
@@ -1116,7 +1120,8 @@ public abstract class TestMixin implements ethan.bctest.Acc {
         if (vStage == CLIMB.length + 5) { bigTankTests(mc); return; }
         if (vStage == CLIMB.length + 6) { soldierTests(mc); return; }
         if (vStage == CLIMB.length + 7) { cityTests(mc); return; }
-        if (vStage == CLIMB.length + 8) { log("DONE"); n = -2; }
+        if (vStage == CLIMB.length + 8) { heliTests(mc); return; }
+        if (vStage == CLIMB.length + 9) { log("DONE"); n = -2; }
     }
 
     private void nextStage(Minecraft mc) {
@@ -1279,7 +1284,13 @@ public abstract class TestMixin implements ethan.bctest.Acc {
         if (vG1 == null) return;
         // control: on foot, one click of F breaks the glass
         if (vT >= 4 && vT <= 8) aim(mc, c(vG1));
-        if (vT == 6) KeyMapping.click(F);
+        // the click waits (up to 5 s) until this game shows the glass and him beside it: full run 2 of phase 7 clicked
+        // before the busy client had them and missed (the glass was still there)
+        if (vT == 6) {
+            boolean ready = mc.level.getBlockState(vG1).is(net.minecraft.world.level.block.Blocks.GLASS) && mc.player.distanceToSqr(c(vG1)) < 36;
+            if (ready || vWaitA >= 100) { aim(mc, c(vG1)); KeyMapping.click(F); vWaitA = 0; }
+            else { vWaitA++; vT--; }
+        }
         if (vT == 10) {
             server.execute(() -> {
                 var np = gp(mc);
@@ -1386,7 +1397,9 @@ public abstract class TestMixin implements ethan.bctest.Acc {
     private static net.minecraft.world.entity.Entity jv; // the server's jet in the current check
     private static float jMaxDy, jMaxDp, jMaxDr, jMinRoll, jTarget, jMinPitch, jHp0, jHp1;
     private static double jMinSpd, jMinMove, jMaxMove, jPitchStep;
-    private static long jG0, jFirst = -1;
+    private static volatile long jG0 = -1;
+    private static long jFirst = -1;
+    private static int jWaitG;
     private static boolean jShot, jFlag, jFlag2;
     private static Vec3 jPrev;
     private static net.minecraft.world.entity.monster.zombie.Husk jHusk;
@@ -1522,6 +1535,7 @@ public abstract class TestMixin implements ethan.bctest.Acc {
                 }
             }
             case 4 -> {   // T-J4: cannons: 60 rounds a round a tick, overheat, 40 ticks cool, firing again; about 4 per hit
+                if (jT == 1) { jG0 = -1; jWaitG = 0; }
                 if (jT == 1) server.execute(() -> {
                     var np = gp(mc);
                     jetAt(np, jR.getX() - 89.5, jR.getY(), jR.getZ() + 0.5, true);
@@ -1542,6 +1556,9 @@ public abstract class TestMixin implements ethan.bctest.Acc {
                         jCool0 = ethan.warmachines.entity.FighterJet.roundsWhileCooling;
                     });
                 }
+                // the server stores the start at jT 20 in its own time; a busy server can run it after jT 22 (full run 5: the
+                // client read the old 0, so the check ran at once, before a round was fired): wait for it, up to 100 ticks
+                if (jT == 22 && jG0 < 0 && jWaitG++ < 100) { jT--; return; }
                 if (jT == 22) mc.options.keyUse.setDown(true);
                 long gt = jT > 22 ? server.overworld().getGameTime() - jG0 : -1;
                 if (jT > 22 && !jFlag && ethan.warmachines.entity.FighterJet.overheats > jOv0) {
@@ -3685,5 +3702,737 @@ public abstract class TestMixin implements ethan.bctest.Acc {
 
     private static void add(String name, Runnable setup, java.util.function.Supplier<Vec3[]> cam, java.util.function.BooleanSupplier ready, int camType, int maxWait, boolean use) {
         sPics.add(new Object[]{name, setup, cam, ready, camType, maxWait, use});
+    }
+
+    // ================================================================== PHASE 7: helicopters (war spec 07), T-H1..T-H9
+    private static int hStage = 0, hT = 0, hPhase = 0, hMark = 0;
+    private static volatile long hG0 = -1;
+    private static ethan.warmachines.entity.Helicopter hCH;   // T-H1: the client's helicopter (still known after he gets out)
+    private static BlockPos ha;   // the helicopter field: grass 181 x 111 blocks in the sky, and a strip 290 long to its west
+    private static volatile ethan.warmachines.entity.Helicopter hH, hCap;
+    private static final java.util.List<net.minecraft.world.entity.Entity> hUnits = new java.util.concurrent.CopyOnWriteArrayList<>();
+    private static final java.util.List<ethan.warmachines.entity.Helicopter> hFleet = new java.util.concurrent.CopyOnWriteArrayList<>();
+    private static final java.util.List<ethan.warmachines.entity.Soldier> hParas = new java.util.concurrent.CopyOnWriteArrayList<>();
+    private static int hRel0, hRelC0;
+    private static volatile boolean akLight;
+    private static int vWaitA;
+    private static final java.util.List<Long> hTickNs = new java.util.concurrent.CopyOnWriteArrayList<>();
+    private static volatile double hY0, hX0, hZ0, hMinY, hMaxY, hMaxRoll, hTop;
+    private static volatile int hTUp = -1, hFlightTicks, hLand0, hHard0, hViol, hChecks, hShots0, hSounds0, hSoundTicks;
+    private static volatile boolean hBusy, hShiftHeld, hShiftOut, hFired, hShot1, hShot2;
+    private static volatile String hMsg;
+    private static volatile long hTArrive = -1, hTHover = -1, hTLanded = -1, hTBoard = -1;
+
+    private static Vec3 hv(double x, double y, double z) { return new Vec3(ha.getX() + 0.5 + x, ha.getY() + y, ha.getZ() + 0.5 + z); }
+
+    private static void hField(net.minecraft.server.level.ServerLevel l) {
+        var grass = net.minecraft.world.level.block.Blocks.GRASS_BLOCK.defaultBlockState();
+        var dirt = net.minecraft.world.level.block.Blocks.COARSE_DIRT.defaultBlockState();
+        var soil = net.minecraft.world.level.block.Blocks.DIRT.defaultBlockState();
+        for (int x = -40; x <= 140; x++) for (int z = -40; z <= 70; z++) {
+            l.setBlock(ha.offset(x, -4, z), STONE, 2);
+            for (int y = -3; y <= -2; y++) l.setBlock(ha.offset(x, y, z), soil, 2);
+            l.setBlock(ha.offset(x, -1, z), Math.floorMod(x * 7 + z * 13, 11) == 0 ? dirt : grass, 2);
+            for (int y = 0; y <= 8; y++) if (!l.getBlockState(ha.offset(x, y, z)).isAir()) l.setBlock(ha.offset(x, y, z), AIR, 2);
+        }
+        // the Captain's way in (T-H7, 300 blocks): it follows the ground, so there must be ground under it
+        for (int x = -330; x < -40; x++) for (int z = -7; z <= 7; z++) {
+            l.setBlock(ha.offset(x, -2, z), soil, 2);
+            l.setBlock(ha.offset(x, -1, z), grass, 2);
+        }
+    }
+
+    /** Removes everything a helicopter check made (not the player). */
+    private static void hClear(net.minecraft.server.level.ServerLevel l) {
+        var box = new net.minecraft.world.phys.AABB(ha).inflate(400, 140, 120);
+        for (var e : l.getEntities((net.minecraft.world.entity.Entity) null, box, e -> e instanceof ethan.warmachines.entity.Soldier
+                || e instanceof ethan.warmachines.entity.Machine || e instanceof ethan.warmachines.entity.Parachute || e instanceof ethan.warmachines.entity.VillageDefender
+                || e instanceof net.minecraft.world.entity.animal.golem.IronGolem || e instanceof ethan.warmachines.entity.Ordnance
+                || e instanceof net.minecraft.world.entity.item.ItemEntity)) {
+            for (var p : new java.util.ArrayList<>(e.getPassengers())) p.stopRiding();
+            if (e.getVehicle() != null) e.stopRiding();
+            e.discard();
+        }
+        hH = null; hCap = null; hUnits.clear(); hFleet.clear(); hParas.clear();
+        if (tv != null && tv.isRemoved()) tv = null;
+    }
+
+    /** An empty helicopter (no crew) on the field. */
+    private static ethan.warmachines.entity.Helicopter hHeliAt(net.minecraft.server.level.ServerLevel l, Vec3 p, float yaw) {
+        var h = ethan.warmachines.ModEntities.HELICOPTER.create(l, EntitySpawnReason.COMMAND);
+        h.snapTo(p.x, p.y, p.z, yaw, 0f);
+        h.setYBodyRot(yaw); h.setYHeadRot(yaw);
+        l.addFreshEntity(h);
+        return h;
+    }
+
+    private static ethan.warmachines.entity.Soldier hSoldier(net.minecraft.server.level.ServerLevel l, Vec3 p, ethan.warmachines.entity.Soldier.Kind k, int variant) {
+        return ethan.warmachines.entity.Soldier.spawn(l, p, k, BlockPos.containing(p), variant);
+    }
+
+    private static ethan.warmachines.entity.Helicopter hClient(Minecraft mc) {
+        return mc.player != null && mc.player.getVehicle() instanceof ethan.warmachines.entity.Helicopter h ? h : null;
+    }
+
+    private void hNext(Minecraft mc) {
+        serverHold = null;
+        for (var k : new KeyMapping[]{mc.options.keyUp, mc.options.keyDown, mc.options.keyLeft, mc.options.keyRight, mc.options.keyJump,
+                mc.options.keySprint, mc.options.keyShift, mc.options.keyUse}) k.setDown(false);
+        mc.options.setCameraType(net.minecraft.client.CameraType.FIRST_PERSON);
+        hideHud(mc, false);
+        hStage++; hT = 0; hPhase = 0; hMark = 0; hMsg = null; hBusy = false; hShot1 = false; hShot2 = false; hG0 = -1; hMark2 = 0;
+        var sv = mc.getSingleplayerServer();   // daylight for every check's pictures (the checks take about 10 minutes)
+        sv.execute(() -> sv.getCommands().performPrefixedCommand(sv.createCommandSourceStack().withSuppressedOutput(), "time set 5000"));
+    }
+
+    private static String f1(double d) { return String.format(java.util.Locale.ROOT, "%.1f", d); }
+    private static String f2(double d) { return String.format(java.util.Locale.ROOT, "%.2f", d); }
+
+    private void heliTests(Minecraft mc) {
+        var server = mc.getSingleplayerServer();
+        hT++;
+        long gt = hT > 2 && hG0 >= 0 ? server.overworld().getGameTime() - hG0 : 0;
+        switch (hStage) {
+            case 0 -> {   // the field, daylight, the counters
+                if (hT == 1) server.execute(() -> {
+                    var np = gp(mc);
+                    var l = np.level();
+                    dropVehicle(np);
+                    clearCrew();
+                    if (ethan.warmachines.Doom.isDoom(np)) ethan.warmachines.Doom.deactivate(np, false);
+                    ethan.warmachines.War.setActive(false);
+                    ethan.warmachines.War.setCity(null, null);
+                    ha = va.offset(0, 0, -300);
+                    hField(l);
+                    hClear(l);
+                    server.getCommands().performPrefixedCommand(server.createCommandSourceStack().withSuppressedOutput(), "time set 6000");
+                    np.getInventory().clearContent();
+                    np.setGameMode(net.minecraft.world.level.GameType.SURVIVAL);
+                    np.getAbilities().flying = false; np.onUpdateAbilities();
+                    np.setPermanentlyInvulnerable(true);
+                    np.teleportTo(hv(-26, 0, 4).x, hv(-26, 0, 4).y, hv(-26, 0, 4).z);
+                    ethan.warmachines.entity.Helicopter.resetCaptains();
+                    log("helicopter field at " + ha + " (" + ethan.warmachines.client.HeliMesh.triangles() + " triangles in the helicopter meshes)");
+                });
+                if (hT == 12) hNext(mc);
+            }
+            case 1 -> {   // T-H1: the player flies it: take off to 30 in 6 s, hover 5 s, 100 forward and stop, turn, strafe, land softly
+                if (hT == 1) server.execute(() -> {
+                    var np = gp(mc);
+                    var l = np.level();
+                    hH = hHeliAt(l, hv(-20, 0, 0), -90f);
+                    np.teleportTo(hv(-20, 0, 3).x, hv(-20, 0, 3).y, hv(-20, 0, 3).z);
+                    boolean ok = hH.board(np, 0);
+                    ethan.warmachines.entity.Helicopter.landings = 0; ethan.warmachines.entity.Helicopter.hardLandings = 0;
+                    log("dbg T-H1 boarded " + ok + ": " + hH.seatsText());
+                });
+                var h = hClient(mc);
+                if (h != null) hCH = h;
+                if (hPhase < 6) {
+                    if (h == null) { if (hT > 100) { log("FAIL T-H1: the player is not in the helicopter (phase " + hPhase + ")"); hNext(mc); } return; }
+                    if (h.getControllingPassenger() != mc.player) return;
+                } else h = hCH;
+                if (hPhase > 0) { hFlightTicks++; mc.player.setYRot(hPhase >= 4 ? 0f : -90f); mc.player.setXRot(10f); }
+                if (hPhase > 0 && hFlightTicks % 40 == 0) log("dbg T-H1 t=" + hFlightTicks + " phase " + hPhase + " " + h.debugState() + " maxStep " + f2(h.maxStep));
+                switch (hPhase) {
+                    case 0 -> {
+                        if (hT < 20) return;
+                        h.maxStep = 0; hFlightTicks = 0; hY0 = h.getY(); hMark = hT; hTUp = -1;
+                        hSounds0 = ethan.warmachines.entity.Helicopter.sounds;
+                        mc.player.setYRot(-90f);
+                        mc.options.keyJump.setDown(true);
+                        hPhase = 1;
+                    }
+                    case 1 -> {   // climbing
+                        if (h.getY() - hY0 >= 30) { hTUp = hT - hMark; mc.options.keyJump.setDown(false); hPhase = 2; hMark = hT; }
+                        else if (hT - hMark > 200) { mc.options.keyJump.setDown(false); hPhase = 2; hMark = hT; }
+                    }
+                    case 2 -> {   // hover: settle 30 ticks, then 5 s measured; Shift held for half a second in the middle must not let him out
+                        int t = hT - hMark;
+                        if (t == 30) { hMinY = 1e9; hMaxY = -1e9; }
+                        if (t >= 30) { hMinY = Math.min(hMinY, h.getY()); hMaxY = Math.max(hMaxY, h.getY()); }
+                        if (t == 70) mc.options.keyShift.setDown(true);
+                        if (t == 80) mc.options.keyShift.setDown(false);
+                        if (t == 95) hShiftHeld = hClient(mc) == h;
+                        if (t == 130) { hX0 = h.getX(); hZ0 = h.getZ(); hPhase = 3; hMark = hT; mc.options.keyUp.setDown(true); }
+                    }
+                    case 3 -> {   // forward: W until 85.5 blocks, then let it coast to a stop
+                        if (mc.options.keyUp.isDown() && h.getX() - hX0 >= 85.5) mc.options.keyUp.setDown(false);
+                        if (!mc.options.keyUp.isDown() && Math.hypot(h.vx, h.vz) < 0.02) { hTop = h.getX() - hX0; hPhase = 4; hMark = hT; }
+                        if (hT - hMark > 400) { mc.options.keyUp.setDown(false); hTop = h.getX() - hX0; hPhase = 4; hMark = hT; }
+                    }
+                    case 4 -> {   // turn right 90 (the player looks south), then strafe left (A) for 2 s
+                        int t = hT - hMark;
+                        if (t == 70) { hX0 = h.getX(); hZ0 = h.getZ(); hMaxRoll = 0; mc.options.keyLeft.setDown(true); }
+                        if (t > 70) hMaxRoll = Math.max(hMaxRoll, Math.abs(h.roll));
+                        if (t == 110) mc.options.keyLeft.setDown(false);
+                        if (t == 170) { hMsg = f1(Math.hypot(h.getX() - hX0, h.getZ() - hZ0)) + " blocks (" + f1(h.getX() - hX0) + " east)"; hLand0 = ethan.warmachines.entity.Helicopter.landings; hHard0 = ethan.warmachines.entity.Helicopter.hardLandings; hPhase = 5; hMark = hT; mc.options.keySprint.setDown(true); }
+                    }
+                    case 5 -> {   // down with left Ctrl until it sits on the grass
+                        if (h.onGround() || hT - hMark > 500) {
+                            mc.options.keySprint.setDown(false);
+                            hPhase = 6; hMark = hT;
+                        }
+                    }
+                    case 6 -> {
+                        int t = hT - hMark;
+                        if (t == 20) mc.options.keyShift.setDown(true);
+                        if (t == 30) { mc.options.keyShift.setDown(false); }
+                        if (t == 45) {
+                            hShiftOut = hClient(mc) == null;
+                            int soft = ethan.warmachines.entity.Helicopter.landings - hLand0, hard = ethan.warmachines.entity.Helicopter.hardLandings - hHard0;
+                            double desc = ethan.warmachines.entity.Helicopter.lastTouchdownDescent;
+                            boolean up = hTUp >= 0 && hTUp <= 120, hover = hMaxY - hMinY < 0.5, fwd = hTop >= 90 && hTop <= 115, steps = h.maxStep < 5f;
+                            boolean strafe = hMaxRoll >= 8, land = soft >= 1 && hard == 0 && desc <= 0.5;
+                            log(((up && hover && fwd && steps && strafe && land && hShiftHeld && hShiftOut && hFlightTicks >= 600) ? "PASS" : "FAIL")
+                                    + " T-H1: Space took it to 30 blocks in " + hTUp + " ticks (want 120 or less); hover 5 s: height varied " + f2(hMaxY - hMinY)
+                                    + " (want under 0.5); W then stop: " + f1(hTop) + " blocks (want about 100); strafe A: rolled " + f1(hMaxRoll) + " deg, moved " + hMsg
+                                    + "; left Ctrl down: " + soft + " soft landing(s), " + hard + " hard, touchdown at " + f2(desc) + " blocks/tick (want 0.5 or less)"
+                                    + "; the biggest change of yaw, pitch or roll in a tick " + f2(h.maxStep) + " deg over " + hFlightTicks + " ticks (want under 5, 600+ ticks)"
+                                    + "; Shift 30 up kept him in: " + hShiftHeld + ", Shift on the ground let him out: " + hShiftOut);
+                            String hud = ethan.warmachines.client.WarMachinesClient.heliHudText;
+                            int snd = ethan.warmachines.entity.Helicopter.sounds - hSounds0;
+                            boolean hudOk = hud.contains("SPD") && hud.contains("ALT") && hud.contains("HP");
+                            log((hudOk && ethan.warmachines.client.WarMachinesClient.heliControlSent > 100 && snd > 0 && snd <= hFlightTicks / 3 + 2 ? "PASS" : "FAIL")
+                                    + " T-H HUD and sound: the pilot sees \"" + hud + "\"; control messages " + ethan.warmachines.client.WarMachinesClient.heliControlSent
+                                    + "; rotor sounds " + snd + " in " + hFlightTicks + " ticks (want some, at most one per 3 ticks)");
+                        }
+                        if (t == 50) { server.execute(() -> { dropVehicle(gp(mc)); hClear(gp(mc).level()); }); hNext(mc); }
+                    }
+                }
+            }
+            case 2 -> {   // T-H2: the Captain with the player at the ramp gun; a 5th soldier refused; 3000 ticks of war: nothing moves him
+                if (hT == 1) server.execute(() -> {
+                    var np = gp(mc);
+                    var l = np.level();
+                    hClear(l);
+                    ethan.warmachines.entity.Helicopter.resetCaptains();
+                    ethan.warmachines.entity.Helicopter.refusedSeats = 0;
+                    ethan.warmachines.entity.Helicopter.playerDoorShots = 0;
+                    hCap = ethan.warmachines.entity.Helicopter.spawnGunship(l, hv(10, 0, 10), -90f, true, np.getUUID());
+                    np.teleportTo(hv(10, 0, 14).x, hv(10, 0, 14).y, hv(10, 0, 14).z);
+                    boolean in = hCap.board(np, 1);
+                    var g5 = hSoldier(l, hv(12, 0, 16), ethan.warmachines.entity.Soldier.Kind.GUNNER, 0);
+                    hUnits.add(g5);
+                    boolean took = hCap.board(g5, 1);
+                    StringBuilder door = new StringBuilder();
+                    boolean gunners = true;
+                    for (int s = 2; s <= 5; s++) {
+                        var o = hCap.occupant(s);
+                        gunners &= o instanceof ethan.warmachines.entity.Soldier so && so.kind() == ethan.warmachines.entity.Soldier.Kind.GUNNER;
+                    }
+                    hMsg = "player in seat 1: " + in + " (seat " + hCap.seatOf(np) + "); a 5th soldier into seat 1: " + (took ? "TAKEN" : "refused") + " (refusals counted "
+                            + ethan.warmachines.entity.Helicopter.refusedSeats + "); 4 gunners at the door guns: " + gunners + "; seats " + hCap.seatsText();
+                    hBusy = in && !took && gunners && ethan.warmachines.entity.Helicopter.refusedSeats >= 1;
+                    // a few soldiers about, in war: they must not take his seat
+                    for (int i = 0; i < 4; i++) hUnits.add(hSoldier(l, hv(4 + 3 * i, 0, 22), ethan.warmachines.entity.Soldier.Kind.RIFLEMAN, 0));
+                    ethan.warmachines.War.setActive(true);
+                    hCap.order(ethan.warmachines.entity.Helicopter.Order.FOLLOW_PLAYER);
+                    hViol = 0; hChecks = 0;
+                    final var cap = hCap;
+                    holdOnServer(sv -> {
+                        if (sv.overworld().getGameTime() % 10 != 0) return;
+                        var p = sv.getPlayerList().getPlayers().get(0);
+                        hChecks++;
+                        if (p.getVehicle() != cap || cap.seatOf(p) != 1) hViol++;
+                    });
+                    hG0 = l.getGameTime();
+                });
+                // his gun: the use key fires the ramp gun, the ammo display says so, reload works
+                if (hT == 100) { mc.player.setYRot(hClient(mc) != null ? hClient(mc).getYRot() + 180f : 0f); mc.player.setXRot(20f); mc.options.keyUse.setDown(true); }
+                if (hT == 130) mc.options.keyUse.setDown(false);
+                if (hT == 134) { hShot1 = ethan.warmachines.client.WarMachinesClient.hudText.contains("Captain's gun"); hMsg2 = ethan.warmachines.client.WarMachinesClient.hudText; hRel0 = ethan.warmachines.Weapons.reloadsStarted; hRelC0 = ethan.warmachines.Weapons.reloadsCancelled; net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking.send(ethan.warmachines.ReloadPayload.INSTANCE); }
+                if (hT > 134 && hT < 240 && !hShot2) hShot2 = ethan.warmachines.client.WarMachinesClient.hudText.contains("RELOADING");
+                if (hT >= 3 && gt >= 3000) {
+                    serverHold = null;
+                    final boolean seatsOk = hBusy; final boolean gunSaid = hShot1, reloadSaid = hShot2;   // hNext resets the flags before the server runs the check
+                    final String m1 = hMsg;
+                    server.execute(() -> {
+                        var np = gp(mc);
+                        boolean still = np.getVehicle() == hCap && hCap.seatOf(np) == 1;
+                        log((seatsOk && hViol == 0 && hChecks >= 290 && still ? "PASS" : "FAIL") + " T-H2: " + m1 + "; over " + gt + " ticks of war (mode " + hCap.mode() + ", "
+                                + f1(hCap.heightAboveGround()) + " up): " + hViol + " checks of " + hChecks + " found him out of seat 1 (want 0), still in it at the end: " + still);
+                        log((gunSaid && reloadSaid && ethan.warmachines.entity.Helicopter.playerDoorShots > 0 ? "PASS" : "FAIL") + " T-H2 his gun: the use key fired the ramp gun "
+                                + ethan.warmachines.entity.Helicopter.playerDoorShots + " times; the display said \"" + hMsg2 + "\" then " + (reloadSaid ? "RELOADING" : "no reload") + " after V (server: reloads started +" + (ethan.warmachines.Weapons.reloadsStarted - hRel0) + ", cancelled +" + (ethan.warmachines.Weapons.reloadsCancelled - hRelC0) + "; display now \"" + ethan.warmachines.client.WarMachinesClient.hudText + "\")");
+                        ethan.warmachines.War.setActive(false);
+                        dropVehicle(np);
+                        hClear(np.level());
+                        np.teleportTo(hv(-26, 0, 4).x, hv(-26, 0, 4).y, hv(-26, 0, 4).z);
+                    });
+                    hNext(mc);
+                }
+            }
+            case 3 -> {   // T-H3: door guns at 5 golems 60 blocks off the right side; the empty seat and the left gun stay quiet
+                if (hT == 1) server.execute(() -> {
+                    var np = gp(mc);
+                    var l = np.level();
+                    hClear(l);
+                    hH = hHeliAt(l, hv(0, 0, 0), -90f);   // nose east: its right side faces south (+z)
+                    hH.board(hSoldier(l, hv(0, 0, 0), ethan.warmachines.entity.Soldier.Kind.PILOT, 0), 0);
+                    hH.board(withHelmet(hSoldier(l, hv(0, 0, 0), ethan.warmachines.entity.Soldier.Kind.GUNNER, 0)), 1);   // left front
+                    hH.board(withHelmet(hSoldier(l, hv(0, 0, 0), ethan.warmachines.entity.Soldier.Kind.GUNNER, 0)), 3);   // right front
+                    hH.board(withHelmet(hSoldier(l, hv(0, 0, 0), ethan.warmachines.entity.Soldier.Kind.GUNNER, 0)), 4);   // right rear (seat 2, left rear, stays empty)
+                    for (int i = 0; i < 5; i++) {
+                        var g = net.minecraft.world.entity.EntityTypes.IRON_GOLEM.create(l, EntitySpawnReason.COMMAND);
+                        Vec3 p = hv(-8 + 4 * i, 0, 60);
+                        g.snapTo(p.x, p.y, p.z, 180f, 0f);
+                        g.setPersistenceRequired();
+                        g.setNoAi(true);
+                        l.addFreshEntity(g);
+                        hUnits.add(g);
+                    }
+                    java.util.Arrays.fill(ethan.warmachines.entity.Helicopter.seatShots, 0);
+                    np.getAbilities().flying = true; np.onUpdateAbilities();
+                    np.setGameMode(net.minecraft.world.level.GameType.CREATIVE);
+                    np.teleportTo(hv(-8, 2.2, 9).x, hv(-8, 2.2, 9).y, hv(-8, 2.2, 9).z);
+                    ethan.warmachines.War.setActive(true);
+                    log("dbg T-H3 seats " + hH.seatsText());
+                    hG0 = l.getGameTime();
+                });
+                if (hT > 8) { mc.player.getAbilities().flying = true; aim(mc, hv(0.5, 2.0, 1.2)); }
+                if (hT == 120) { hideHud(mc, true); }
+                if (hT == 124) shot(mc, "heli_door_guns_firing.png");
+                if (hT == 126) hideHud(mc, false);
+                if (hT >= 3 && gt >= 300) {
+                    server.execute(() -> {
+                        int[] s = ethan.warmachines.entity.Helicopter.seatShots;
+                        boolean ok = s[3] > 0 && s[4] > 0 && s[1] == 0 && s[2] == 0;
+                        int hurt = 0;
+                        for (var u : hUnits) if (u instanceof net.minecraft.world.entity.LivingEntity le && le.getHealth() < le.getMaxHealth()) hurt++;
+                        log((ok ? "PASS" : "FAIL") + " T-H3: in " + gt + " ticks the door guns fired: seat 1 (left front, gunner) " + s[1] + ", seat 2 (left rear, EMPTY) " + s[2]
+                                + ", seat 3 (right front) " + s[3] + ", seat 4 (right rear) " + s[4] + " (want both right guns firing, the empty seat and the left gun 0 at targets on the right); golems hit "
+                                + hurt + " of 5");
+                        ethan.warmachines.War.setActive(false);
+                        hClear(gp(mc).level());
+                    });
+                    hNext(mc);
+                }
+            }
+            case 4 -> {   // T-H4: 10 AI helicopters SCRAMBLE then ORBIT: 20 ticks a second kept, none closer than 6 blocks; discs beyond 64
+                if (hT == 1) server.execute(() -> {
+                    var np = gp(mc);
+                    var l = np.level();
+                    hClear(l);
+                    Vec3 c = hv(50, 0, 15);
+                    for (int i = 0; i < 10; i++) {
+                        var h = ethan.warmachines.entity.Helicopter.spawnGunship(l, hv(-30 + 18 * i, 0, -25), 0f, false, null);
+                        h.orbit(c, 50, 35, Math.PI * 2 * i / 10);
+                        h.scramble(ethan.warmachines.entity.Helicopter.Mode.ORBIT);
+                        hFleet.add(h);
+                    }
+                    ethan.warmachines.entity.Helicopter.minSeparation = 1e9;
+                    np.setGameMode(net.minecraft.world.level.GameType.CREATIVE);
+                    np.getAbilities().flying = true; np.onUpdateAbilities();
+                    np.teleportTo(hv(50, 45, 145).x, hv(50, 45, 145).y, hv(50, 45, 145).z);
+                    hTickNs.clear();
+                    holdOnServer(sv -> hTickNs.add(System.nanoTime()));
+                    ethan.warmachines.PerfStats.SERVER.flush();
+                    hG0 = l.getGameTime();
+                });
+                if (hT > 6) { mc.player.getAbilities().flying = true; aim(mc, hv(50, 38, 15)); }
+                if (hT == 300) { ethan.warmachines.PerfStats.CLIENT.flush(); ethan.warmachines.client.HeliRenderer.drawn = 0; }
+                if (hT == 330) hShot1 = ethan.warmachines.client.HeliRenderer.lastFar;
+                if (hT == 332) { hideHud(mc, true); }
+                if (hT == 336) shot(mc, "heli_fleet_far.png");
+                if (hT == 340) { hideHud(mc, false); server.execute(() -> gp(mc).teleportTo(hv(50, 42, 40).x, hv(50, 42, 40).y, hv(50, 42, 40).z)); }
+                if (hT == 360) { hSounds0 = ethan.warmachines.entity.Helicopter.sounds; hSoundTicks = 0; }
+                if (hT > 360 && hT <= 420) hSoundTicks++;
+                if (hT == 420) {
+                    int near = 0;
+                    for (var e : mc.level.entitiesForRendering()) if (e instanceof ethan.warmachines.entity.Helicopter && e.distanceTo(mc.player) <= 80) near++;
+                    hMark = near;
+                    hSounds0 = ethan.warmachines.entity.Helicopter.sounds - hSounds0;   // from here: the count in those 60 ticks
+                    hShot2 = ethan.warmachines.client.HeliRenderer.lastFar;
+                }
+                if (hT == 424) { hideHud(mc, true); }
+                if (hT == 428) shot(mc, "heli_fleet_near.png");
+                if (hT == 430) hideHud(mc, false);
+                if (hT >= 3 && gt >= 700) {
+                    serverHold = null;
+                    var C = ethan.warmachines.PerfStats.CLIENT;
+                    double ra = C.avgMs("heli-render"), rm = C.maxMs("heli-render");
+                    int snd = hSounds0, nearN = hMark;
+                    boolean farDisc = hShot1;
+                    server.execute(() -> {
+                        // the ticks: the worst 2-second stretch of the last 500 ticks (all 10 up and circling)
+                        java.util.List<Long> ts = new java.util.ArrayList<>(hTickNs);
+                        int from = Math.max(0, ts.size() - 500), worst = 99;
+                        double behind = 0;
+                        for (int i = from; i < ts.size(); i++) {
+                            int j = i;
+                            while (j < ts.size() && ts.get(j) - ts.get(i) < 2_000_000_000L) j++;
+                            if (j < ts.size()) worst = Math.min(worst, j - i);
+                        }
+                        if (ts.size() > from + 1) behind = (ts.get(ts.size() - 1) - ts.get(from)) / 1e6 - (ts.size() - 1 - from) * 50.0;
+                        // the spec's line is vanilla's "Can't keep up" (over 2 s behind): the most it ever fell behind, and the ticks a second overall
+                        double maxBehind = 0;
+                        for (int i = from + 1; i < ts.size(); i++) maxBehind = Math.max(maxBehind, (ts.get(i) - ts.get(from)) / 1e6 - (i - from) * 50.0);
+                        double tps = ts.size() > from + 1 ? (ts.size() - 1 - from) / ((ts.get(ts.size() - 1) - ts.get(from)) / 1e9) : 0;
+                        int orbiting = 0, alive = 0;
+                        for (var h : hFleet) { if (h.isAlive()) alive++; if (h.mode() == ethan.warmachines.entity.Helicopter.Mode.ORBIT) orbiting++; }
+                        var P = ethan.warmachines.PerfStats.SERVER;
+                        double sep = ethan.warmachines.entity.Helicopter.minSeparation;
+                        boolean ok = maxBehind < 2000 && tps >= 19.5 && sep >= 6 && orbiting == 10 && alive == 10;
+                        log((ok ? "PASS" : "FAIL") + " T-H4: 10 helicopters scrambled, " + orbiting + " orbiting after " + gt + " ticks; the last 500 ticks ran at " + f2(tps) + " a second (want 19.5+), at most " + f1(maxBehind) + " ms behind (want under 2000, vanilla's Can't keep up), "
+                                + f1(behind) + " ms behind at the end, the worst 2 s had " + worst + " ticks, avg tick " + f2(server.getAverageTickTimeNanos() / 1e6) + " ms; helicopter AI avg " + String.format(java.util.Locale.ROOT, "%.3f", P.avgMs("heli"))
+                                + " ms max " + f2(P.maxMs("heli")) + "; closest two ever " + f1(sep) + " blocks (want 6+)");
+                        log((farDisc && ra < 1.0 && snd <= hSoundTicks * nearN / 3 + nearN ? "PASS" : "FAIL") + " T-H perf client: drawing a helicopter avg " + String.format(java.util.Locale.ROOT, "%.3f", ra)
+                                + " ms, worst " + f2(rm) + " ms (want under 1); from 120+ blocks only the rotor discs: " + farDisc + "; " + snd + " rotor sounds in " + hSoundTicks + " ticks from "
+                                + nearN + " helicopters within 80 (want at most one per 3 ticks each)");
+                        hClear(gp(mc).level());
+                    });
+                    hNext(mc);
+                }
+            }
+            case 5 -> {   // T-H5: 20 paratroopers out of 5 helicopters 70 up: all down alive in 30 s, no fall damage, canopies seen, then they march
+                if (hT == 1) server.execute(() -> {
+                    var np = gp(mc);
+                    var l = np.level();
+                    hClear(l);
+                    ethan.warmachines.War.setActive(false);
+                    ethan.warmachines.entity.Soldier.paraHurt = 0;
+                    ethan.warmachines.entity.Soldier.paraLanded = 0;
+                    ethan.warmachines.entity.Parachute.opened = 0;
+                    ethan.warmachines.entity.Helicopter.drops = 0;
+                    var g = net.minecraft.world.entity.EntityTypes.IRON_GOLEM.create(l, EntitySpawnReason.COMMAND);
+                    Vec3 gp = hv(70, 0, -30);
+                    g.snapTo(gp.x, gp.y, gp.z, 0f, 0f); g.setNoAi(true); g.setPersistenceRequired(); l.addFreshEntity(g); hUnits.add(g);
+                    for (int i = 0; i < 5; i++) {
+                        Vec3 at = hv(10 + 22 * i, 70, 20);
+                        var h = ethan.warmachines.entity.Helicopter.spawnGunship(l, at, -90f, false, null);
+                        for (int k = 0; k < 2; k++) {
+                            var p = hSoldier(l, at, ethan.warmachines.entity.Soldier.Kind.PARATROOPER, 0);
+                            h.board(p, 7 + k);
+                        }
+                        for (int s = h.firstCabinSeat(); s < h.firstCabinSeat() + 4; s++) if (h.occupant(s) instanceof ethan.warmachines.entity.Soldier so) hParas.add(so);
+                        h.drop(hv(10 + 22 * i, 0, 20));
+                        hFleet.add(h);
+                    }
+                    np.setGameMode(net.minecraft.world.level.GameType.CREATIVE);
+                    np.getAbilities().flying = true; np.onUpdateAbilities();
+                    np.teleportTo(hv(50, 42, 78).x, hv(50, 42, 78).y, hv(50, 42, 78).z);
+                    log("dbg T-H5 " + hParas.size() + " paratroopers aboard 5 helicopters 70 up");
+                    hG0 = l.getGameTime();
+                });
+                if (hT > 6) { mc.player.getAbilities().flying = true; if (!hShot2) aim(mc, hv(50, 40, 20)); }
+                if (hT > 20 && !hShot1) {
+                    long open = java.util.stream.StreamSupport.stream(mc.level.entitiesForRendering().spliterator(), false)
+                            .filter(e -> e instanceof ethan.warmachines.entity.Parachute p && p.landedFor() < 0 && p.tickCount > 14).count();
+                    if (open >= 8) { hideHud(mc, true); hShot1 = true; hMark = hT; }
+                }
+                if (hShot1 && hMark > 0 && hT == hMark + 3) shot(mc, "heli_paratroopers.png");
+                if (hShot1 && hMark > 0 && hT == hMark + 5) {
+                    // close to one canopy
+                    var p = java.util.stream.StreamSupport.stream(mc.level.entitiesForRendering().spliterator(), false)
+                            .filter(e -> e instanceof ethan.warmachines.entity.Parachute q && q.landedFor() < 0 && e.getY() > ha.getY() + 12).findFirst().orElse(null);
+                    if (p != null) { hShot2 = true; hX0 = p.getX(); hY0 = p.getY(); hZ0 = p.getZ(); mc.player.setPos(p.getX() + 6.5, p.getY() + 1.5, p.getZ() + 7.5); }
+                }
+                if (hShot2 && hT > hMark + 5 && hT < hMark + 12) aim(mc, new Vec3(hX0, hY0 + 2.0, hZ0));
+                if (hShot2 && hT == hMark + 9) shot(mc, "heli_canopy_close.png");
+                if (hT == hMark + 12 && hShot1) hideHud(mc, false);
+                if (hT >= 3 && !hBusy && (gt >= 1000 || (ethan.warmachines.entity.Soldier.paraLanded >= 20 && gt >= 200))) {
+                    hBusy = true;
+                    hMark2 = hT;
+                }
+                if (hBusy && hT == hMark2 + 2) server.execute(() -> { hLandPos.clear(); for (var s : hParas) hLandPos.add(s.position()); });
+                if (hBusy && hT == hMark2 + 122) {
+                    final boolean picOk = hShot1;   // hNext resets the flag before the server runs the check
+                    server.execute(() -> {
+                        int alive = 0, landed = 0, slow = 0, moved = 0, chute = 0;
+                        long worst = 0;
+                        for (int i = 0; i < hParas.size(); i++) {
+                            var s = hParas.get(i);
+                            if (s.isAlive()) alive++;
+                            if (s.landedAt >= 0) { landed++; worst = Math.max(worst, s.landedAt - s.jumpedAt); if (s.landedAt - s.jumpedAt > 600) slow++; }
+                            if (i < hLandPos.size() && s.position().distanceTo(hLandPos.get(i)) > 2.0) moved++;
+                        }
+                        boolean ok = hParas.size() == 20 && alive == 20 && landed == 20 && slow == 0 && ethan.warmachines.entity.Soldier.paraHurt == 0
+                                && ethan.warmachines.entity.Parachute.opened >= 20 && moved >= 18 && picOk;
+                        log((ok ? "PASS" : "FAIL") + " T-H5: " + ethan.warmachines.entity.Helicopter.drops + " jumped from 70 up, " + ethan.warmachines.entity.Parachute.opened + " canopies opened, "
+                                + landed + " of " + hParas.size() + " down (slowest " + f1(worst / 20.0) + " s from the door, want 30 or less), alive " + alive + ", hurt while coming down "
+                                + ethan.warmachines.entity.Soldier.paraHurt + " (want 0), sink speed " + f2(ethan.warmachines.entity.Parachute.lastSink) + " blocks/tick; marching 6 s after: "
+                                + moved + " moved 2+ blocks (want 18+); canopies in the picture: " + picOk);
+                        log("dbg T-H5 free-fall ticks " + ethan.warmachines.entity.Soldier.freeFallCalls + "; canopy refused " + ethan.warmachines.entity.Parachute.openFails + "; last: " + ethan.warmachines.entity.Soldier.lastFreeFall);
+                        hClear(gp(mc).level());
+                    });
+                    hNext(mc);
+                }
+            }
+            case 6 -> {   // T-H6: bullets only: x0.5 on the helicopter; the crew safe until it is below 25%; then the crash
+                if (hT == 1) server.execute(() -> {
+                    var np = gp(mc);
+                    var l = np.level();
+                    hClear(l);
+                    ethan.warmachines.War.setActive(false);
+                    hH = ethan.warmachines.entity.Helicopter.spawnGunship(l, hv(110, 16, 40), -90f, false, null);
+                    hH.setMode(ethan.warmachines.entity.Helicopter.Mode.HOVER);
+                    var d = ethan.warmachines.entity.VillageDefender.spawn(l, hv(130, 0, 40), ethan.warmachines.entity.VillageDefender.Rank.SWORDSMAN, BlockPos.containing(hv(130, 0, 40)), 90f);
+                    d.setNoAi(true);
+                    hUnits.add(d);
+                    np.teleportTo(hv(86, 14, 64).x, hv(86, 14, 64).y, hv(86, 14, 64).z);
+                    ethan.warmachines.entity.Helicopter.crashes = 0; ethan.warmachines.entity.Helicopter.ejected = 0;
+                    hG0 = l.getGameTime();
+                });
+                if (hT > 4) { mc.player.getAbilities().flying = true; if (hH != null) aim(mc, hH.position().add(0, 2, 0)); }
+                if (hT == 40) server.execute(() -> {
+                    var l = gp(mc).level();
+                    var h = hH;
+                    var src = l.damageSources().mobAttack((net.minecraft.world.entity.LivingEntity) hUnits.get(0));
+                    float raw = 5f * ethan.warmachines.ModItems.SOLDIER_DAMAGE;   // an AK round at the soldiers' x0.7
+                    var pilot = h.aiPilot();
+                    float hp0 = h.getHealth(), pilotHp0 = pilot.getHealth(), first = -1;
+                    int hits = 0, crewHurtSafe = 0, pilotGoneSafe = 0, crewTriesSafe = 0;
+                    boolean hurtBelow = false;
+                    for (; hits < 1000 && h.isAlive(); hits++) {
+                        h.damageCooldownTime = 0;
+                        boolean safe = h.getHealth() >= h.getMaxHealth() * ethan.warmachines.entity.Helicopter.CREW_SAFE;
+                        ethan.warmachines.Shooting.SHOOTING = true;
+                        try { h.hurtServer(l, src, raw); } finally { ethan.warmachines.Shooting.SHOOTING = false; }
+                        if (hits == 0) first = hp0 - h.getHealth();
+                        if (safe && h.aiPilot() != pilot) pilotGoneSafe++;
+                        // every 5th round goes at the pilot through the open door
+                        if (hits % 5 == 0 && h.isAlive() && pilot.isAlive()) {
+                            boolean safeNow = h.getHealth() >= h.getMaxHealth() * ethan.warmachines.entity.Helicopter.CREW_SAFE;
+                            float before = pilot.getHealth();
+                            pilot.damageCooldownTime = 0;
+                            ethan.warmachines.Shooting.SHOOTING = true;
+                            try { pilot.hurtServer(l, src, 1f); } finally { ethan.warmachines.Shooting.SHOOTING = false; }
+                            if (safeNow) { crewTriesSafe++; if (pilot.getHealth() < before) crewHurtSafe++; }
+                            else if (pilot.getHealth() < before) hurtBelow = true;
+                        }
+                    }
+                    boolean slowFall = pilot.hasEffect(net.minecraft.world.effect.MobEffects.SLOW_FALLING);
+                    boolean ok = Math.abs(first - raw * 0.5f) < 0.01f && pilotGoneSafe == 0 && crewHurtSafe == 0 && crewTriesSafe > 5 && hurtBelow && !h.isAlive()
+                            && ethan.warmachines.entity.Helicopter.ejected >= 7 && slowFall;
+                    hMsg = (ok ? "PASS" : "FAIL") + " T-H6: an AK round (" + f2(raw) + " at the soldiers' x0.7) took " + f2(first) + " HP off the helicopter (want " + f2(raw * 0.5f) + ", x0.5); "
+                            + "down after " + hits + " rounds (HP " + f1(hp0) + "); rounds at the pilot while it had 25%+: " + crewTriesSafe + ", hurt him " + crewHurtSafe + " (want 0), pilot lost from his seat "
+                            + pilotGoneSafe + " times (want 0); below 25% a round hurt him: " + hurtBelow + "; at 0 HP " + ethan.warmachines.entity.Helicopter.ejected + " crew thrown out (want 7) with slow falling: " + slowFall;
+                    hG0 = l.getGameTime();
+                });
+                if (hT == 52) { hideHud(mc, true); }
+                if (hT == 56) shot(mc, "heli_crash_spin.png");
+                if (hT == 58) hideHud(mc, false);
+                if (hT > 60 && hMsg != null && !hBusy) {
+                    boolean gone = hH == null || hH.isRemoved();
+                    if (gone || gt > 420) {
+                        hBusy = true;
+                        final String m = hMsg;
+                        server.execute(() -> {
+                            var l = gp(mc).level();
+                            int air = 0;
+                            Vec3 c = hH != null ? hH.position() : hv(110, 0, 40);
+                            for (int x = -4; x <= 4; x++) for (int z = -4; z <= 4; z++) if (l.getBlockState(BlockPos.containing(c.x + x, ha.getY() - 1, c.z + z)).isAir()) air++;
+                            boolean crashed = gone && ethan.warmachines.entity.Helicopter.crashes >= 1;
+                            log((m.startsWith("PASS") && crashed ? "PASS" : "FAIL") + m.substring(4) + "; it spun down and blew up on the ground after " + gt + " ticks: " + crashed + " (crater: " + air + " grass blocks gone)");
+                            hClear(l);
+                        });
+                        hNext(mc);
+                    }
+                }
+            }
+            case 7 -> {   // T-H7: the Captain called from 300 blocks: here within 60 s, hovers, the player boards; FOLLOW, then ATTACK_CITY
+                if (hT == 1) server.execute(() -> {
+                    var np = gp(mc);
+                    var l = np.level();
+                    hClear(l);
+                    ethan.warmachines.entity.Helicopter.resetCaptains();
+                    ethan.warmachines.War.setActive(false);
+                    np.setGameMode(net.minecraft.world.level.GameType.SURVIVAL);
+                    np.getAbilities().flying = false; np.onUpdateAbilities();
+                    np.teleportTo(hv(0, 0, 0).x, hv(0, 0, 0).y, hv(0, 0, 0).z);
+                    var g = net.minecraft.world.entity.EntityTypes.IRON_GOLEM.create(l, EntitySpawnReason.COMMAND);
+                    Vec3 gp = hv(95, 0, 30);
+                    g.snapTo(gp.x, gp.y, gp.z, 0f, 0f); g.setNoAi(true); g.setPersistenceRequired(); l.addFreshEntity(g); hUnits.add(g);
+                    ethan.warmachines.entity.Helicopter.captainLog.clear();
+                    hCap = ethan.warmachines.entity.Helicopter.callCaptainFrom(np, hv(-300, 40, 0));
+                    hTArrive = hTHover = hTLanded = hTBoard = -1;
+                    hG0 = l.getGameTime();
+                    log("dbg T-H7 called: " + (hCap != null ? hCap.mode() + " at " + f1(hCap.getX() - hv(0, 0, 0).x) + " east, " + f1(hCap.getY() - ha.getY()) + " up" : "NOTHING"));
+                });
+                if (hT < 3) return;
+                for (String s : ethan.warmachines.entity.Helicopter.captainLog) {
+                    if (hTArrive < 0 && s.contains("arrived above the player")) hTArrive = gt;
+                    if (hTHover < 0 && s.contains("hovering 3 above")) hTHover = gt;
+                    if (hTLanded < 0 && s.contains("landed; waiting")) hTLanded = gt;
+                }
+                if (hCap != null && hPhase == 0) aim(mc, hCap.position().add(0, 2.5, 0));
+                if (hPhase == 0 && hT % 100 == 0) server.execute(() -> { var c = hCap; log("dbg T-H7 t=" + hT + " " + (c == null ? "no captain" : c.debugState() + " alive " + c.isAlive() + " removed " + c.isRemoved() + " at " + f1(c.getX() - ha.getX()) + " east, " + f1(c.getZ() - ha.getZ()) + " south, held for ground " + ethan.warmachines.entity.Helicopter.waitsForGround)); });
+                if (hPhase == 0 && hTHover >= 0 && !hShot1) { hShot1 = true; hMark = hT; hideHud(mc, true); }
+                if (hPhase == 0 && hShot1 && hT == hMark + 3) shot(mc, "heli_captain_arrives.png");
+                if (hPhase == 0 && hShot1 && hT == hMark + 5) hideHud(mc, false);
+                if (hPhase == 0 && ((hTLanded >= 0 && gt >= hTLanded + 20) || (hTHover >= 0 && gt >= hTHover + 200) || gt >= 1300)) {
+                    hPhase = 1; hMark = hT;
+                    server.execute(() -> {
+                        var np = gp(mc);
+                        boolean in = hCap != null && hCap.board(np, 1);
+                        hTBoard = gp(mc).level().getGameTime() - hG0;
+                        log("dbg T-H7 boarded seat 1: " + in + " after " + hTBoard + " ticks");
+                    });
+                }
+                if (hPhase == 1 && hT == hMark + 40) server.execute(() -> hCap.order(ethan.warmachines.entity.Helicopter.Order.FOLLOW_PLAYER));
+                if (hPhase == 1 && hT == hMark + 240) server.execute(() -> {
+                    hMsg = "FOLLOW: mode " + hCap.mode() + ", " + f1(hCap.heightAboveGround()) + " up";
+                    hBusy = hCap.mode() == ethan.warmachines.entity.Helicopter.Mode.FOLLOW && hCap.heightAboveGround() > 10;
+                    ethan.warmachines.War.setActive(true);
+                    hShots0 = ethan.warmachines.entity.Helicopter.doorShots;
+                    hCap.order(ethan.warmachines.entity.Helicopter.Order.ATTACK_CITY);
+                });
+                if (hPhase == 1 && hT == hMark + 640) server.execute(() -> {
+                    var np = gp(mc);
+                    var l = np.level();
+                    var golem = hUnits.get(0);
+                    double dg = Math.hypot(hCap.getX() - golem.getX(), hCap.getZ() - golem.getZ());
+                    boolean centred = false;
+                    for (String s : ethan.warmachines.entity.Helicopter.captainLog) if (s.contains("ATTACK_CITY centred on iron_golem")) centred = true;
+                    int shots = ethan.warmachines.entity.Helicopter.doorShots - hShots0;
+                    boolean attack = hCap.mode() == ethan.warmachines.entity.Helicopter.Mode.ATTACK && centred && dg < 95 && shots > 0;
+                    var again = ethan.warmachines.entity.Helicopter.callCaptain(np);
+                    boolean one = again == hCap;
+                    boolean arrivedOk = hTArrive >= 0 && hTArrive <= 1200 && (hTHover >= 0 || hTLanded >= 0) && hTBoard >= 0 && np.getVehicle() == hCap;
+                    // the cooldown: lost, then called again at once: refused
+                    np.stopRiding();
+                    hCap.kill(l);
+                    var refused = ethan.warmachines.entity.Helicopter.callCaptainFrom(np, hv(-300, 40, 0));
+                    ethan.warmachines.War.setActive(false);
+                    log((arrivedOk && hBusy && attack && one && refused == null ? "PASS" : "FAIL") + " T-H7: called from 300 blocks, above the player after " + f1(hTArrive / 20.0)
+                            + " s (want 60 or less), hovering 3 up at " + f1(hTHover / 20.0) + " s, landed at " + f1(hTLanded / 20.0) + " s, the player in seat 1 at " + f1(hTBoard / 20.0) + " s; "
+                            + hMsg + "; ATTACK_CITY: mode " + hCap.mode() + ", centred on the golem " + centred + ", " + f1(dg) + " blocks from it, door gun shots " + shots
+                            + "; called again while alive: the same one " + one + "; called right after it was lost: " + (refused == null ? "refused (120 s)" : "ANOTHER CAME"));
+                    for (String s : ethan.warmachines.entity.Helicopter.captainLog) log("dbg " + s);
+                });
+                if (hPhase == 1 && hT == hMark + 760) { server.execute(() -> { hClear(gp(mc).level()); ethan.warmachines.entity.Helicopter.resetCaptains(); }); hNext(mc); }
+            }
+            case 8 -> {   // T-H8: the pictures (the builder reads each one)
+                if (hT == 1) {
+                    sPics.clear(); sPic = 0; sPicR = 0; sTaken = false; sShotAt = -1; hBuildPics(mc);
+                    server.execute(() -> server.getCommands().performPrefixedCommand(server.createCommandSourceStack().withSuppressedOutput(), "time set 5000"));
+                }
+                if (sPic >= sPics.size()) {
+                    StringBuilder b = new StringBuilder();
+                    for (var p : sPics) b.append(p[0]).append(' ');
+                    log("PASS T-H8: helicopter pictures taken (" + b.toString().trim() + " + heli_door_guns_firing.png heli_fleet_far.png heli_fleet_near.png heli_paratroopers.png heli_canopy_close.png heli_crash_spin.png heli_captain_arrives.png): the builder reads each one");
+                    log("dbg T-H perf: server heli avg " + String.format(java.util.Locale.ROOT, "%.3f", ethan.warmachines.PerfStats.SERVER.avgMs("heli")) + " ms, parachute avg "
+                            + String.format(java.util.Locale.ROOT, "%.3f", ethan.warmachines.PerfStats.SERVER.avgMs("parachute")) + " ms; client heli-render avg "
+                            + String.format(java.util.Locale.ROOT, "%.3f", ethan.warmachines.PerfStats.CLIENT.avgMs("heli-render")) + " ms, chute-render avg "
+                            + String.format(java.util.Locale.ROOT, "%.3f", ethan.warmachines.PerfStats.CLIENT.avgMs("chute-render")) + " ms");
+                    server.execute(() -> {
+                        var np = gp(mc);
+                        hClear(np.level());
+                        ethan.warmachines.War.setActive(false);
+                        np.getAbilities().flying = false; np.onUpdateAbilities();
+                        np.setGameMode(net.minecraft.world.level.GameType.SURVIVAL);
+                        np.setPermanentlyInvulnerable(true);
+                    });
+                    hNext(mc);
+                    return;
+                }
+                hPicStep(mc);
+            }
+            default -> nextStage(mc);
+        }
+    }
+
+    private static volatile int hMark2;
+    private static volatile String hMsg2 = "";
+    private static final java.util.List<Vec3> hLandPos = new java.util.concurrent.CopyOnWriteArrayList<>();
+
+    private static ethan.warmachines.entity.Soldier withHelmet(ethan.warmachines.entity.Soldier s) { s.aircrewHelmet(); return s; }
+
+    /** The helicopter pictures: {name, server setup or null, camera {eye, look}, ready, camera 0 first person, the most ticks to wait, hold use}. */
+    private void hBuildPics(Minecraft mc) {
+        java.util.function.BooleanSupplier now = () -> sPicR > 34;
+        // scene A: a crewed gunship parked on the grass, rotor stopped, nose east
+        Runnable parked = () -> {
+            var np = gp(mc);
+            var l = np.level();
+            hClear(l);
+            ethan.warmachines.War.setActive(false);
+            np.setGameMode(net.minecraft.world.level.GameType.CREATIVE);
+            np.getAbilities().flying = true; np.onUpdateAbilities();
+            hH = ethan.warmachines.entity.Helicopter.spawnGunship(l, hv(0, 0, 0), -90f, false, null);
+            hH.displayPose(0f, 0f, 0f);
+        };
+        add("heli_side.png", parked, () -> new Vec3[]{hv(0.5, 2.6, 15.5), hv(0.5, 2.3, 0)}, now, 0, 60, false);
+        add("heli_front.png", null, () -> new Vec3[]{hv(13, 2.6, 0), hv(0, 2.2, 0)}, now, 0, 60, false);
+        add("heli_top.png", null, () -> new Vec3[]{hv(-2.5, 21, 0.5), hv(0, 0, 0)}, now, 0, 60, false);
+        add("heli_rear_left.png", null, () -> new Vec3[]{hv(-10.5, 4.5, -9.5), hv(0, 2.2, 0)}, now, 0, 60, false);
+        add("heli_cockpit.png", null, () -> new Vec3[]{hv(7.6, 2.9, 2.6), hv(3.7, 1.9, 0.4)}, now, 0, 60, false);
+        // scene B: the same in the air, rotor at speed (blur discs), the gunners at the door guns
+        Runnable hover = () -> {
+            var l = gp(mc).level();
+            hClear(l);
+            hH = ethan.warmachines.entity.Helicopter.spawnGunship(l, hv(0, 8, 0), -90f, false, null);
+            hH.displayPose(1f, 4f, 0f);
+        };
+        add("heli_three_quarter.png", hover, () -> new Vec3[]{hv(11, 15, 11.5), hv(0, 10, 0)}, now, 0, 60, false);
+        add("heli_door_gunners.png", null, () -> new Vec3[]{hv(0.6, 10.6, 7.0), hv(0.6, 9.8, 1.3)}, now, 0, 60, false);
+        add("heli_gunner_close.png", null, () -> new Vec3[]{hv(3.9, 10.3, 3.6), hv(1.9, 9.85, 1.4)}, now, 0, 60, false);
+        add("heli_hover_below.png", null, () -> new Vec3[]{hv(-9, 2.0, 9), hv(0, 9, 0)}, now, 0, 60, false);
+        // scene C: the Captain (black and gold, the white stripe, the tall antenna), parked
+        Runnable captain = () -> {
+            var np = gp(mc);
+            var l = np.level();
+            hClear(l);
+            ethan.warmachines.entity.Helicopter.resetCaptains();
+            hCap = ethan.warmachines.entity.Helicopter.spawnGunship(l, hv(0, 0, 0), -90f, true, null);
+            hCap.displayPose(0f, 0f, 0f);
+        };
+        add("heli_captain.png", captain, () -> new Vec3[]{hv(10.5, 4.5, 11.5), hv(0, 2.4, 0)}, now, 0, 60, false);
+        add("heli_captain_left.png", null, () -> new Vec3[]{hv(1.5, 3.2, -15), hv(1, 2.6, 0)}, now, 0, 60, false);
+        add("heli_captain_ramp.png", null, () -> new Vec3[]{hv(-10, 3.0, 2.5), hv(-2.5, 1.6, 0)}, now, 0, 60, false);
+        // scene D: the crew on foot, facing the camera: the pilot, the Captain's pilot (gold trim), a gunner, a paratrooper
+        Runnable crew = () -> {
+            var l = gp(mc).level();
+            hClear(l);
+            ethan.warmachines.entity.Soldier.Kind[] k = {ethan.warmachines.entity.Soldier.Kind.PILOT, ethan.warmachines.entity.Soldier.Kind.PILOT,
+                    ethan.warmachines.entity.Soldier.Kind.GUNNER, ethan.warmachines.entity.Soldier.Kind.PARATROOPER};
+            int[] v = {0, ethan.warmachines.entity.Soldier.GOLD, 0, 0};
+            for (int i = 0; i < 4; i++) {
+                Vec3 p = hv(0, 0, -2.4 + 1.6 * i);
+                var s = hSoldier(l, p, k[i], v[i]);
+                if (i == 2) s.aircrewHelmet();
+                s.setNoAi(true);
+                s.snapTo(p.x, p.y, p.z, -90f, 0f); s.setYHeadRot(-90f); s.setYBodyRot(-90f);
+                hUnits.add(s);
+            }
+        };
+        add("heli_crew.png", crew, () -> new Vec3[]{hv(4.6, 1.7, 0.0), hv(0, 1.1, 0)}, now, 0, 60, false);
+        add("heli_crew_back.png", null, () -> new Vec3[]{hv(-4.2, 1.8, 1.0), hv(0, 1.1, 0.8)}, now, 0, 60, false);
+    }
+
+    /** One tick of the picture list (as the soldier pictures): set up, place the camera, wait for the moment, take it. */
+    private void hPicStep(Minecraft mc) {
+        var server = mc.getSingleplayerServer();
+        Object[] p = sPics.get(sPic);
+        String name = (String) p[0];
+        int r = sPicR++;
+        int camType = (Integer) p[4];
+        int maxWait = (Integer) p[5];
+        if (r == 0) {
+            sTaken = false; sShotAt = -1;
+            if (p[1] != null) server.execute((Runnable) p[1]);
+        }
+        if (r == 6) {
+            @SuppressWarnings("unchecked") var cam = (java.util.function.Supplier<Vec3[]>) p[2];
+            server.execute(() -> {
+                Vec3[] c = cam.get();
+                var np = gp(mc);
+                np.teleportTo(c[0].x, c[0].y - 1.62, c[0].z);
+                sLook = c[1];
+            });
+        }
+        if (r >= 8) {
+            mc.player.getAbilities().flying = true;
+            mc.options.setCameraType(camType == 0 ? net.minecraft.client.CameraType.FIRST_PERSON : net.minecraft.client.CameraType.THIRD_PERSON_FRONT);
+            if (sLook != null) aim(mc, sLook);
+            hideHud(mc, true);
+        }
+        boolean ready = r >= 30 && ((java.util.function.BooleanSupplier) p[3]).getAsBoolean();
+        if (!sTaken && (ready || r >= maxWait)) {
+            sTaken = true; sShotAt = r;
+            shot(mc, name);
+            logNearCamera(mc, name);
+        }
+        if (sTaken && r >= sShotAt + 4) { sPic++; sPicR = 0; }
     }
 }

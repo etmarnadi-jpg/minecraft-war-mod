@@ -16,7 +16,9 @@ public final class SoldierMesh {
 
     public static final JetMesh.Part HELMET = helmet(), HELMET_NET = helmetNet(), BERET = beret(), BANDANA = bandana(),
             VEST = vest(), MAG_POUCHES = magPouches(), HEAVY = heavy(), PACK = pack(), SLING = sling(), MG_STRAP = mgStrap(),
-            PISTOL_RIG = pistolRig(), HOLSTER = holster(), KNEE_R = knee(-1), KNEE_L = knee(1), BOOT = boot();
+            PISTOL_RIG = pistolRig(), HOLSTER = holster(), KNEE_R = knee(-1), KNEE_L = knee(1), BOOT = boot(),
+            // war phase 7: the door gunner's headset, the paratrooper's harness, parachute pack and leg loops, the Captain's pilot's gold trim
+            HEADSET = headset(), HARNESS = harness(), CHUTE_PACK = chutePack(), LEG_LOOP = legLoop(), GOLD_TRIM = goldTrim();
 
     public static int triangles() {
         int t = 0;
@@ -149,6 +151,54 @@ public final class SoldierMesh {
         return b.done();
     }
 
+    /** Aircrew headset over the helmet: ear cups, the band over the top, the boom microphone round to the mouth (head space). */
+    static JetMesh.Part headset() {
+        JetMesh.B b = new JetMesh.B(false);
+        for (int s = -1; s <= 1; s += 2) {
+            b.tube(v(0.255f * s, -0.15f, 0.0f), v(0.335f * s, -0.15f, 0.0f), 0.085f, 0.075f, 12, patch(Kit.HEADSET), true, true);   // ear cup
+            b.tube(v(0.335f * s, -0.15f, 0.0f), v(0.345f * s, -0.15f, 0.0f), 0.05f, 0.04f, 10, patch(Kit.MIC), false, true);       // cup boss
+        }
+        // the band over the helmet shell
+        java.util.List<float[]> band = new java.util.ArrayList<>();
+        for (int i = 0; i <= 10; i++) {
+            double a = Math.PI * i / 10;
+            band.add(v((float) (-Math.cos(a) * 0.345), (float) (-0.20 - Math.sin(a) * 0.40), 0.01f));
+        }
+        for (int i = 0; i < band.size() - 1; i++) b.tube(band.get(i), band.get(i + 1), 0.022f, 0.022f, 6, patch(Kit.HEADSET), false, false);
+        // the boom mic from the left cup (the person's left is +x) round to the mouth
+        JetMesh.hose(b, new float[][]{{0.33f, -0.12f, -0.04f}, {0.30f, -0.08f, -0.18f}, {0.20f, -0.07f, -0.29f}, {0.07f, -0.08f, -0.31f}}, 0.012f, patch(Kit.HEADSET));
+        b.tube(v(0.08f, -0.08f, -0.31f), v(0.02f, -0.08f, -0.31f), 0.028f, 0.028f, 8, patch(Kit.MIC), true, true);
+        return b.done();
+    }
+
+    /** The Captain's pilot: a gold band round the flight helmet at the visor housing, and a gold stripe over the top (head space). */
+    static JetMesh.Part goldTrim() {
+        JetMesh.B b = new JetMesh.B(false);
+        float[] c = JetMesh.HELMET_C;
+        // the band just outside the rounded shell, above the visor housing (the shell is 0.336/0.345 across at y -0.50, 0.346/0.356 at -0.45)
+        DefenderMesh.band(b, c, 0.343f, 0.352f, JetMesh.HELMET_N, -0.452f, -0.502f, 0.012f, Kit.GOLD);
+        // the stripe over the crown, front to back, following the shell's curve
+        int m = 16;
+        double t0 = -1.05, t1 = 1.30;
+        for (int i = 0; i < m; i++) {
+            double a = t0 + (t1 - t0) * i / m, bq = t0 + (t1 - t0) * (i + 1) / m;
+            float[] p = crown(c, a), q = crown(c, bq);
+            float[] np = {0, (float) -Math.cos(a), (float) Math.sin(a)}, nq = {0, (float) -Math.cos(bq), (float) Math.sin(bq)};
+            b.quad(new float[][]{v(0.035f, p[1], p[2]), v(-0.035f, p[1], p[2]), v(-0.035f, q[1], q[2]), v(0.035f, q[1], q[2])},   // the shell's winding
+                    new float[][]{np, np, nq, nq}, new float[]{0, 1, 1, 0}, new float[]{0, 0, 1, 1}, patch(Kit.GOLD));
+        }
+        return b.done();
+    }
+
+    /** A point just outside the helmet shell's middle line (x 0) at angle a from the top (negative = toward the front). */
+    private static float[] crown(float[] c, double a) {
+        float ry = JetMesh.HELMET_RY * 1.02f, rz = JetMesh.HELMET_RZ * 1.02f, n = JetMesh.HELMET_N;
+        double cy = Math.cos(a), sz = Math.sin(a);
+        float y = (float) (c[1] - ry * Math.signum(cy) * Math.pow(Math.abs(cy), 2.0 / n));
+        float z = (float) (c[2] + rz * Math.signum(sz) * Math.pow(Math.abs(sz), 2.0 / n));
+        return v(0, y, z);
+    }
+
     // ------------------------------------------------------------------ body
     /** The plate carrier's parts every wearer has: shoulder straps, admin pouch with name tape and flag, the radio in its
      *  pouch on the back of the left shoulder with the antenna standing up past the head (the front of the left shoulder
@@ -233,6 +283,37 @@ public final class SoldierMesh {
         pouch(b, 0.03f, 0.42f, -0.25f, 0.10f, 0.60f, -0.19f, Kit.POUCH);
         pouch(b, 0.12f, 0.42f, -0.25f, 0.19f, 0.60f, -0.19f, Kit.POUCH);
         pouch(b, -0.21f, 0.40f, -0.24f, -0.03f, 0.60f, -0.19f, Kit.POUCH);
+        return b.done();
+    }
+
+    /** The paratrooper's harness: shoulder straps down the chest, the chest strap with its quick-release box, the belt (body space). */
+    static JetMesh.Part harness() {
+        JetMesh.B b = new JetMesh.B(false);
+        float[] out = {0, 0, -1}, back = {0, 0, 1};
+        for (int s = -1; s <= 1; s += 2) {
+            strip(b, new float[][]{{0.14f * s, -0.02f, 0.14f}, {0.15f * s, -0.03f, -0.10f}, {0.14f * s, 0.10f, -0.15f}, {0.12f * s, 0.45f, -0.15f}, {0.10f * s, 0.72f, -0.15f}}, 0.06f, 0.02f, out, Kit.HARNESS);
+            strip(b, new float[][]{{0.14f * s, -0.02f, 0.14f}, {0.13f * s, 0.30f, 0.15f}, {0.12f * s, 0.70f, 0.15f}}, 0.06f, 0.02f, back, Kit.HARNESS);
+        }
+        b.box(v(-0.16f, 0.24f, -0.185f), v(0.16f, 0.29f, -0.15f), patch(Kit.HARNESS));                 // chest strap
+        b.box(v(-0.05f, 0.40f, -0.20f), v(0.05f, 0.50f, -0.15f), patch(Kit.STEEL));                    // quick-release box
+        b.box(v(-0.26f, 0.66f, -0.175f), v(0.26f, 0.74f, 0.175f), patch(Kit.HARNESS));                 // belt
+        return b.done();
+    }
+
+    /** The parachute pack on the back (and the reserve on the belly) (body space). */
+    static JetMesh.Part chutePack() {
+        JetMesh.B b = new JetMesh.B(false);
+        b.box(v(-0.20f, 0.02f, 0.16f), v(0.20f, 0.62f, 0.38f), patch(Kit.CHUTE_PACK));
+        b.box(v(-0.21f, 0.05f, 0.30f), v(0.21f, 0.20f, 0.40f), patch(Kit.HARNESS));                   // top flap
+        b.box(v(-0.18f, 0.52f, -0.29f), v(0.18f, 0.70f, -0.15f), patch(Kit.CHUTE_PACK));             // reserve
+        b.box(v(0.13f, 0.56f, -0.31f), v(0.19f, 0.62f, -0.28f), patch(Kit.STEEL));                   // its handle
+        return b.done();
+    }
+
+    /** A harness leg loop round the top of the thigh (leg space). */
+    static JetMesh.Part legLoop() {
+        JetMesh.B b = new JetMesh.B(false);
+        b.box(v(-0.145f, 0.06f, -0.145f), v(0.145f, 0.13f, 0.145f), patch(Kit.HARNESS));
         return b.done();
     }
 

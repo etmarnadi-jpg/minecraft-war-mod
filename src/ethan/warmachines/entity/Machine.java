@@ -351,11 +351,13 @@ public abstract class Machine extends Mob implements ethan.warmachines.Side.Side
     }
 
     protected abstract float deathBlast();
+    /** False for a machine that blows up later by itself (the helicopter spins down first). */
+    protected boolean explodeOnDeath() { return true; }
 
     @Override
     public void die(DamageSource source) {
         super.die(source);
-        if (level() instanceof ServerLevel sl) {
+        if (explodeOnDeath() && level() instanceof ServerLevel sl) {
             sl.explode(this, getX(), getY() + 0.8, getZ(), deathBlast(), Level.ExplosionInteraction.TNT);
         }
     }

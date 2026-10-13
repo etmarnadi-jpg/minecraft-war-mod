@@ -38,7 +38,7 @@ a[a.index("--width")+1]="854"; a[a.index("--height")+1]="480"
 subprocess.Popen(a,cwd=T,stdout=open(T+"/out.log","w"),stderr=subprocess.STDOUT,start_new_session=True)
 PY
   crit=0
-  for i in {1..600}; do   # 30 min: phase 3 added the jet checks (about 2.5 min), phase 4 the big tank (about 3 min), phase 5 the soldiers (about 6 min)
+  for i in {1..900}; do   # 45 min: phase 7 added the helicopters (about 8 min); phase 3 added the jet checks (about 2.5 min), phase 4 the big tank (about 3 min), phase 5 the soldiers (about 6 min)
     sleep 3
     grep -q "BCTEST\] \(DONE\|ERROR\)" "$T/logs/latest.log" 2>/dev/null && break
     if [ "$(pressure)" -ge 4 ]; then crit=1; break; fi

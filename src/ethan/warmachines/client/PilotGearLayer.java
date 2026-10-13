@@ -17,7 +17,7 @@ import net.minecraft.client.renderer.texture.OverlayTexture;
  * (the player in third person, and later the AI pilots). Built once in {@link JetMesh}.
  */
 public class PilotGearLayer<S extends HumanoidRenderState, M extends HumanoidModel<S>> extends RenderLayer<S, M> {
-    private static final RenderType SOLID = RenderTypes.entityCutout(JetRenderer.TEXTURE);
+    private static final RenderType SOLID = RenderTypes.entityCutout(JetRenderer.TEXTURE), GOLD = RenderTypes.entityCutout(Kit.TEXTURE);
     /** Self-test: how many times the gear was drawn. */
     public static int drawn;
 
@@ -32,6 +32,8 @@ public class PilotGearLayer<S extends HumanoidRenderState, M extends HumanoidMod
         pose.pushPose();
         model.head.translateAndRotate(pose);
         out.submitCustomGeometry(pose, SOLID, (p, vc) -> JetRenderer.draw(JetMesh.GEAR_HEAD, p, vc, light, overlay));
+        if (s instanceof SoldierRenderState ss && ss.variant == ethan.warmachines.entity.Soldier.GOLD)   // the Captain's pilot
+            out.submitCustomGeometry(pose, GOLD, (p, vc) -> JetRenderer.draw(SoldierMesh.GOLD_TRIM, p, vc, light, overlay));
         pose.popPose();
         pose.pushPose();
         model.body.translateAndRotate(pose);

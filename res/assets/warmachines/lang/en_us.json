@@ -38,5 +38,8 @@
  "item.warmachines.catapult": "Catapult",
  "entity.warmachines.defender": "City Defender",
  "entity.warmachines.village_cannon": "Cannon",
- "entity.warmachines.village_catapult": "Catapult"
+ "entity.warmachines.village_catapult": "Catapult",
+ "item.warmachines.helicopter": "Helicopter",
+ "entity.warmachines.helicopter": "Helicopter",
+ "entity.warmachines.parachute": "Parachute"
 }
