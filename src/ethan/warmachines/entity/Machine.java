@@ -108,11 +108,192 @@ public abstract class Machine extends Mob implements ethan.warmachines.Side.Side
             }
             return InteractionResult.SUCCESS;
         }
+        // war spec 07B: numbered seats: the free seat nearest to where he looks (nobody has to be the driver first)
+        if (seatPointMesh(0) != null) {
+            if (player.getVehicle() == this) return InteractionResult.PASS;
+            if (level().isClientSide()) return InteractionResult.SUCCESS;
+            int s = pickSeat(player);
+            Vec3 e = player.getEyePosition().subtract(position()), d = player.getLookAngle();
+            lastPick = String.format(java.util.Locale.ROOT, "picked %d, eye %.2f,%.2f,%.2f look %.2f,%.2f,%.2f", s, e.x, e.y, e.z, d.x, d.y, d.z);
+            if (s >= 0 && takeSeat(player, s)) { seatPicks++; return InteractionResult.SUCCESS; }
+            return InteractionResult.PASS;
+        }
         if (!isVehicle() || getPassengers().size() < seats()) {
             if (!level().isClientSide()) player.startRiding(this);
             return InteractionResult.SUCCESS;
         }
         return InteractionResult.PASS;
+    }
+
+    // ---------------------------------------------------------------- war spec 07B: seat freedom, safe exits
+    /** Self-test: seats taken by a right-click, B swaps done, safe exits found. */
+    public static int seatPicks, seatSwaps, safeExits;
+    /** Self-test: the last safe exit's side (-1 left, +1 right, 0 front/back/top) of the machine. */
+    public static int lastExitSide;
+    /** Self-test: the last right-click seat pick (the seat, his eye from the machine, his look). */
+    public static String lastPick = "";
+
+    /** The seat (0..) this rider sits in, or -1 (machines without numbered seats: -1). */
+    public int seatNumberOf(Entity e) { return -1; }
+    /** True when seat s is free. */
+    public boolean seatIsFree(int s) { return false; }
+    /** A seat's feet in mesh space (+x right, +y up from the machine's bottom, -z front), or null: no numbered seats. */
+    public double[] seatPointMesh(int s) { return null; }
+    /** Server: puts a newcomer in seat s. */
+    public boolean takeSeat(Entity e, int s) { return false; }
+    /** Server: moves a rider already aboard to the free seat s. */
+    public boolean moveSeat(Entity e, int s) { return false; }
+    /** How many numbered seats (the B key cycles through them). */
+    public int seatCount() { return seats(); }
+    /** Mesh units to blocks (the transports are drawn 1.2 bigger since spec 07B). */
+    public double meshScale() { return 1.0; }
+
+    /** A mesh-space point in the world, heading only (no tilt). */
+    public Vec3 flatToWorld(double mx, double my, double mz) {
+        double k = meshScale();
+        return position().add(new Vec3(-mx * k, my * k, -mz * k).yRot(-getYRot() * Mth.DEG_TO_RAD));
+    }
+
+    /** Server, during a right-click: where his crosshair met the machine (from the machine's position), or null. */
+    private Vec3 clickAt;
+
+    /** Remembers where the right-click met the machine (the game passes it from the client's crosshair) for pickSeat. */
+    @Override
+    public InteractionResult interact(Player player, InteractionHand hand, Vec3 location) {
+        clickAt = location;
+        try { return super.interact(player, hand, location); } finally { clickAt = null; }
+    }
+
+    /**
+     * The free seat he points at, -1 if all are taken: a seat within 0.45 of his look line (the nearest along it, so the
+     * near one of two seats in line: a bench seat and the one across the bed behind it); otherwise the free seat nearest
+     * the spot where his crosshair met the machine (from behind a Humvee: a bench seat at the open back); with no such
+     * spot, the seat nearest his look line.
+     */
+    public int pickSeat(Player p) {
+        Vec3 eye = p.getEyePosition(), d = p.getLookAngle();
+        int best = -1;
+        double bt = Double.MAX_VALUE;
+        for (int s = 0; s < seatCount(); s++) {
+            double[] m = seatPointMesh(s);
+            if (m == null || !seatIsFree(s)) continue;
+            Vec3 at = flatToWorld(m[0], m[1] + 0.6, m[2]);
+            double t = at.subtract(eye).dot(d);
+            if (t > 0 && t < bt && eye.add(d.scale(t)).distanceToSqr(at) < 0.45 * 0.45) { bt = t; best = s; }
+        }
+        if (best >= 0) return best;
+        Vec3 hit = clickAt != null && clickAt.lengthSqr() < 12 * 12 ? position().add(clickAt) : null;
+        double bd = Double.MAX_VALUE;
+        for (int s = 0; s < seatCount(); s++) {
+            double[] m = seatPointMesh(s);
+            if (m == null || !seatIsFree(s)) continue;
+            Vec3 at = flatToWorld(m[0], m[1] + 0.6, m[2]);
+            double dist = hit != null ? hit.distanceToSqr(at) : eye.add(d.scale(Math.max(0, at.subtract(eye).dot(d)))).distanceToSqr(at);
+            if (dist < bd) { bd = dist; best = s; }
+        }
+        return best;
+    }
+
+    /**
+     * The crosshair's body for a machine longer than its square box: {half width, height, ahead of the middle, behind it}
+     * in blocks, turned with the machine; null = the box only (client/SeatPick).
+     */
+    public double[] pickBody() { return null; }
+
+    /**
+     * Client crosshair (client/SeatPick): how far along the look line (eye, unit dir) it meets this machine's long body or
+     * passes within 0.9 of one of its seats, up to max; -1 if not. A look from inside the long body counts only at a seat.
+     */
+    public double pickAlong(Vec3 eye, Vec3 dir, double max) {
+        double best = -1;
+        double[] b = pickBody();
+        if (b != null) {
+            float yaw = getYRot() * Mth.DEG_TO_RAD;
+            Vec3 le = eye.subtract(position()).yRot(yaw), ld = dir.yRot(yaw);
+            AABB box = new AABB(-b[0], 0, -b[3], b[0], b[1], b[2]);
+            if (!box.contains(le)) {
+                var hit = box.clip(le, le.add(ld.scale(max)));
+                if (hit.isPresent()) best = hit.get().distanceTo(le);
+            }
+        }
+        for (int s = 0; s < seatCount(); s++) {
+            double[] m = seatPointMesh(s);
+            if (m == null) continue;
+            Vec3 at = flatToWorld(m[0], m[1] + 0.6, m[2]);
+            double t = at.subtract(eye).dot(dir);
+            if (t > 0 && t <= max && (best < 0 || t < best) && eye.add(dir.scale(t)).distanceToSqr(at) < 0.81) best = t;
+        }
+        return best;
+    }
+
+    /** B inside: the next free seat after his (server). Returns the new seat, or -1 if every other seat is taken. */
+    public int swapSeat(Player p) {
+        int n = seatCount(), cur = seatNumberOf(p);
+        if (cur < 0 || seatPointMesh(0) == null) return -1;
+        for (int k = 1; k < n; k++) {
+            int s = (cur + k) % n;
+            if (seatIsFree(s) && moveSeat(p, s)) { seatSwaps++; return s; }
+        }
+        return -1;
+    }
+
+    /** Half the machine's width and length plus room to stand: where riders get out beside and behind it. */
+    protected double exitHalfWidth() { return getBbWidth() / 2 + 0.8; }
+    protected double exitHalfLength() { return getBbWidth() / 2 + 1.2; }
+
+    /**
+     * War spec 07B: where a rider gets out, always standing on solid ground and never inside blocks: the side a player
+     * looks toward (left or right of the machine; a soldier: his seat's side), then the other side, behind, ahead, and
+     * last on top of the machine. Null if there is no such place (the game's own rule then).
+     */
+    public Vec3 safeExit(LivingEntity rider) {
+        int s = seatNumberOf(rider);
+        double[] m = s >= 0 ? seatPointMesh(s) : null;
+        double sx = m != null ? m[0] : 0, sz = m != null ? m[2] * meshScale() : 0;
+        Vec3 right = new Vec3(-1, 0, 0).yRot(-getYRot() * Mth.DEG_TO_RAD);   // mesh +x in the world
+        double side = sx < 0 ? -1 : 1;
+        if (rider instanceof Player) {
+            double d = rider.getLookAngle().dot(right);
+            if (Math.abs(d) > 0.15) side = Math.signum(d);
+        }
+        double hw = exitHalfWidth(), hl = exitHalfLength(), k = meshScale();
+        double[][] c = {{side * hw, sz, side}, {side * hw, 0, side}, {-side * hw, sz, -side}, {-side * hw, 0, -side}, {0, hl, 0}, {0, -hl, 0},
+                {side * hw, hl * 0.7, side}, {-side * hw, hl * 0.7, -side}, {side * (hw + 1.5), sz, side}, {-side * (hw + 1.5), sz, -side}};
+        for (double[] q : c) {
+            Vec3 w = flatToWorld(q[0] / k, 0, q[1] / k);
+            Vec3 g = standNear(level(), rider, w);
+            if (g != null) { safeExits++; lastExitSide = (int) q[2]; return g; }
+        }
+        Vec3 top = standNear(level(), rider, new Vec3(getX(), getBoundingBox().maxY + 0.05, getZ()));
+        if (top != null) { safeExits++; lastExitSide = 0; }
+        return top;
+    }
+
+    /** A place to stand at this x/z near this height: solid ground under the feet and the rider's box free; null if none 3 up to 4 down. */
+    public static Vec3 standNear(Level l, LivingEntity rider, Vec3 c) {
+        BlockPos b = BlockPos.containing(c.x, c.y + 0.5, c.z);
+        for (int dy : new int[]{0, 1, -1, 2, -2, 3, -3, -4}) {
+            BlockPos p = b.above(dy);
+            double h = l.getBlockFloorHeight(p);
+            if (!net.minecraft.world.entity.vehicle.DismountHelper.isBlockFloorValid(h)) continue;
+            Vec3 at = new Vec3(c.x, p.getY() + h, c.z);
+            for (net.minecraft.world.entity.Pose pose : rider.getDismountPoses())
+                if (net.minecraft.world.entity.vehicle.DismountHelper.canDismountTo(l, at, rider, pose)) return at;
+        }
+        return null;
+    }
+
+    @Override
+    public Vec3 getDismountLocationForPassenger(LivingEntity passenger) {
+        Vec3 v = safeExit(passenger);
+        return v != null ? v : super.getDismountLocationForPassenger(passenger);
+    }
+
+    /** No fall damage for getting out of a machine (a helicopter high up gives a parachute or slow falling instead). */
+    @Override
+    protected void removePassenger(Entity e) {
+        super.removePassenger(e);
+        e.resetFallDistance();
     }
 
     @Override
@@ -173,6 +354,9 @@ public abstract class Machine extends Mob implements ethan.warmachines.Side.Side
      * Height of the solid column straight ahead: looks up to 1.5 blocks beyond the front edge, across the machine's
      * width, counting solid blocks upward from the level of the machine's bottom. Stops counting at maxClimb()+1.
      */
+    /** The top of the highest thing obstacleAhead() found (its collision shape: a fence is 1.5 high), absolute y. */
+    public double obstacleTop;
+
     public int obstacleAhead() {
         Vec3 f = forward();
         Vec3 right = new Vec3(-f.z, 0, f.x);
@@ -182,6 +366,7 @@ public abstract class Machine extends Mob implements ethan.warmachines.Side.Side
         int y0 = Mth.floor(getY() + 0.02);
         int limit = maxClimb() + 1;
         int best = 0;
+        double topY = y0;
         BlockPos.MutableBlockPos mp = new BlockPos.MutableBlockPos();
         for (double d = 0.25; d <= 1.5001; d += 0.4166) {
             for (double w = -half + 0.2; w <= half - 0.2 + 1e-6; w += Math.max(0.3, (2 * half - 0.4) / 6.0)) {
@@ -189,9 +374,17 @@ public abstract class Machine extends Mob implements ethan.warmachines.Side.Side
                 double z = getZ() + f.z * (reach + d) + right.z * w;
                 int h = 0;
                 while (h < limit && solid(mp.set(Mth.floor(x), y0 + h, Mth.floor(z)))) h++;
+                if (h > 0) {
+                    // spec 07B: the real top of the top block (a fence or a wall is 1.5 high, a slab 0.5)
+                    mp.set(Mth.floor(x), y0 + h - 1, Mth.floor(z));
+                    var shape = level().getBlockState(mp).getCollisionShape(level(), mp);
+                    double t = y0 + h - 1 + (shape.isEmpty() ? 1.0 : shape.max(net.minecraft.core.Direction.Axis.Y));
+                    if (t > topY) topY = t;
+                }
                 if (h > best) best = h;
             }
         }
+        obstacleTop = topY;
         return best;
     }
 
@@ -206,7 +399,7 @@ public abstract class Machine extends Mob implements ethan.warmachines.Side.Side
         int h = obstacleAhead();
         lastObstacle = h;
         if (h == 0 || h > maxClimb()) { climbing = false; return false; }
-        double top = Mth.floor(getY() + 0.02) + h;
+        double top = Math.max(Mth.floor(getY() + 0.02) + h, obstacleTop);
         double rise = top - getY() + 0.05;
         if (rise <= 0) { climbing = false; return false; }
         Vec3 f = forward();

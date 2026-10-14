@@ -45,13 +45,14 @@ public class TroopTruck extends Transport {
                 .add(Attributes.FOLLOW_RANGE, 16.0);
     }
 
-    @Override protected float topSpeed() { return 0.6f; }
-    @Override protected float turnPerTick() { return 3.5f; }
+    /** Spec 07B: speed 0.6 -> 0.72 (+20%), turn 3.5 -> 4.375 (+25%), climb 3 -> 4. */
+    @Override protected float topSpeed() { return 0.72f; }
+    @Override protected float turnPerTick() { return 4.375f; }
     @Override protected int seats() { return 10; }
     @Override protected Item dropItem() { return ModItems.TROOP_TRUCK; }
     @Override protected float crushDamageAt(double speed) { return speed > 0.35 ? (float) Math.min(40.0, speed * 24.0) : 0f; }
     @Override protected float deathBlast() { return 3.5f; }
-    @Override public int maxClimb() { return 3; }
+    @Override public int maxClimb() { return 4; }
 
     @Override
     protected float damageTakenScale(DamageSource source) {
@@ -74,28 +75,13 @@ public class TroopTruck extends Transport {
         return (s - 2) % 2 == 0 ? 90f : -90f;
     }
 
-    @Override protected double[] exitMesh(int s) {
-        if (s == 0) return v(-2.2, 0, -2.5);
-        if (s == 1) return v(2.2, 0, -2.5);
-        int b = s - 2;
-        return v(((b % 4) - 1.5) * 0.7, 0, LENGTH / 2 + 1.3 + (b / 4) * 0.8);
-    }
+    @Override protected double bodyLength() { return LENGTH; }
 
     @Override
     public int seatFor(Entity e) {
         if (e instanceof Player) return firstFree(0, 1, 2, 3, 4, 5, 6, 7, 8, 9);
         if (!(e instanceof LivingEntity)) return -1;
         return firstFree(2, 3, 4, 5, 6, 7, 8, 9, 1, 0);
-    }
-
-    @Override
-    protected int seatForUse(Player p) {
-        double[] m = lookedAt(p);
-        if (m != null && m[2] > 0.0) {
-            int s = firstFree(8, 9, 6, 7, 4, 5, 2, 3);
-            if (s >= 0) return s;
-        }
-        return seatFor(p);
     }
 
     @Override

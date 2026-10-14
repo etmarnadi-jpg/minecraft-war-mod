@@ -50,7 +50,7 @@ public class HeliRenderer extends EntityRenderer<Helicopter, HeliRenderer.State>
 
     public HeliRenderer(EntityRendererProvider.Context ctx) {
         super(ctx);
-        this.shadowRadius = 2.6f;
+        this.shadowRadius = 3.2f;
         this.shadowStrength = 0.6f;
     }
 
@@ -59,7 +59,7 @@ public class HeliRenderer extends EntityRenderer<Helicopter, HeliRenderer.State>
 
     @Override
     protected AABB getBoundingBoxForCulling(Helicopter e, float partial) {
-        return e.getBoundingBox().inflate(7.5, 3.0, 7.5);
+        return e.getBoundingBox().inflate(9.0, 3.5, 9.0);
     }
 
     @Override

@@ -13,13 +13,15 @@ import java.util.List;
 
 /**
  * The helicopter's triangle mesh (war phase 7, SPEC-07): built ONCE into float arrays, then only transformed and
- * submitted each frame ({@link HeliRenderer}). A utility gunship about 13 blocks long with a 14-block rotor.
+ * submitted each frame ({@link HeliRenderer}). A utility gunship about 16.5 blocks long with a 16.8-block rotor (spec 07B: grown from 13.8 and 14).
  * <p>Mesh space (blocks): +x right, +y up, -z nose; y = 0 under the skids (the same as {@link ethan.warmachines.entity.Helicopter}).
  * Parts: a teardrop fuselage lofted from 15 key cross-sections (rounded superellipses, eased between stations) with the
- * glass nose bubble cut from it (its own translucent pass) and the two big door openings left open (the cabin's dark inside
- * shell, floor and benches show through), the tail boom, the fin with the tail rotor's gearbox, the stabiliser, the engine
+ * glass nose bubble cut from it (its own translucent pass) and, since war spec 07B, both sides OPEN from the cockpit
+ * bulkhead back to the tail boom (only the belly under the floor, a slim roof strip and the rear bulkhead stay; you see
+ * straight through the cabin), the tail boom, the fin with the tail rotor's gearbox, the stabiliser, the engine
  * hump with intakes and two exhausts, the mast and swashplate, skids on their cross tubes, the stub wings with a gun pod
- * under each tip, four pintle posts at the doors, the cockpit (seats, panel, sticks), the window frames; the Captain's
+ * under each tip, four open swing arms for the door guns, a troop bench down the middle, the cockpit (seats, panel,
+ * sticks), the window frames; the Captain's
  * version adds the open rear ramp with the centre pintle and the tall antenna. The rotor (4 blades, hub, grips), the tail
  * rotor and the two blur discs are separate parts the renderer turns.
  * <p>Texture (tools/gen_heli.py makes heli.png and heli_captain.png, 256 x 256; the two must agree): planar by the facing of
@@ -56,11 +58,39 @@ public final class HeliMesh {
 
     static JetMesh.UV patch(float[] r) { return JetMesh.patch(r); }
 
-    // ------------------------------------------------------------------ key points (must agree with Helicopter)
-    public static final float ROTOR_Y = 4.42f, MAST_Z = -0.2f, ROTOR_R = 7.0f;
-    public static final float[] TAIL_HUB = {-0.42f, 3.62f, 7.62f};
-    public static final float TAIL_R = 1.15f;
-    public static final float PINTLE_Y = 1.82f;
+    // ------------------------------------------------------------------ the size (war spec 07B)
+    /**
+     * The airframe is drawn in "design" units (the phase 7 shape) and then grown into the final mesh space: 1.25 wider,
+     * 1.2 taller, 1.12 longer overall and the straight cabin (design z -2.6..1.0) stretched by STRETCH more, so the cabin
+     * is about 1.4 longer, 1.25 wider and 1.2 taller than in phase 7. Everything the entity uses is in final units.
+     */
+    public static final float SX = 1.25f, SY = 1.2f, SZ = 1.12f, STRETCH = 0.9f, CAB0 = -2.6f, CAB_LEN = 3.6f, ROTOR_SCALE = 1.2f;
+
+    /** Design z to final z. */
+    public static float gz(float z) { return SZ * (z + STRETCH * JetMesh.clamp((z - CAB0) / CAB_LEN, 0f, 1f) - STRETCH / 2f); }
+    /** d(final z)/d(design z) at design z. */
+    static float gzd(float z) { return SZ * (1f + (z > CAB0 && z < CAB0 + CAB_LEN ? STRETCH / CAB_LEN : 0f)); }
+
+    /** Grows everything built so far in b from design units to final units (normals by the inverse scale). */
+    static void grow(JetMesh.B b) {
+        b.mapAll((p, n) -> {
+            float jz = gzd(p[2]);
+            p[0] *= SX; p[1] *= SY; p[2] = gz(p[2]);
+            float nx = n[0] / SX, ny = n[1] / SY, nz = n[2] / jz, l = (float) Math.sqrt(nx * nx + ny * ny + nz * nz);
+            if (l > 1e-9f) { n[0] = nx / l; n[1] = ny / l; n[2] = nz / l; }
+        });
+    }
+
+    static void scaleAll(JetMesh.B b, float k) { b.mapAll((p, n) -> { p[0] *= k; p[1] *= k; p[2] *= k; }); }
+
+    // ------------------------------------------------------------------ key points (design units for the airframe)
+    static final float ROTOR_Y_D = 4.42f, MAST_Z_D = -0.2f, ROTOR_R_D = 7.0f, TAIL_R_D = 1.15f;
+    static final float[] TAIL_HUB_D = {-0.42f, 3.62f, 7.62f};
+
+    // ------------------------------------------------------------------ key points (final units; must agree with Helicopter)
+    public static final float ROTOR_Y = ROTOR_Y_D * SY, MAST_Z = gz(MAST_Z_D), ROTOR_R = ROTOR_R_D * ROTOR_SCALE;
+    public static final float[] TAIL_HUB = {TAIL_HUB_D[0] * SX, TAIL_HUB_D[1] * SY, gz(TAIL_HUB_D[2])};
+    public static final float TAIL_R = TAIL_R_D * ROTOR_SCALE;
 
     // ------------------------------------------------------------------ fuselage
     /** Key cross-sections: z, centre height, half width, top half height, bottom half height, roundness exponent. */
@@ -142,10 +172,16 @@ public final class HeliMesh {
 
     static final int SOLID = 0, GLASSY = 1, OPEN = 2;
 
-    /** What a hull quad is, by its centre: glass (the nose bubble), open (the doors; the Captain's ramp) or solid. */
+    /** Design z where the open sides end (the normal one at the rear bulkhead, the Captain's at the end of his ramp). */
+    static final float OPEN_FROM = -2.75f, OPEN_TO = 2.45f, OPEN_TO_CAPTAIN = 3.7f, OPEN_ABOVE = 1.0f, ROOF_HALF = 0.7f;
+
+    /**
+     * What a hull quad is, by its centre: glass (the nose bubble), open or solid. War spec 07B: both sides are open from the
+     * cockpit bulkhead back to the tail boom above the floor; only the belly under the floor and a slim roof strip stay.
+     */
     static int kind(float[] c, boolean captain) {
         float x = c[0], y = c[1], z = c[2];
-        if (z > -2.6f && z < 1.0f && y > 1.15f && y < 2.92f && Math.abs(x) > 0.6f) return OPEN;
+        if (z > OPEN_FROM && z < (captain ? OPEN_TO_CAPTAIN : OPEN_TO) && y > OPEN_ABOVE && Math.abs(x) > ROOF_HALF) return OPEN;
         if (captain && z > 1.95f && z < 3.75f && y < 1.92f) return OPEN;
         if (z < -2.95f && y > 1.98f && !(z > -3.7f && y > 2.86f)) return GLASSY;
         return SOLID;
@@ -256,31 +292,6 @@ public final class HeliMesh {
         b.box(v(-1.00f, 1.80f, -4.75f), v(1.00f, 2.25f, -4.40f), patch(PANEL));                   // instrument panel
         b.box(v(-1.04f, 2.25f, -4.80f), v(1.04f, 2.33f, -4.30f), patch(DARK));                    // glare shield
         b.box(v(-0.14f, 0.83f, -4.45f), v(0.14f, 1.60f, -3.30f), patch(PANEL));                   // centre console
-        // cabin benches: the troop seat along the back wall, folding seats facing in
-        float bz = captain ? 1.30f : 1.55f;
-        if (!captain) {
-            b.box(v(-1.20f, 0.83f, bz - 0.25f), v(1.20f, 1.40f, bz + 0.25f), patch(SEAT));
-            b.box(v(-1.20f, 1.40f, bz + 0.25f), v(1.20f, 2.60f, bz + 0.40f), patch(SEAT));
-        } else {
-            for (float z : new float[]{-0.8f, 1.3f})
-                for (int sd = -1; sd <= 1; sd += 2) {
-                    b.box(v(0.70f * sd - 0.28f, 0.83f, z - 0.28f), v(0.70f * sd + 0.28f, 1.42f, z + 0.28f), patch(SEAT));
-                }
-        }
-    }
-
-    static void doorFrames(JetMesh.B b) {
-        for (int sd = -1; sd <= 1; sd += 2) {
-            // posts at both ends of the opening, the sill and the top rail with the door track
-            for (float z : new float[]{-2.62f, 1.02f})
-                b.box(v(sd > 0 ? 1.28f : -1.46f, 1.10f, z - 0.06f), v(sd > 0 ? 1.46f : -1.28f, 2.96f, z + 0.06f), patch(FRAME));
-            b.box(v(sd > 0 ? 1.27f : -1.46f, 1.08f, -2.62f), v(sd > 0 ? 1.46f : -1.27f, 1.16f, 1.02f), patch(FRAME));
-            b.box(v(sd > 0 ? 1.27f : -1.46f, 2.90f, -2.62f), v(sd > 0 ? 1.46f : -1.27f, 2.98f, 1.02f), patch(FRAME));
-            b.box(v(sd > 0 ? 1.40f : -1.50f, 2.94f, -2.62f), v(sd > 0 ? 1.50f : -1.40f, 3.02f, 3.0f), patch(METAL));   // door track
-            // the slid-back door (open): a panel on the hull behind the opening
-            b.box(v(sd > 0 ? 1.37f : -1.52f, 1.22f, 1.10f), v(sd > 0 ? 1.52f : -1.37f, 2.84f, 2.35f), AUTO);
-            b.box(v(sd > 0 ? 1.50f : -1.535f, 2.05f, 1.35f), v(sd > 0 ? 1.535f : -1.50f, 2.60f, 2.10f), patch(WINDOW));   // its window (tinted glass)
-        }
     }
 
     static void windowFrames(JetMesh.B b) {
@@ -327,9 +338,9 @@ public final class HeliMesh {
             b.tube(v(1.02f * sd, 3.42f, 2.05f), v(1.00f * sd, 3.42f, 1.95f), 0.15f, 0.15f, 12, patch(SOOT), false, true);
         }
         // mast, swashplate and pitch links (the rotor head itself turns: ROTOR)
-        b.tube(v(0, 3.55f, MAST_Z), v(0, ROTOR_Y - 0.02f, MAST_Z), 0.13f, 0.11f, 12, patch(METAL), false, false);
-        b.tube(v(0, 3.78f, MAST_Z), v(0, 3.86f, MAST_Z), 0.34f, 0.34f, 16, patch(METAL), true, true);
-        b.tube(v(0, 3.50f, MAST_Z), v(0, 3.66f, MAST_Z), 0.40f, 0.30f, 16, AUTO, true, true);   // the mast fairing
+        b.tube(v(0, 3.55f, MAST_Z_D), v(0, ROTOR_Y_D - 0.02f, MAST_Z_D), 0.13f, 0.11f, 12, patch(METAL), false, false);
+        b.tube(v(0, 3.78f, MAST_Z_D), v(0, 3.86f, MAST_Z_D), 0.34f, 0.34f, 16, patch(METAL), true, true);
+        b.tube(v(0, 3.50f, MAST_Z_D), v(0, 3.66f, MAST_Z_D), 0.40f, 0.30f, 16, AUTO, true, true);   // the mast fairing
         // anti-collision light on the hump, a blade antenna under the belly
         b.tube(v(0, 3.66f, 1.95f), v(0, 3.74f, 1.95f), 0.06f, 0.05f, 8, patch(LAMP), false, true);
         b.box(v(-0.02f, 0.40f, 0.30f), v(0.02f, 0.73f, 0.80f), patch(ANTENNA));
@@ -339,7 +350,7 @@ public final class HeliMesh {
         // fin: swept, thick at the root, the tail rotor gearbox on its left side
         float[] r0 = v(0, 2.85f, 6.70f), r1 = v(0, 2.85f, 8.05f), t1 = v(0, 4.55f, 8.40f), t0 = v(0, 4.55f, 7.75f);
         slab(b, v(0, r0[1], r0[2]), v(0, r1[1], r1[2]), v(0, t1[1], t1[2]), v(0, t0[1], t0[2]), 0.16f, AUTO);
-        float[] g = TAIL_HUB;
+        float[] g = TAIL_HUB_D;
         b.tube(v(-0.08f, g[1], g[2]), v(g[0] + 0.05f, g[1], g[2]), 0.18f, 0.14f, 12, patch(METAL), true, false);   // gearbox
         b.tube(v(0, 3.4f, 7.2f), v(0, 4.4f, 7.9f), 0.06f, 0.06f, 8, patch(METAL), false, false);                // drive shaft cover
         // horizontal stabiliser
@@ -389,16 +400,42 @@ public final class HeliMesh {
         }
     }
 
-    /** A pintle post from the floor up to the mount at (x, PINTLE_Y, z), with a socket on top. */
-    static void pintle(JetMesh.B b, float x, float z, float floor) {
-        b.tube(v(x, floor, z), v(x, PINTLE_Y - 0.10f, z), 0.045f, 0.040f, 8, patch(METAL), true, false);
-        b.tube(v(x, PINTLE_Y - 0.12f, z), v(x, PINTLE_Y, z), 0.07f, 0.07f, 10, patch(DARK), true, true);
-        b.tube(v(x, floor, z), v(x - Math.signum(x) * 0.25f, floor, z + 0.25f), 0.03f, 0.03f, 6, patch(METAL), false, true);   // brace foot
+    /** A pintle post (final units) from the floor up to the mount at (x, top, z), with a socket on top: the Captain's ramp gun. */
+    static void pintle(JetMesh.B b, float x, float z, float floor, float top) {
+        b.tube(v(x, floor, z), v(x, top - 0.12f, z), 0.055f, 0.048f, 8, patch(METAL), true, false);
+        b.tube(v(x, top - 0.14f, z), v(x, top, z), 0.085f, 0.085f, 10, patch(DARK), true, true);
+        b.tube(v(x, floor, z), v(x - 0.30f, floor, z + 0.30f), 0.035f, 0.035f, 6, patch(METAL), false, true);   // brace foot
+    }
+
+    /**
+     * War spec 07B: a door gun's open swing arm (final units): a thin post at the floor edge, an arm out over the open side to
+     * the mount at (x, top, z) and the socket. Nothing else stands between the guns.
+     */
+    static void swingArm(JetMesh.B b, float x, float z, float floor, float top) {
+        float sd = Math.signum(x), px = x - sd * 0.26f, ay = top - 0.20f;
+        b.tube(v(px, floor, z), v(px, ay + 0.04f, z), 0.055f, 0.048f, 8, patch(METAL), true, true);       // post
+        b.tube(v(px, ay, z), v(x, ay, z), 0.045f, 0.045f, 8, patch(METAL), true, true);                   // the arm out
+        b.tube(v(x, ay - 0.02f, z), v(x, top, z), 0.085f, 0.085f, 10, patch(DARK), true, true);           // the socket
+        b.tube(v(px, floor, z - 0.32f), v(px, floor + 0.55f, z), 0.03f, 0.03f, 6, patch(METAL), true, false);   // braces fore and aft
+        b.tube(v(px, floor, z + 0.32f), v(px, floor + 0.55f, z), 0.03f, 0.03f, 6, patch(METAL), true, false);
+    }
+
+    /** War spec 07B: the troop bench down the middle of the cabin (final units): two rows back to back, facing out to the open sides. */
+    static void bench(JetMesh.B b, float floor, float z0, float z1) {
+        b.box(v(-0.62f, floor, z0), v(0.62f, floor + 0.10f, z1), patch(METAL));                // the base rail
+        b.box(v(-0.60f, floor + 0.48f, z0), v(0.60f, floor + 0.60f, z1), patch(SEAT));         // the seat (a sitter's hips are 0.62 up)
+        for (float z : new float[]{z0 + 0.12f, (z0 + z1) / 2f, z1 - 0.12f}) {
+            for (int sd = -1; sd <= 1; sd += 2) b.box(v(0.40f * sd - 0.04f, floor + 0.10f, z - 0.04f), v(0.40f * sd + 0.04f, floor + 0.48f, z + 0.04f), patch(METAL));   // legs
+            b.tube(v(0, floor + 0.60f, z), v(0, floor + 1.25f, z), 0.035f, 0.035f, 6, patch(METAL), true, true);   // the back's posts
+        }
+        // the shared back: two thin rails (a tube frame like a real troop seat), so you can see through the cabin over the bench
+        for (float y : new float[]{floor + 0.85f, floor + 1.22f})
+            b.tube(v(0, y, z0), v(0, y, z1), 0.04f, 0.04f, 6, patch(SEAT), true, true);
     }
 
     static void antenna(JetMesh.B b, boolean captain) {
         if (captain) {
-            b.tube(v(0, 2.95f, 3.40f), v(0, 4.95f, 3.65f), 0.035f, 0.015f, 6, patch(ANTENNA), true, true);   // the Captain's tall antenna
+            b.tube(v(0, 2.95f, 3.40f), v(0, 4.95f, 3.65f), 0.035f, 0.015f, 6, patch(ANTENNA), true, true);   // the Captain's tall antenna (design units)
             b.tube(v(0, 4.95f, 3.65f), v(0, 5.02f, 3.66f), 0.035f, 0.035f, 6, patch(TRIM), true, true);
         } else b.tube(v(0, 2.95f, 3.40f), v(0, 3.60f, 3.55f), 0.03f, 0.015f, 6, patch(ANTENNA), true, true);
     }
@@ -425,7 +462,7 @@ public final class HeliMesh {
             int n = 7;
             float[][][] rings = new float[n][][];
             for (int i = 0; i < n; i++) {
-                float rr = 0.70f + (ROTOR_R - 0.70f) * i / (n - 1);
+                float rr = 0.70f + (ROTOR_R_D - 0.70f) * i / (n - 1);
                 float ch = 0.42f, th = i == 0 ? 0.07f : 0.055f;
                 float tw = (float) Math.toRadians(8 - 6.0 * i / (n - 1));
                 float[][] af = {{0.50f, 0}, {0.30f, 0.6f}, {-0.10f, 0.5f}, {-0.50f, 0.04f}, {-0.10f, -0.3f}, {0.30f, -0.4f}};
@@ -433,7 +470,7 @@ public final class HeliMesh {
                 for (int q = 0; q < af.length; q++) {
                     float c = af[q][0] * ch, h = af[q][1] * th;
                     float cc = c * (float) Math.cos(tw) - h * (float) Math.sin(tw), hh = c * (float) Math.sin(tw) + h * (float) Math.cos(tw);
-                    rings[i][q] = v(cx * rr + px * cc, hh - 0.02f * rr / ROTOR_R, cz * rr + pz * cc);
+                    rings[i][q] = v(cx * rr + px * cc, hh - 0.02f * rr / ROTOR_R_D, cz * rr + pz * cc);
                 }
             }
             b.loft(rings, true, patch(BLADE), true, false);
@@ -451,11 +488,12 @@ public final class HeliMesh {
             float[][][] tipGrow = new float[2][][];
             for (int i = 0; i < 2; i++) {
                 tipGrow[i] = new float[tip[i].length][];
-                float[] cen = v(cx * (ROTOR_R - (i == 0 ? 0.55f : 0f)), 0, cz * (ROTOR_R - (i == 0 ? 0.55f : 0f)));
+                float[] cen = v(cx * (ROTOR_R_D - (i == 0 ? 0.55f : 0f)), 0, cz * (ROTOR_R_D - (i == 0 ? 0.55f : 0f)));
                 for (int q = 0; q < tip[i].length; q++) tipGrow[i][q] = add(cen, scale(sub(tip[i][q], cen), 1.06f));
             }
             b.loft(tipGrow, true, patch(TIP), true, false);
         }
+        scaleAll(b, ROTOR_SCALE);
         return b.done();
     }
 
@@ -479,9 +517,10 @@ public final class HeliMesh {
         for (int k = 0; k < 4; k++) {
             double a = Math.PI / 2 * k;
             float cy = (float) Math.cos(a), cz = (float) Math.sin(a);
-            slab(b, v(0, cy * 0.10f - cz * 0.09f, cz * 0.10f + cy * 0.09f), v(0, cy * TAIL_R - cz * 0.08f, cz * TAIL_R + cy * 0.08f),
-                    v(0, cy * TAIL_R + cz * 0.08f, cz * TAIL_R - cy * 0.08f), v(0, cy * 0.10f + cz * 0.09f, cz * 0.10f - cy * 0.09f), 0.035f, patch(BLADE));
+            slab(b, v(0, cy * 0.10f - cz * 0.09f, cz * 0.10f + cy * 0.09f), v(0, cy * TAIL_R_D - cz * 0.08f, cz * TAIL_R_D + cy * 0.08f),
+                    v(0, cy * TAIL_R_D + cz * 0.08f, cz * TAIL_R_D - cy * 0.08f), v(0, cy * 0.10f + cz * 0.09f, cz * 0.10f - cy * 0.09f), 0.035f, patch(BLADE));
         }
+        scaleAll(b, ROTOR_SCALE);
         return b.done();
     }
 
@@ -496,22 +535,30 @@ public final class HeliMesh {
             boolean captain = c == 1;
             JetMesh.B b = new JetMesh.B(false), in = new JetMesh.B(false);
             hull(b, captain ? null : glass, 1f, false, captain, -99f, 99f, AUTO);
+            if (!captain) grow(glass);
             // the nose tip and the tail end
             float[][] tail = new float[RING][];
             for (int j = 0; j < RING; j++) tail[j] = sectionPoint(ST[ST.length - 1], Math.PI * 2 * j / RING, 1f);
             b.cap(tail, v(0, 0, 1), AUTO);
             cockpitAndCabin(b, in, captain);
-            doorFrames(b);
             windowFrames(b);
             engine(b);
             tail(b);
             skids(b);
             stubWings(b);
             antenna(b, captain);
-            for (double[] g : ethan.warmachines.entity.Helicopter.DOOR_GUN) pintle(b, (float) g[0], (float) g[2], 0.83f);
+            if (captain) ramp(b);
+            // everything above is the phase 7 shape in design units: grow it to the bigger, roomier final size (spec 07B)
+            grow(b);
+            grow(in);
+            // the open cabin's fittings, in final units: the door guns' swing arms (no door frames, posts or panels any more)
+            // and the troop bench down the middle
+            float floor = (float) ethan.warmachines.entity.Helicopter.FEET_Y;
+            for (double[] g : ethan.warmachines.entity.Helicopter.DOOR_GUN) swingArm(b, (float) g[0], (float) g[2], floor, (float) g[1]);
+            bench(b, floor, (float) ethan.warmachines.entity.Helicopter.BENCH_Z0, (float) ethan.warmachines.entity.Helicopter.BENCH_Z1);
             if (captain) {
-                ramp(b);
-                pintle(b, 0f, (float) ethan.warmachines.entity.Helicopter.RAMP_GUN[2], 0.72f);
+                double[] rg = ethan.warmachines.entity.Helicopter.RAMP_GUN;
+                pintle(b, 0f, (float) rg[2], 0.72f * SY, (float) rg[1]);
             }
             bodies[c] = b;
             insides[c] = in;

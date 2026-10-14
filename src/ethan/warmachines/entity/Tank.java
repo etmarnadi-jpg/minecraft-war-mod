@@ -7,8 +7,14 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
+import net.minecraft.network.syncher.EntityDataAccessor;
+import net.minecraft.network.syncher.EntityDataSerializers;
+import net.minecraft.network.syncher.SynchedEntityData;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EntityDimensions;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.entity.ai.attributes.AttributeSupplier;
 import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.item.Item;
@@ -39,13 +45,88 @@ public class Tank extends Machine {
                 .add(Attributes.FOLLOW_RANGE, 16.0);
     }
 
-    @Override protected float topSpeed() { return 0.37f; }
+    // spec 07B: speed 0.37 -> 0.4255 (+15%), climb 7 -> 9, a second seat (the commander behind the driver)
+    @Override protected float topSpeed() { return 0.4255f; }
     @Override protected float turnPerTick() { return 3.2f; }
-    @Override protected int seats() { return 1; }
+    @Override protected int seats() { return 2; }
     @Override protected Item dropItem() { return ModItems.TANK; }
     @Override protected float crushDamageAt(double speed) { return speed > 0.12 ? 18f : 0f; }
     @Override protected float deathBlast() { return 5f; }
-    @Override public int maxClimb() { return 7; }
+    @Override public int maxClimb() { return 9; }
+
+    // ---- spec 07B: two numbered seats on the small tank (driver and commander); the big tank keeps its own five ----
+    private static final EntityDataAccessor<String> DATA_TANK_SEATS = SynchedEntityData.defineId(Tank.class, EntityDataSerializers.STRING);
+    private final SeatTable table = new SeatTable(this, 2, DATA_TANK_SEATS);
+    /** Seat feet in mesh space (+x right, -z front): the driver on the turret, the commander on the back deck. */
+    private static final double[][] SEAT = {{0, 1.35, 0}, {0, 1.0, 1.3}};
+
+    private boolean own() { return !(this instanceof BigTank); }
+
+    @Override
+    protected void defineSynchedData(SynchedEntityData.Builder b) {
+        super.defineSynchedData(b);
+        b.define(DATA_TANK_SEATS, "");
+    }
+
+    @Override public int seatNumberOf(Entity e) { return own() ? table.of(e) : super.seatNumberOf(e); }
+    @Override public boolean seatIsFree(int s) { return own() ? table.free(s) : super.seatIsFree(s); }
+    @Override public double[] seatPointMesh(int s) { return own() ? (s >= 0 && s < 2 ? SEAT[s] : null) : super.seatPointMesh(s); }
+
+    @Override
+    public boolean takeSeat(Entity e, int s) {
+        if (!own()) return super.takeSeat(e, s);
+        if (s >= 0 && !table.free(s)) return false;
+        table.pending = s;
+        boolean ok = e.startRiding(this);
+        table.pending = -1;
+        return ok;
+    }
+
+    @Override public boolean moveSeat(Entity e, int s) { return own() ? table.move(e, s) : super.moveSeat(e, s); }
+
+    @Override
+    protected boolean canAddPassenger(Entity e) {
+        if (!own()) return super.canAddPassenger(e);
+        if (level().isClientSide()) return true;
+        return table.pending >= 0 ? table.free(table.pending) : table.firstFree() >= 0;
+    }
+
+    @Override
+    protected void addPassenger(Entity e) {
+        super.addPassenger(e);
+        if (own() && !level().isClientSide()) table.added(e);
+    }
+
+    @Override
+    protected void removePassenger(Entity e) {
+        super.removePassenger(e);
+        if (own() && !level().isClientSide()) table.removed(e);
+    }
+
+    @Override
+    public void onSyncedDataUpdated(EntityDataAccessor<?> key) {
+        super.onSyncedDataUpdated(key);
+        if (DATA_TANK_SEATS.equals(key) && level().isClientSide()) table.read(entityData);
+    }
+
+    /** The driver (seat 0) drives and fires the cannon and rockets; the commander looks and shoots all round with his own gun. */
+    @Override
+    public LivingEntity getControllingPassenger() {
+        if (!own()) return super.getControllingPassenger();
+        return table.occupant(0) instanceof Player p ? p : null;
+    }
+
+    @Override
+    protected Vec3 getPassengerAttachmentPoint(Entity passenger, EntityDimensions dims, float scale) {
+        if (!own()) return super.getPassengerAttachmentPoint(passenger, dims, scale);
+        double[] m = SEAT[Math.max(0, table.of(passenger))];
+        return new Vec3(-m[0], m[1], -m[2]).yRot(-getYRot() * net.minecraft.util.Mth.DEG_TO_RAD);
+    }
+
+    /** True if this rider works the tank's cannon (the driver; on the big tank everyone as before). */
+    public boolean firesCannon(Entity p) {
+        return !own() || getControllingPassenger() == p;
+    }
 
     @Override protected float bulletScale() { return 0.2f; }
     @Override protected float explosionScale() { return 0.5f; }

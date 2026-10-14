@@ -38,7 +38,7 @@ public class TransportRenderer extends EntityRenderer<Transport, TransportRender
 
     public TransportRenderer(EntityRendererProvider.Context ctx) {
         super(ctx);
-        this.shadowRadius = 2.0f;
+        this.shadowRadius = 2.4f;
     }
 
     /** Builds the meshes now, not on the first frame one is seen. */
@@ -49,7 +49,7 @@ public class TransportRenderer extends EntityRenderer<Transport, TransportRender
     }
 
     @Override public State createRenderState() { return new State(); }
-    @Override protected AABB getBoundingBoxForCulling(Transport e, float partial) { return e.getBoundingBox().inflate(4.0); }
+    @Override protected AABB getBoundingBoxForCulling(Transport e, float partial) { return e.getBoundingBox().inflate(4.8); }
     @Override protected Component getNameTag(Transport e) { return null; }
 
     @Override
@@ -82,6 +82,8 @@ public class TransportRenderer extends EntityRenderer<Transport, TransportRender
         final RenderType kit = s.olive ? OLIVE : TAN;
         pose.pushPose();
         pose.rotateDegrees(Axis.YP, 180f - s.yaw);
+        final float k = (float) ethan.warmachines.entity.Transport.SCALE;   // spec 07B: drawn 1.2 bigger, roomier inside
+        pose.scale(k, k, k);
         if (s.truck) {
             out.submitCustomGeometry(pose, kit, (p, vc) -> JetRenderer.draw(MotorMesh.TRUCK, p, vc, light, overlay));
             wheels(pose, out, kit, MotorMesh.TRUCK_WHEEL, MotorMesh.T_WHEEL_X, MotorMesh.T_WHEEL_R, MotorMesh.T_FRONT, MotorMesh.T_REAR, s.wheel, light, overlay);
@@ -115,6 +117,8 @@ public class TransportRenderer extends EntityRenderer<Transport, TransportRender
     private static void turret(State s, PoseStack pose, SubmitNodeCollector out, RenderType kit, int light, int overlay) {
         pose.pushPose();
         pose.translate(0f, MotorMesh.RING_Y, MotorMesh.RING_Z);
+        final float u = 1f / (float) ethan.warmachines.entity.Transport.SCALE;   // the turret and gun keep their phase 8 size on the bigger body
+        pose.scale(u, u, u);
         pose.rotateDegrees(Axis.YP, -s.gunYaw);   // + gunYaw turns the gun toward +x (the right)
         out.submitCustomGeometry(pose, kit, (p, vc) -> JetRenderer.draw(MotorMesh.HUMVEE_TURRET, p, vc, light, overlay));
         pose.translate(0f, MotorMesh.PIVOT_UP, -MotorMesh.PIVOT_FWD);

@@ -55,29 +55,38 @@ import java.util.UUID;
  */
 public class Helicopter extends Machine implements GunMount {
     // ---- numbers (SPEC-07) ----
-    public static final double FWD = 1.0, BACK = 0.4, STRAFE = 0.5, CLIMB = 0.35, DESCEND = 0.3;
-    public static final float MAX_PITCH = 14f, MAX_ROLL = 18f, MAX_YAW_RATE = 2.5f, PITCH_RATE = 1.5f, ROLL_RATE = 2f;
+    /** Spec 07B loosened the limits: forward 1.0 -> 1.15 (+15%), climb 0.35 -> 0.42 (+20%), turn 2.5 -> 3.0 degrees a tick (+20%). */
+    public static final double FWD = 1.15, BACK = 0.4, STRAFE = 0.5, CLIMB = 0.42, DESCEND = 0.3;
+    public static final float MAX_PITCH = 14f, MAX_ROLL = 18f, MAX_YAW_RATE = 3.0f, PITCH_RATE = 1.5f, ROLL_RATE = 2f;
     public static final float HP = 220f, HP_CAPTAIN = 350f, BULLET_SCALE = 0.5f, CREW_SAFE = 0.25f;
     public static final double HARD_LANDING = 0.5, LOW = 4.0, BAIL_HEIGHT = 20, GUN_RANGE = 120, SOUND_RANGE = 80;
     public static final int CAPTAIN_COOLDOWN = 2400, CALL_WAIT = 600;
 
-    // ---- mesh-space points ----
-    public static final double PIVOT_Y = 2.0;
-    /** Door gun pintle tops: left front, left rear, right front, right rear (left = -x). */
-    public static final double[][] DOOR_GUN = {{-1.30, 1.82, -1.9}, {-1.30, 1.82, 0.3}, {1.30, 1.82, -1.9}, {1.30, 1.82, 0.3}};
+    // ---- mesh-space points (spec 07B: the bigger, open cabin; HeliMesh grows the phase 7 shape to these units) ----
+    public static final double PIVOT_Y = 2.4;
+    /**
+     * Door gun mounts on open swing arms at the floor edge: left front, left rear, right front, right rear (left = -x).
+     * The two on a side are 3.1 apart and nothing stands between them.
+     */
+    public static final double[][] DOOR_GUN = {{-1.75, 2.0, -2.2}, {-1.75, 2.0, 0.9}, {1.75, 2.0, -2.2}, {1.75, 2.0, 0.9}};
     /** The Captain's ramp gun pintle (fires backward, under the tail boom). */
-    public static final double[] RAMP_GUN = {0, 1.82, 2.55};
+    public static final double[] RAMP_GUN = {0, 2.18, 3.36};
     /** How far behind the pintle the gunner's feet are (he sits behind the gun, along its aim). */
     public static final double GUNNER_BACK = 0.40;
-    /** Seated feet (the seat cushion is 0.62 above these). */
-    public static final double FEET_Y = 0.83;
-    public static final double[] PILOT_SEAT = {0.45, FEET_Y, -3.75}, COPILOT_SEAT = {-0.45, FEET_Y, -3.75};
-    public static final double[][] CABIN = {{-0.9, FEET_Y, 1.55}, {-0.3, FEET_Y, 1.55}, {0.3, FEET_Y, 1.55}, {0.9, FEET_Y, 1.55}};
-    public static final double[][] CABIN_CAPTAIN = {{-0.95, FEET_Y, -0.8}, {0.95, FEET_Y, -0.8}, {-0.95, FEET_Y, 1.3}, {0.95, FEET_Y, 1.3}};
+    /** Seated feet: the cabin floor's top (the seat cushion is 0.62 above these). */
+    public static final double FEET_Y = 0.996;
+    public static final double[] PILOT_SEAT = {0.5625, FEET_Y, -4.704}, COPILOT_SEAT = {-0.5625, FEET_Y, -4.704};
+    /** The troop bench down the middle of the cabin (z from BENCH_Z0 to BENCH_Z1): two back to back, facing the open sides. */
+    public static final double BENCH_Z0 = -1.75, BENCH_Z1 = 0.45;
+    public static final double[][] CABIN = {{-0.35, FEET_Y, -1.3}, {0.35, FEET_Y, -1.3}, {-0.35, FEET_Y, 0.0}, {0.35, FEET_Y, 0.0}};
+    public static final double[][] CABIN_CAPTAIN = CABIN;
     /** Where the muzzle is from the pintle top along the aim (the six-barrel gun at scale 1.2). */
     public static final double MUZZLE = 1.2;
-    /** Door gun arcs: at most this far (degrees) round from straight out, and this far down / up. */
-    public static final float ARC = 80f, ARC_DOWN = 70f, ARC_UP = 25f, RAMP_ARC = 70f, RAMP_UP = 10f;
+    /** Door gun arcs (spec 07B): 120 degrees round each way from straight out, 80 down, 25 up. */
+    public static final float ARC = 120f, ARC_DOWN = 80f, ARC_UP = 25f, RAMP_ARC = 70f, RAMP_UP = 10f;
+    /** Phase 7 numbers kept for the record (PROGRESS.md, T-O3). */
+    public static final double OLD_FWD = 1.0, OLD_CLIMB = 0.35;
+    public static final float OLD_YAW_RATE = 2.5f;
 
     public enum Mode { PARKED, SCRAMBLE, TRANSIT, ORBIT, DROP, RETURN, LAND, CALL, FOLLOW, ATTACK, HOVER }
     public enum Order { FOLLOW_PLAYER, ATTACK_CITY, RETURN_BASE }
@@ -153,9 +162,9 @@ public class Helicopter extends Machine implements GunMount {
         return net.minecraft.world.entity.Mob.createMobAttributes()
                 .add(Attributes.MAX_HEALTH, HP)
                 .add(Attributes.MOVEMENT_SPEED, 0.0)
-                .add(Attributes.STEP_HEIGHT, 0.6)
+                .add(Attributes.STEP_HEIGHT, 1.1)
                 .add(Attributes.KNOCKBACK_RESISTANCE, 1.0)
-                .add(Attributes.CAMERA_DISTANCE, 18.0)
+                .add(Attributes.CAMERA_DISTANCE, 22.0)
                 .add(Attributes.FOLLOW_RANGE, 16.0);
     }
 
@@ -254,7 +263,26 @@ public class Helicopter extends Machine implements GunMount {
         return e != null && e.getVehicle() == this ? e : null;
     }
 
-    private boolean free(int s) { return s < seats() && occupant(s) == null; }
+    private boolean free(int s) { return s >= 0 && s < seats() && occupant(s) == null; }
+
+    // ---- spec 07B: any free seat by right-click, B to swap, safe exits (Machine) ----
+    @Override public int seatNumberOf(Entity e) { return seatOf(e); }
+    @Override public boolean seatIsFree(int s) { return free(s); }
+    @Override public double[] seatPointMesh(int s) { return s >= 0 && s < seats() ? seatMesh(s, isGunSeat(s) ? gunOutYaw(s) : getYRot()) : null; }
+    @Override public boolean takeSeat(Entity e, int s) { return board(e, s); }
+    @Override
+    public boolean moveSeat(Entity e, int s) {
+        int old = seatOf(e);
+        if (old < 0 || old == s || !free(s) || (s == 1 && isCaptain() && !(e instanceof Player))) return false;
+        seat[old] = -1;
+        seat[s] = e.getId();
+        syncSeats();
+        return true;
+    }
+    /** Spec 07B: the crosshair finds the helicopter from the nose to the end of the cabin (its box is only the middle; client/SeatPick). */
+    @Override public double[] pickBody() { return new double[]{getBbWidth() / 2, getBbHeight(), 5.6, 3.6}; }
+    @Override protected double exitHalfWidth() { return 2.7; }
+    @Override protected double exitHalfLength() { return 8.3; }
 
     public int firstDoorSeat() { return isCaptain() ? 2 : 1; }
     public int firstCabinSeat() { return isCaptain() ? 6 : 5; }
@@ -425,9 +453,11 @@ public class Helicopter extends Machine implements GunMount {
                 if (passenger instanceof Soldier so2 && !so2.aiming()) px += Mth.clamp(5f - px, -3f, 3f);   // idle: the barrel eases to just below level
                 le.setXRot(clampGunPitch(s, px));
             } else {
-                le.setYRot(getYRot()); le.setYBodyRot(getYRot());
-                float d = Mth.wrapDegrees(le.getYHeadRot() - getYRot());
-                le.setYHeadRot(getYRot() + Mth.clamp(d, -70f, 70f));
+                // the pilots face the nose; the troops on the middle bench face out of the open side they sit on
+                float face = s == 0 ? getYRot() : getYRot() + (m[0] < 0 ? -90f : 90f);
+                le.setYRot(face); le.setYBodyRot(face);
+                float d = Mth.wrapDegrees(le.getYHeadRot() - face);
+                le.setYHeadRot(face + Mth.clamp(d, -70f, 70f));
                 if (s == 0) le.setXRot(8f);
             }
         }
@@ -443,12 +473,13 @@ public class Helicopter extends Machine implements GunMount {
 
     @Override
     public Vec3 getDismountLocationForPassenger(LivingEntity passenger) {
-        int s = seatOf(passenger);
-        double side = s >= 0 && seatMesh(s, getYRot())[0] < 0 ? -1 : 1;
-        if (!onGround()) return meshToWorld(side * 2.2, 1.0, -0.5);
-        Vec3 out = meshToWorld(side * 2.6, 0.2, -0.5);
-        BlockPos p = BlockPos.containing(out);
-        if (level().noCollision(passenger, passenger.getBoundingBox().move(out.subtract(passenger.position())))) return out;
+        // up high (a parachute jump, a crash): out of the open side he sits on; low or landed: onto solid ground (Machine)
+        if (!onGround() && heightAboveGround() > LOW) {
+            int s = seatOf(passenger);
+            double side = s >= 0 && seatMesh(s, getYRot())[0] < 0 ? -1 : 1;
+            double[] m = s >= 0 ? seatMesh(s, getYRot()) : new double[]{0, 0, -0.6};
+            return meshToWorld(side * 2.75, 1.2, m[2]);
+        }
         return super.getDismountLocationForPassenger(passenger);
     }
 
@@ -531,7 +562,7 @@ public class Helicopter extends Machine implements GunMount {
                 double side = seat >= 0 && seatMesh(seat, getYRot())[0] < 0 ? -1 : (seat < 0 ? (k % 2 == 0 ? 1 : -1) : 1);
                 p.stopRiding();
                 // thrown out of the doors, each side, spread along the cabin, with a push outward
-                Vec3 out = meshToWorld(side * 2.3, 0.9, -2.6 + 0.9 * (k / 2));
+                Vec3 out = meshToWorld(side * 2.9, 1.1, -3.0 + 1.0 * (k / 2));
                 Vec3 push = meshDir(side, 0, 0).scale(0.35);
                 if (p instanceof ServerPlayer sp) sp.teleportTo(out.x, out.y, out.z);
                 else p.snapTo(out.x, out.y, out.z, p.getYRot(), 0f);
@@ -565,7 +596,7 @@ public class Helicopter extends Machine implements GunMount {
         setDeltaMovement(v);
         move(MoverType.SELF, v);
         if (deathTime % 2 == 0) {
-            Vec3 e = meshToWorld(0, 3.6, 1.8);
+            Vec3 e = meshToWorld(0, 4.3, 2.0);
             sl.sendParticles(ParticleTypes.LARGE_SMOKE, e.x, e.y, e.z, 3, 0.4, 0.3, 0.4, 0.02);
             sl.sendParticles(ParticleTypes.FLAME, e.x, e.y, e.z, 2, 0.3, 0.2, 0.3, 0.02);
         }
@@ -638,7 +669,7 @@ public class Helicopter extends Machine implements GunMount {
         if (rotor < 0.08f || tickCount % 3 != 0) return;
         Player me = net.minecraft.client.Minecraft.getInstance().player;
         if (me == null || me.distanceToSqr(this) > SOUND_RANGE * SOUND_RANGE) return;
-        Vec3 hub = meshToWorld(0, 4.4, -0.2);
+        Vec3 hub = meshToWorld(0, 5.3, -0.06);
         if (tickCount % 30 == 0)
             level().playLocalSound(hub.x, hub.y, hub.z, SoundEvents.BEACON_AMBIENT, SoundSource.NEUTRAL, 2.2f * rotor, 1.6f + 0.3f * rotor, false);
         else
@@ -658,7 +689,7 @@ public class Helicopter extends Machine implements GunMount {
                 int s = seatOf(sp);
                 double side = s >= 0 && seatMesh(s, getYRot())[0] < 0 ? -1 : 1;
                 sp.stopRiding();
-                Vec3 out = meshToWorld(side * 2.4, 0.4, -0.5);
+                Vec3 out = meshToWorld(side * 3.0, 0.5, -0.6);
                 sp.teleportTo(out.x, out.y, out.z);
                 Parachute.open(sl, sp, null);
                 bailouts++;
@@ -1025,7 +1056,7 @@ public class Helicopter extends Machine implements GunMount {
         int s = seatOf(para);
         double side = s >= 0 && seatMesh(s, getYRot())[0] < 0 ? -1 : 1;
         para.stopRiding();
-        Vec3 out = meshToWorld(side * 2.0, 0.6, -0.4);
+        Vec3 out = meshToWorld(side * 2.5, 0.7, -0.5);
         para.snapTo(out.x, out.y, out.z, getYRot() + (float) side * 90f, 0f);
         Vec3 push = meshDir(side, 0, 0).scale(0.25);
         para.setDeltaMovement(push.x, -0.1, push.z);

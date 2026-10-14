@@ -33,10 +33,15 @@ public class JetRenderer extends EntityRenderer<FighterJet, JetRenderer.State> {
     public static class State extends EntityRenderState {
         public float yaw, pitchUp, roll, gear, throttle, heat;
         public boolean pilot, pilotHidden;
+        /** War spec 03B: the local pilot looks out in first person (or the chase camera was pulled in close): nothing of the jet is drawn. */
+        public boolean hidden;
         public int missiles, firing;
         public boolean bomb;
         public int overlay = OverlayTexture.NO_OVERLAY;
     }
+
+    /** Frames in which the jet was not drawn because its pilot looked out of it (self-test). */
+    public static volatile int hiddenFrames;
 
     public JetRenderer(EntityRendererProvider.Context ctx) {
         super(ctx);
@@ -71,11 +76,14 @@ public class JetRenderer extends EntityRenderer<FighterJet, JetRenderer.State> {
         s.missiles = e.missilesShown();
         s.bomb = e.bombReloadShown() == 0;
         s.firing = e.firingShown();
+        s.hidden = JetView.hideMesh(e);
+        if (s.hidden) { s.shadowRadius = 0f; s.shadowPieces.clear(); }
     }
 
     @Override
     public void submit(State s, PoseStack pose, SubmitNodeCollector out, CameraRenderState camera) {
         long t0 = System.nanoTime();
+        if (s.hidden) { hiddenFrames++; PerfStats.CLIENT.add("jet-render", t0); return; }
         final int light = s.lightCoords, overlay = s.overlay;
         pose.pushPose();
         pose.rotateDegrees(Axis.YP, 180f - s.yaw);

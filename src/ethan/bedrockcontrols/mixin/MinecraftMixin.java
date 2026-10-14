@@ -19,4 +19,10 @@ public abstract class MinecraftMixin {
         ethan.warmachines.client.WarMachinesClient.tick((Minecraft) (Object) this);
         BedrockControls.tick((Minecraft) (Object) this, this::startAttack);
     }
+
+    /** War spec 07B: the crosshair finds a machine at any seat and over its long body (ethan.warmachines.client.SeatPick). */
+    @Inject(method = "pick(F)V", at = @At("TAIL"))
+    private void warmachines$seatPick(float partialTicks, CallbackInfo ci) {
+        ethan.warmachines.client.SeatPick.apply((Minecraft) (Object) this, partialTicks);
+    }
 }

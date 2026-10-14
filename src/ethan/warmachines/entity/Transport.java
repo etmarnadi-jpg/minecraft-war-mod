@@ -57,8 +57,25 @@ public abstract class Transport extends Car {
     /** Which way a seat faces in mesh yaw (degrees, 0 = forward, +90 = toward +x, the right). */
     public abstract float seatYaw(int s);
 
+    /**
+     * Spec 07B: the transports are drawn and sized 1.2 bigger than in phase 8 (roomier beds, benches and gun ring); mesh
+     * units stay the phase 8 ones and turn into blocks here.
+     */
+    public static final double SCALE = 1.2;
+    /** Height of a sitting rider's seat above his feet: kept the same in blocks when the body grows (hips stay on the seat). */
+    static final double SIT = 0.5;
+
+    @Override public double meshScale() { return SCALE; }
+
     public Vec3 meshToWorld(double mx, double my, double mz) {
-        return position().add(new Vec3(-mx, my, -mz).yRot(-getYRot() * Mth.DEG_TO_RAD));
+        return position().add(new Vec3(-mx * SCALE, my * SCALE, -mz * SCALE).yRot(-getYRot() * Mth.DEG_TO_RAD));
+    }
+
+    /** A seat's feet in the world: a sitting rider's feet sit SIT below the grown seat (a standing gunner: as the mesh says). */
+    public Vec3 seatWorld(int s) {
+        double[] m = seatMesh(s);
+        Vec3 w = meshToWorld(m[0], m[1], m[2]);
+        return isGunnerSeat(s) ? w : w.add(0, (SCALE - 1) * SIT, 0);
     }
 
     public Vec3 meshDir(double mx, double my, double mz) {
@@ -68,7 +85,7 @@ public abstract class Transport extends Car {
     /** A world point in mesh space. */
     public double[] worldToMesh(Vec3 w) {
         Vec3 v = w.subtract(position()).yRot(getYRot() * Mth.DEG_TO_RAD);
-        return new double[]{-v.x, v.y, -v.z};
+        return new double[]{-v.x / SCALE, v.y / SCALE, -v.z / SCALE};
     }
 
     // ------------------------------------------------------------------ seats
@@ -86,6 +103,21 @@ public abstract class Transport extends Car {
     }
 
     public boolean free(int s) { return s >= 0 && s < seats() && occupant(s) == null; }
+
+    // ---- spec 07B: any free seat by right-click (Machine.pickSeat), B to swap, safe exits (Machine.safeExit) ----
+    @Override public int seatNumberOf(Entity e) { return seatOf(e); }
+    @Override public boolean seatIsFree(int s) { return free(s); }
+    @Override public double[] seatPointMesh(int s) { return s >= 0 && s < seats() ? seatMesh(s) : null; }
+    @Override public boolean takeSeat(Entity e, int s) { return board(e, s); }
+    @Override
+    public boolean moveSeat(Entity e, int s) {
+        int old = seatOf(e);
+        if (old < 0 || old == s || !free(s)) return false;
+        seat[old] = -1;
+        seat[s] = e.getId();
+        syncSeats();
+        return true;
+    }
 
     /** Which seat a newcomer gets (server), -1 = none. */
     public abstract int seatFor(Entity e);
@@ -146,31 +178,6 @@ public abstract class Transport extends Car {
         return occupant(0) instanceof Player p ? p : null;
     }
 
-    /** Use: Shift packs it (when empty); otherwise the seat {@link #seatForUse} picks from where the player looks. */
-    @Override
-    protected InteractionResult mobInteract(Player player, InteractionHand hand) {
-        if (player.isSecondaryUseActive()) return super.mobInteract(player, hand);
-        if (player.getVehicle() == this) return InteractionResult.PASS;
-        if (level().isClientSide()) return InteractionResult.SUCCESS;
-        int s = seatForUse(player);
-        if (s < 0) return InteractionResult.PASS;
-        board(player, s);
-        return InteractionResult.SUCCESS;
-    }
-
-    /** The point on the body the player looks at, in mesh space (null if none). */
-    protected double[] lookedAt(Player p) {
-        Vec3 eye = p.getEyePosition();
-        Vec3 end = eye.add(p.getLookAngle().scale(8));
-        var hit = getBoundingBox().clip(eye, end);
-        return hit.map(this::worldToMesh).orElse(null);
-    }
-
-    /** The seat a player gets on use (server), -1 = full. */
-    protected int seatForUse(Player p) {
-        return seatFor(p);
-    }
-
     /** The first free seat among these, or -1. */
     protected int firstFree(int... seats) {
         for (int s : seats) if (free(s)) return s;
@@ -181,8 +188,7 @@ public abstract class Transport extends Car {
     protected void positionRider(Entity passenger, Entity.MoveFunction move) {
         int s = seatOf(passenger);
         if (s < 0) { super.positionRider(passenger, move); return; }
-        double[] m = seatMesh(s);
-        Vec3 w = meshToWorld(m[0], m[1], m[2]);
+        Vec3 w = seatWorld(s);
         move.accept(passenger, w.x, w.y, w.z);
         if (!(passenger instanceof Player) && passenger instanceof LivingEntity le) faceSeat(le, s);
     }
@@ -199,24 +205,19 @@ public abstract class Transport extends Car {
     public Vec3 getPassengerRidingPosition(Entity passenger) {
         int s = seatOf(passenger);
         if (s < 0) return super.getPassengerRidingPosition(passenger);
-        double[] m = seatMesh(s);
-        return meshToWorld(m[0], m[1] + 0.62, m[2]);
+        return seatWorld(s).add(0, 0.62, 0);
     }
 
-    /** Where a rider gets out: drivers and passengers beside their door, the back seats behind the machine. */
-    protected abstract double[] exitMesh(int s);
+    /** The body's length in mesh units (where riders get out behind it). */
+    protected abstract double bodyLength();
 
-    @Override
-    public Vec3 getDismountLocationForPassenger(LivingEntity passenger) {
-        int s = seatOf(passenger);
-        double[] m = exitMesh(Math.max(0, s));
-        Vec3 out = meshToWorld(m[0], m[1], m[2]);
-        for (int up = 0; up <= 2; up++) {
-            Vec3 o = out.add(0, up, 0);
-            if (level().noCollision(passenger, passenger.getBoundingBox().move(o.subtract(passenger.position())))) return o;
-        }
-        return super.getDismountLocationForPassenger(passenger);
-    }
+    @Override protected double exitHalfLength() { return bodyLength() * SCALE / 2 + 1.0; }
+
+    /**
+     * Spec 07B: the crosshair finds the machine over its whole length (the box is square and shorter than the body), so a
+     * right-click at the driver's door or the back of the bed reaches it and picks the seat there (client/SeatPick).
+     */
+    @Override public double[] pickBody() { return new double[]{getBbWidth() / 2, getBbHeight(), bodyLength() * SCALE / 2, bodyLength() * SCALE / 2}; }
 
     // ------------------------------------------------------------------ riders
     public List<Soldier> soldiersAboard() {

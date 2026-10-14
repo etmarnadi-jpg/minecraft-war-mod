@@ -143,7 +143,7 @@ public class FighterJet extends Machine {
         return net.minecraft.world.entity.Mob.createMobAttributes()
                 .add(Attributes.MAX_HEALTH, 250.0)
                 .add(Attributes.MOVEMENT_SPEED, 0.0)
-                .add(Attributes.STEP_HEIGHT, 0.6)
+                .add(Attributes.STEP_HEIGHT, 1.1)   // spec 07B: taxiing over lips and slabs (on the ground only; flight unchanged)
                 .add(Attributes.KNOCKBACK_RESISTANCE, 1.0)
                 .add(Attributes.CAMERA_DISTANCE, 17.0)   // third person: the camera sits behind the whole 15-block jet
                 .add(Attributes.FOLLOW_RANGE, 16.0);

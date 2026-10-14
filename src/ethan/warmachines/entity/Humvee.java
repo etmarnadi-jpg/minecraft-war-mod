@@ -92,13 +92,14 @@ public class Humvee extends Transport implements GunMount {
     }
 
     // ---- the machine's numbers ----
-    @Override protected float topSpeed() { return 0.85f; }
-    @Override protected float turnPerTick() { return 4.5f; }
+    /** Spec 07B: speed 0.85 -> 1.02 (+20%), turn 4.5 -> 5.625 (+25%), climb 3 -> 4. */
+    @Override protected float topSpeed() { return 1.02f; }
+    @Override protected float turnPerTick() { return 5.625f; }
     @Override protected int seats() { return gun ? 4 : 6; }
     @Override protected Item dropItem() { return gun ? ModItems.HUMVEE_GUN : ModItems.HUMVEE_TROOP; }
     @Override protected float crushDamageAt(double speed) { return speed > 0.4 ? (float) Math.min(50.0, speed * 26.0) : 0f; }
     @Override protected float deathBlast() { return 3.5f; }
-    @Override public int maxClimb() { return 3; }
+    @Override public int maxClimb() { return 4; }
 
     /** Armoured: bullets x0.25, blasts x0.8, a golem's blow x0.6, anything else x0.5 (archers and bolts: the counters). */
     @Override
@@ -128,13 +129,7 @@ public class Humvee extends Transport implements GunMount {
         return (s % 2 == 0) ? 90f : -90f;   // left bench faces right, right bench faces left
     }
 
-    @Override protected double[] exitMesh(int s) {
-        if (s == 0) return v(-2.3, 0, -0.2);
-        if (s == 1) return v(2.3, 0, -0.2);
-        if (gun && s == GUNNER) return v(2.3, 0, 0.9);
-        double x = gun ? 0.6 : (s % 2 == 0 ? -0.6 : 0.6);
-        return v(x, 0, LENGTH / 2 + 1.2);
-    }
+    @Override protected double bodyLength() { return LENGTH; }
 
     @Override protected boolean isGunnerSeat(int s) { return gun && s == GUNNER; }
 
@@ -149,31 +144,21 @@ public class Humvee extends Transport implements GunMount {
         return firstFree(2, 3, 4, 5, 1, 0);
     }
 
-    /** Use near the roof of the gun Humvee: the gun; near the back: the benches; else the driver's seat, then the passenger's. */
-    @Override
-    protected int seatForUse(Player p) {
-        double[] m = lookedAt(p);
-        if (m != null) {
-            if (gun && m[1] > 1.9 && m[2] > -0.6 && free(GUNNER)) return GUNNER;
-            if (m[2] > 0.5) {
-                int s = gun ? firstFree(2, GUNNER) : firstFree(4, 5, 2, 3);
-                if (s >= 0) return s;
-            }
-        }
-        return seatFor(p);
-    }
-
     // ------------------------------------------------------------------ the gun
+    /*
+     * Spec 07B: the body is 1.2 bigger (Transport.SCALE) but the turret and its gun keep their phase 8 size on the grown
+     * ring, so the gunner holds the gun as before: their offsets from the ring centre are divided by the scale here.
+     */
     /** Mesh-space feet of the gunner for a gun aimed at this mesh yaw: behind the gun, in the hatch. */
     public static double[] gunnerFeet(float relYaw) {
-        double r = Math.toRadians(relYaw), dx = Math.sin(r), dz = -Math.cos(r);
-        return new double[]{-dx * GUNNER_BACK, GUNNER_FEET, RING_Z - dz * GUNNER_BACK};
+        double r = Math.toRadians(relYaw), dx = Math.sin(r), dz = -Math.cos(r), k = SCALE;
+        return new double[]{-dx * GUNNER_BACK / k, RING_Y + (GUNNER_FEET - RING_Y) / k, RING_Z - dz * GUNNER_BACK / k};
     }
 
     /** Mesh-space turning point of the gun (on the barrel axis) for this mesh yaw. */
     public static double[] gunPivotMesh(float relYaw) {
-        double r = Math.toRadians(relYaw), dx = Math.sin(r), dz = -Math.cos(r);
-        return new double[]{dx * PIVOT_FWD, PIVOT_Y, RING_Z + dz * PIVOT_FWD};
+        double r = Math.toRadians(relYaw), dx = Math.sin(r), dz = -Math.cos(r), k = SCALE;
+        return new double[]{dx * PIVOT_FWD / k, RING_Y + (PIVOT_Y - RING_Y) / k, RING_Z + dz * PIVOT_FWD / k};
     }
 
     /** The gunner (seat 3), or null. */
@@ -202,7 +187,7 @@ public class Humvee extends Transport implements GunMount {
     @Override
     public Vec3 doorGunFire(Entity gunner, Vec3 target, boolean fire) {
         if (!gun || seatOf(gunner) != GUNNER) return null;
-        Vec3 centre = meshToWorld(0, PIVOT_Y, RING_Z);
+        Vec3 centre = meshToWorld(0, RING_Y + (PIVOT_Y - RING_Y) / SCALE, RING_Z);
         Vec3 to = target.subtract(centre);
         double h = to.horizontalDistance();
         if (h < 1.0) return null;

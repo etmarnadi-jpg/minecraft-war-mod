@@ -79,7 +79,7 @@ public final class Weapons {
     /** A fire packet (sent every tick the use key is held). */
     public static void handleFire(ServerPlayer p) {
         if (p.isSpectator() || !p.isAlive()) return;
-        if (p.getVehicle() instanceof Tank tank) {
+        if (p.getVehicle() instanceof Tank tank && tank.firesCannon(p)) {
             tank.fireCannon(p);
             return;
         }
@@ -93,7 +93,7 @@ public final class Weapons {
 
     /** Fires the gun in hand if it is ready and has a round. */
     private static void tryFire(ServerPlayer p) {
-        if (p.isSpectator() || !p.isAlive() || p.getVehicle() instanceof Tank || p.getVehicle() instanceof ethan.warmachines.entity.FighterJet) return;
+        if (p.isSpectator() || !p.isAlive() || (p.getVehicle() instanceof Tank tk && tk.firesCannon(p)) || p.getVehicle() instanceof ethan.warmachines.entity.FighterJet) return;
         GunItem gun = heldGun(p);
         if (gun == null) return;   // includes the old rocket launcher: rockets are only on tanks now
         long now = p.level().getGameTime();

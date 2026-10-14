@@ -614,6 +614,8 @@ _lang = {
     "item.warmachines.flight_suit_legs": "Flight Suit Trousers", "item.warmachines.flight_boots": "Flight Boots",
     "entity.warmachines.tank": "Tank", "entity.warmachines.big_tank": "Big Tank", "entity.warmachines.car": "Car", "entity.warmachines.fighter_jet": "Fighter Jet", "entity.warmachines.ordnance": "Jet Missile",
     "key.warmachines.reload": "Reload gun", "key.category.warmachines.war_machines": "War Machines",
+    "key.warmachines.jet_camera": "Jet camera (first person, chase, wide)", "key.warmachines.swap_seat": "Next free seat",
+    "msg.warmachines.seat": "Seat %s",
 }
 _lang.update(gen_soldiers.LANG)
 _lang.update(gen_city.LANG)

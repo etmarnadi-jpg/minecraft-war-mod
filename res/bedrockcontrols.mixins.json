@@ -9,7 +9,9 @@
     "MinecraftMixin",
     "KeyMappingMixin",
     "EntityRenderDispatcherMixin",
-    "AvatarRendererMixin"
+    "AvatarRendererMixin",
+    "CameraMixin",
+    "GameRendererMixin"
   ],
   "injectors": {
     "defaultRequire": 1

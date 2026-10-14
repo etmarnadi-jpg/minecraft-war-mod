@@ -41,10 +41,10 @@ public final class ModEntities {
                     .sized(2.4f, 1.6f).clientTrackingRange(16).updateInterval(1).fireImmune()
                     .build(key("fighter_jet")));
 
-    /** The helicopter (war spec 07): 13 long, the 14-wide rotor drawn above; the box is the cabin and fuselage. */
+    /** The helicopter (war spec 07, grown by 07B): 16.5 long, the 16.8-wide rotor drawn above; the box is the cabin and fuselage. */
     public static final EntityType<ethan.warmachines.entity.Helicopter> HELICOPTER = Registry.register(BuiltInRegistries.ENTITY_TYPE, key("helicopter"),
             EntityType.Builder.<ethan.warmachines.entity.Helicopter>of(ethan.warmachines.entity.Helicopter::new, MobCategory.MISC)
-                    .sized(3.4f, 3.4f).clientTrackingRange(16).updateInterval(1).fireImmune()
+                    .sized(4.2f, 4.1f).clientTrackingRange(16).updateInterval(1).fireImmune()
                     .build(key("helicopter")));
 
     /** A paratrooper's (or a bailing player's) parachute: the rider hangs at its position. Never saved (Parachute.shouldBeSaved);
@@ -88,13 +88,13 @@ public final class ModEntities {
     /** The gun Humvee and the troop Humvee: 5.6 long; the box is the middle of the body (as the car's). */
     public static final EntityType<ethan.warmachines.entity.Humvee> HUMVEE_GUN = Registry.register(BuiltInRegistries.ENTITY_TYPE, key("humvee_gun"),
             EntityType.Builder.<ethan.warmachines.entity.Humvee>of((t, l) -> new ethan.warmachines.entity.Humvee(t, l, true), MobCategory.MISC)
-                    .sized(3.0f, 2.3f).clientTrackingRange(12).build(key("humvee_gun")));
+                    .sized(3.6f, 2.76f).clientTrackingRange(12).build(key("humvee_gun")));
     public static final EntityType<ethan.warmachines.entity.Humvee> HUMVEE_TROOP = Registry.register(BuiltInRegistries.ENTITY_TYPE, key("humvee_troop"),
             EntityType.Builder.<ethan.warmachines.entity.Humvee>of((t, l) -> new ethan.warmachines.entity.Humvee(t, l, false), MobCategory.MISC)
-                    .sized(3.0f, 2.3f).clientTrackingRange(12).build(key("humvee_troop")));
+                    .sized(3.6f, 2.76f).clientTrackingRange(12).build(key("humvee_troop")));
     public static final EntityType<ethan.warmachines.entity.TroopTruck> TROOP_TRUCK = Registry.register(BuiltInRegistries.ENTITY_TYPE, key("troop_truck"),
             EntityType.Builder.<ethan.warmachines.entity.TroopTruck>of(ethan.warmachines.entity.TroopTruck::new, MobCategory.MISC)
-                    .sized(3.0f, 2.9f).clientTrackingRange(12).build(key("troop_truck")));
+                    .sized(3.6f, 3.5f).clientTrackingRange(12).build(key("troop_truck")));
     public static final EntityType<ethan.warmachines.entity.Howitzer> HOWITZER = Registry.register(BuiltInRegistries.ENTITY_TYPE, key("howitzer"),
             EntityType.Builder.<ethan.warmachines.entity.Howitzer>of(ethan.warmachines.entity.Howitzer::new, MobCategory.MISC)
                     .sized(2.6f, 1.8f).eyeHeight(1.4f).clientTrackingRange(12).fireImmune().build(key("howitzer")));

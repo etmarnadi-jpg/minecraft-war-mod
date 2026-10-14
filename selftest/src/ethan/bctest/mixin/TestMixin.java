@@ -38,6 +38,11 @@ public abstract class TestMixin implements ethan.bctest.Acc {
     private static final boolean ONLY_HELI = "heli".equals(System.getenv("BCTEST_ONLY"));
     /** Debug runs only: BCTEST_ONLY=more runs just the phase 8 checks (medic, sniper, engineer, Humvees, truck, howitzer, city units). */
     private static final boolean ONLY_MORE = "more".equals(System.getenv("BCTEST_ONLY"));
+    /** Debug runs only (phase 8B): BCTEST_ONLY=jetview runs just the jet view checks (SPEC-03B), =open just the open vehicles
+     *  checks (SPEC-07B), =jet the phase 3 jet checks and then both phase 8B stages. */
+    private static final boolean ONLY_JV = "jetview".equals(System.getenv("BCTEST_ONLY"));
+    private static final boolean ONLY_OPEN = "open".equals(System.getenv("BCTEST_ONLY"));
+    private static final boolean ONLY_JET = "jet".equals(System.getenv("BCTEST_ONLY"));
 
     private static void log(String s) { System.out.println("[BCTEST] " + s); }
 
@@ -58,7 +63,7 @@ public abstract class TestMixin implements ethan.bctest.Acc {
                 n--;
                 return;
             }
-            if ((ONLY_BIG || ONLY_SOLDIERS || ONLY_CITY || ONLY_HELI || ONLY_MORE) && n >= 40) { if (n == 40) { mc.options.keyShift.setDown(false); log("BCTEST_ONLY=" + System.getenv("BCTEST_ONLY") + ": only those checks run (a quick debug run, not the full suite)"); gTest = 8; vStage = 0; vT = 0; } vehicleTests(mc); return; }
+            if ((ONLY_BIG || ONLY_SOLDIERS || ONLY_CITY || ONLY_HELI || ONLY_MORE || ONLY_JV || ONLY_OPEN || ONLY_JET) && n >= 40) { if (n == 40) { mc.options.keyShift.setDown(false); log("BCTEST_ONLY=" + System.getenv("BCTEST_ONLY") + ": only those checks run (a quick debug run, not the full suite)"); gTest = 8; vStage = 0; vT = 0; } vehicleTests(mc); return; }
             if (n == 0) {
                 var server = mc.getSingleplayerServer();
                 server.execute(() -> {
@@ -1070,8 +1075,9 @@ public abstract class TestMixin implements ethan.bctest.Acc {
     private static BlockPos vG1, vG2;
     // trials: name, vehicle (0 tank, 1 car, 2 AI tank), wall height, should it get on top
     private static final Object[][] CLIMB = {
-            {"T-V1a", 0, 3, true}, {"T-V1b", 0, 7, true}, {"T-V1c", 0, 9, false},
-            {"T-V2a", 1, 3, true}, {"T-V2b", 1, 4, false}, {"T-V1d", 2, 7, true}};
+            // spec 07B: the tank climbs 9 (was 7), the car 4 (was 3); the "it stops" walls are one higher
+            {"T-V1a", 0, 3, true}, {"T-V1b", 0, 7, true}, {"T-V1e", 0, 9, true}, {"T-V1c", 0, 10, false},
+            {"T-V2a", 1, 3, true}, {"T-V2c", 1, 4, true}, {"T-V2b", 1, 5, false}, {"T-V1d", 2, 7, true}};
     private static final net.minecraft.world.level.block.state.BlockState STONE = net.minecraft.world.level.block.Blocks.STONE.defaultBlockState();
     private static final net.minecraft.world.level.block.state.BlockState AIR = net.minecraft.world.level.block.Blocks.AIR.defaultBlockState();
 
@@ -1111,7 +1117,9 @@ public abstract class TestMixin implements ethan.bctest.Acc {
                 vb = va.offset(0, 0, 40);
                 log("vehicle arena at " + va + ", crater arena at " + vb);
             });
-            if (vT == 3) { vStage = ONLY_MORE ? CLIMB.length + 9 : ONLY_HELI ? CLIMB.length + 8 : ONLY_CITY ? CLIMB.length + 7 : ONLY_SOLDIERS ? CLIMB.length + 6 : ONLY_BIG ? CLIMB.length + 5 : 1; vT = 0; }
+            // the jet quick run starts where the full run has already taken the saved player's Mask of Doom off (13 Oct: T-J6 and T-J10a failed with it on)
+            if (vT == 2 && ONLY_JET) mc.getSingleplayerServer().execute(() -> { var np = gp(mc); if (ethan.warmachines.Doom.isDoom(np)) { ethan.warmachines.Doom.deactivate(np, false); log("dbg jet quick run: the Mask of Doom was on, taken off"); } });
+            if (vT == 3) { vStage = ONLY_JV ? CLIMB.length + 10 : ONLY_OPEN ? CLIMB.length + 11 : ONLY_JET ? CLIMB.length + 4 : ONLY_MORE ? CLIMB.length + 9 : ONLY_HELI ? CLIMB.length + 8 : ONLY_CITY ? CLIMB.length + 7 : ONLY_SOLDIERS ? CLIMB.length + 6 : ONLY_BIG ? CLIMB.length + 5 : 1; vT = 0; }
             return;
         }
         if (va == null) return;
@@ -1120,12 +1128,15 @@ public abstract class TestMixin implements ethan.bctest.Acc {
         if (vStage == CLIMB.length + 2) { rocketTest(mc); return; }
         if (vStage == CLIMB.length + 3) { damageTest(mc); return; }
         if (vStage == CLIMB.length + 4) { jetTests(mc); return; }
+        if (ONLY_JET && vStage == CLIMB.length + 5) { vStage = CLIMB.length + 10; vT = 0; }   // the jet checks, then phase 8B
         if (vStage == CLIMB.length + 5) { bigTankTests(mc); return; }
         if (vStage == CLIMB.length + 6) { soldierTests(mc); return; }
         if (vStage == CLIMB.length + 7) { cityTests(mc); return; }
         if (vStage == CLIMB.length + 8) { heliTests(mc); return; }
         if (vStage == CLIMB.length + 9) { moreTests(mc); return; }
-        if (vStage == CLIMB.length + 10) { log("DONE"); n = -2; }
+        if (vStage == CLIMB.length + 10) { if (ethan.bctest.JetViewTests.tick(mc, va)) { nextStage(mc); if (ONLY_JV) vStage = CLIMB.length + 12; } return; }
+        if (vStage == CLIMB.length + 11) { if (ethan.bctest.OpenTests.tick(mc, va)) nextStage(mc); return; }
+        if (vStage == CLIMB.length + 12) { log("DONE"); n = -2; }
     }
 
     private void nextStage(Minecraft mc) {

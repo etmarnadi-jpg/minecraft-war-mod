@@ -207,6 +207,15 @@ public class WarMachines implements ModInitializer {
 
         PayloadTypeRegistry.serverboundPlay().register(FirePayload.TYPE, FirePayload.CODEC);
         PayloadTypeRegistry.serverboundPlay().register(ExitPayload.TYPE, ExitPayload.CODEC);
+        // war spec 07B: B moves a rider to the next free seat of his machine
+        PayloadTypeRegistry.serverboundPlay().register(SeatSwapPayload.TYPE, SeatSwapPayload.CODEC);
+        ServerPlayNetworking.registerGlobalReceiver(SeatSwapPayload.TYPE, (payload, context) -> {
+            var p = context.player();
+            if (p.getVehicle() instanceof ethan.warmachines.entity.Machine m) {
+                int s = m.swapSeat(p);
+                if (s >= 0) p.sendOverlayMessage(net.minecraft.network.chat.Component.translatable("msg.warmachines.seat", s + 1));
+            }
+        });
         PayloadTypeRegistry.serverboundPlay().register(ReloadPayload.TYPE, ReloadPayload.CODEC);
         PayloadTypeRegistry.clientboundPlay().register(AmmoPayload.TYPE, AmmoPayload.CODEC);
         ServerPlayNetworking.registerGlobalReceiver(ReloadPayload.TYPE, (payload, context) -> Weapons.handleReload(context.player()));

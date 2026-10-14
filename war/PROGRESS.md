@@ -359,3 +359,61 @@ Ethan now plays in a SEPARATE copy: gameDir ~/builds/minecraft-play (own mods, w
 - The pintle guns fire the machine gun's profile, so they got a fixed damage to stay as they were: `ModItems.MOUNT_GUN_DAMAGE` 4 for the player in any gun seat (helicopter doors, the Captain's ramp gun, the Humvee ring; `Weapons.tryFire`) and for the Humvee's braced AI gunner (`Soldier.tryFire`). Their magazine follows the machine gun's: 200 now.
 - Every `gun.damage` use: `Weapons.tryFire` (the player) and `Soldier.tryFire` (soldiers); the jet's cannons, rockets, shells and the city's weapons have their own numbers and did not change.
 - Selftest numbers changed with it: T-G1/T-G2a/T-G2b magazines 45/200/17, the AK HUD "/45", T-G3a want AK 3..5, pistol 3+, MG 4+; T-V5a works its range out from the AK (x0.2: 12.8..19.2); T-M2b and T-M2c read the rifle's numbers.
+
+## Phase 8B: the jet pilot's view, open helicopters, roomier vehicles (13 Oct 2026, builder Claude Opus 5.5)
+### Part 1 (SPEC-03B): the jet pilot's view
+- `client/JetView` (camera numbers: first person eye at mesh {0, 3.0, -3.9}, chase 24 back / 6 up, wide chase 40 / 8 up, field of view 90 parked plus up to 15 with speed, near plane pulled in so the canopy frame is not cut), `bedrockcontrols/mixin/CameraMixin` and `GameRendererMixin`. Key C (`key.warmachines.jet_camera`) cycles first person, chase, wide chase. The hand is not drawn in the cockpit. The HUD strip (`WarMachinesClient.drawJet`) shows speed, height, HP and weapons; the mount hearts give way to it.
+- Selftest `JetViewTests` (T-JV1..T-JV7), stage `CLIMB.length + 10`; quick run `BCTEST_ONLY=jetview`.
+### Part 2 (SPEC-07B): open helicopters, more room, fewer limits
+- Helicopter (`HeliMesh`, `Helicopter`): both cabin sides open from the cockpit bulkhead to the tail boom (hull quads in the open zone are left out: `HeliMesh.kind`), no door panels, window frames or pillars; a floor, a slim roof strip, the rear bulkhead, 4 door guns on open swing arms and a troop bench down the middle (a tube-frame back you can see through). The phase 7 shape is built in design units and grown (`HeliMesh.grow`): 1.25 wider, 1.2 taller, 1.12 longer plus a cabin stretch of 0.9 (the cabin about 40% longer); rotor 1.2 bigger (16.8 across). Box 3.4 x 3.4 -> 4.2 x 4.1. Door guns 3.1 apart on a side, 3.5 across. Gun arcs 80 -> 120 each way, down 70 -> 80. Seated feet 0.996; cabin seats on the bench face out of their side.
+- Every machine with numbered seats (`Machine.seatPointMesh` etc.): right-click takes the free seat he points at (`Machine.pickSeat`: a free seat within 0.45 of the look line, else the free seat nearest the spot the crosshair touched the machine, sent by the client with the click and kept in `Machine.interact`), B (`key.warmachines.swap_seat`, `SeatSwapPayload`) moves to the next free seat, Shift gets out on the side he looks to onto solid ground, never inside blocks, no fall damage (`Machine.safeExit`, `standNear`). The car and the small tank now have numbered seats (`SeatTable`); the tank got a second seat, the commander on the back deck (he looks and shoots all round with his own gun; the driver works the cannon and rockets). The crosshair finds a machine at any seat and over its whole long body, not only its square box (`client/SeatPick`, run after the game's own pick every frame from `MinecraftMixin`; `Machine.pickBody`/`pickAlong`: the helicopter nose to cabin end, a Humvee's or the truck's full length; any seat within 0.9 of the look line), inside the player's reach. Two seats on one line of sight: the nearer one.
+- Humvees and the truck are drawn and sized 1.2 bigger (`Transport.SCALE`: beds, benches, seats and the gun ring further apart; the turret and gun keep their size). Boxes: Humvees 3.0 x 2.3 -> 3.6 x 2.76, truck 3.0 x 2.9 -> 3.6 x 3.5. The jet canopy is 12% wider and taller (`JetMesh.CANOPY_ROOM`). The tank's two riders sit on top in the open (more room was not a cabin question there).
+- Fences: `Machine.obstacleAhead` reads the obstacle's collision top (a fence is 1.5), so the climb helper lifts over it.
+- Step heights: car, Humvees, truck 1.25 (unchanged); tank, big tank 1.1 (unchanged); helicopter 0.6 -> 1.1; jet 0.6 -> 1.1 (taxiing only, flight unchanged).
+- No "you cannot do that" messages were found for harmless actions (only "Too steep to climb", the Captain's cooldown and "Hit it again to pick it up" remain, all useful).
+
+### Phase 8B numbers (T-O3 reads the rows that start with "| T-O3 |"; old -> new; the AI drives the same machines)
+| check | machine | what | old | new | spec |
+|---|---|---|---|---|---|
+| T-O3 | car | speed | 0.95 | 1.14 | +20% |
+| T-O3 | car | turn | 5.5 | 6.875 | +25% |
+| T-O3 | car | climb | 3 | 4 | +1 |
+| T-O3 | car | step | 1.25 | 1.25 | 1.1+ |
+| T-O3 | humvee_gun | speed | 0.85 | 1.02 | +20% |
+| T-O3 | humvee_gun | turn | 4.5 | 5.625 | +25% |
+| T-O3 | humvee_gun | climb | 3 | 4 | +1 |
+| T-O3 | humvee_gun | step | 1.25 | 1.25 | 1.1+ |
+| T-O3 | humvee_troop | speed | 0.85 | 1.02 | +20% |
+| T-O3 | humvee_troop | turn | 4.5 | 5.625 | +25% |
+| T-O3 | humvee_troop | climb | 3 | 4 | +1 |
+| T-O3 | humvee_troop | step | 1.25 | 1.25 | 1.1+ |
+| T-O3 | troop_truck | speed | 0.6 | 0.72 | +20% |
+| T-O3 | troop_truck | turn | 3.5 | 4.375 | +25% |
+| T-O3 | troop_truck | climb | 3 | 4 | +1 |
+| T-O3 | troop_truck | step | 1.25 | 1.25 | 1.1+ |
+| T-O3 | tank | speed | 0.37 | 0.4255 | +15% |
+| T-O3 | tank | turn | 3.2 | 3.2 | same |
+| T-O3 | tank | climb | 7 | 9 | 9 |
+| T-O3 | tank | step | 1.1 | 1.1 | 1.1+ |
+| T-O3 | helicopter | forward | 1.0 | 1.15 | +15% |
+| T-O3 | helicopter | climb-rate | 0.35 | 0.42 | +20% |
+| T-O3 | helicopter | turn | 2.5 | 3.0 | +20% |
+| T-O3 | helicopter | step | 0.6 | 1.1 | 1.1+ |
+
+(Speeds are blocks a tick at full throttle, turns degrees a tick, climbs blocks. The big tank and the jet's flight are unchanged.)
+- Fairness for phase 11: the player's and the AI's machines are the same entities, so both sides got the same boost. What shifts: the military side (machines) is faster against the city (the city has no machines; its archers, ballistas and trebuchets now track faster targets, and a Humvee crosses a ballista's reach about 17% sooner). The helicopters circle and climb faster (T-H4 keeps 6 blocks apart at the new speed). If phase 11's fairness test finds the city too weak, the first knob is the city's rate of fire, not these numbers.
+
+### Phase 8B costs (R33, full run 3, 13 Oct; want every average under 1 ms)
+- Jet camera 0.0054 ms avg (max 0.064), jet HUD 0.0307 ms avg (max 0.075) a frame.
+- Helicopter drawing (the bigger open hull, bench frame, swing arms) 0.028 ms avg (worst 0.07) in T-H; server helicopter 0.023 ms avg a tick (the 10-helicopter fleet check 0.239 ms avg for all ten).
+- Humvee drawing (drawn 1.2 bigger) 0.022 ms avg (max 0.077), truck 0.009 ms avg (max 0.031), transport server tick 0.006 ms avg.
+- Crosshair helper (`client/SeatPick`, every frame) 0.0024 ms avg over 50128 frames.
+- Seat picks, B swaps and safe exits run only on a click or key press (no per-tick cost).
+
+### Phase 8B selftest notes
+- New stages: `JetViewTests` (T-JV1..7, `BCTEST_ONLY=jetview`) and `OpenTests` (T-O1..3, `BCTEST_ONLY=open`, arena at the village plus 4 up, its own stone floor). `BCTEST_ONLY=heli` runs heli, more, jetview and open.
+- The open stage turns the Mask of Doom off at its start (it held the player 40 up and filled the pictures with green), removes the gunners' stand after T-O1 (later checks stood machines inside it), clicks only once the player stands at his spot and holds Shift until he is out (a lagging full run lost 3-tick taps and early clicks).
+- T-V climb table: T-V1e (tank, 9 high) and T-V2c (car, 4 high) added; T-V1c now tank 10 refused (was 9), T-V2b car 5 refused (was 4).
+- T-M5 (howitzer wall, 80% standing) failed in two quick runs with 163 and 166 of 216 (earlier phases saw 174-216); it passed in all 3 full runs. Phase 8's report already calls it close to the line; not weakened. Flaky.
+- Full runs: 1) 198 PASS 3 FAIL (T-M4b from behind and two T-O2 lag timings: all fixed); 2) 199 PASS 2 FAIL (32b the Doom beam drawn in 0 pieces, T-G2b the pistol's count read one shot behind the server: both untouched code, both passed in runs 1 and 3; 32b has failed the same way once before); 3) 201 PASS 0 FAIL.
+- The jet view runway (`JetViewTests`, 25 above the vehicle arena, x -100..100, z -7..7) hung 21 blocks over the open-vehicles arena in full runs: it hid the helicopters in the "above" and "pads" pictures. JetViewTests now removes it at its end. Each picture also waits for 4 freshly drawn frames (`OpenTests.picture`) and logs where the client sees the helicopters.

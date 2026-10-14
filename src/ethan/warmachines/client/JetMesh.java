@@ -41,6 +41,9 @@ public final class JetMesh {
 
     interface UV { void uv(float[] p, float[] n, float s, float t, float[] out); }
 
+    /** Changes a vertex in place: its position p and its normal n. */
+    interface Mapper { void map(float[] p, float[] n); }
+
     /** Planar projection chosen by the quad's facing (panel lines run along the body). */
     static final UV AUTO = (p, n, s, t, out) -> {
         if (Math.abs(n[1]) >= 0.55f) {
@@ -81,6 +84,18 @@ public final class JetMesh {
         }
 
         Part done() { return new Part(java.util.Arrays.copyOf(a, n), n / 8 * (coloured ? 1 : 1), coloured); }
+
+        /** Moves every vertex built so far (position and normal, textured parts only); the texture coordinates stay. */
+        void mapAll(Mapper m) {
+            float[] p = new float[3], q = new float[3];
+            for (int i = 0; i + 8 <= n; i += 8) {
+                p[0] = a[i]; p[1] = a[i + 1]; p[2] = a[i + 2];
+                q[0] = a[i + 5]; q[1] = a[i + 6]; q[2] = a[i + 7];
+                m.map(p, q);
+                a[i] = p[0]; a[i + 1] = p[1]; a[i + 2] = p[2];
+                a[i + 5] = q[0]; a[i + 6] = q[1]; a[i + 7] = q[2];
+            }
+        }
 
         /** One quad; corners in any winding: it is turned so its front faces where the normals point. */
         void quad(float[][] P, float[][] N, float[] S, float[] T, UV map) {
@@ -316,6 +331,11 @@ public final class JetMesh {
             {-4.78f, 0.10f, 0.03f}, {-4.50f, 0.33f, 0.24f}, {-4.10f, 0.46f, 0.45f}, {-3.60f, 0.52f, 0.57f},
             {-3.05f, 0.53f, 0.60f}, {-2.50f, 0.50f, 0.55f}, {-1.95f, 0.43f, 0.43f}, {-1.45f, 0.32f, 0.27f},
             {-1.05f, 0.18f, 0.12f}, {-0.80f, 0.05f, 0.02f}};
+    /** War spec 07B: the bubble 12% wider and 12% taller than phase 2 (about 25% more room round the pilot's head). */
+    static final float CANOPY_ROOM = 1.12f;
+    static {
+        for (float[] c : CANOPY) { c[1] *= CANOPY_ROOM; c[2] *= CANOPY_ROOM; }
+    }
     static final int CRING = 12;
 
     static float[][] canopyRing(float z, float w, float h, float grow) {

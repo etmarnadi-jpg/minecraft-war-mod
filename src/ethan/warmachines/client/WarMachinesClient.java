@@ -16,7 +16,8 @@ import net.minecraft.resources.Identifier;
 public class WarMachinesClient implements ClientModInitializer {
     public static final KeyMapping.Category CATEGORY = KeyMapping.Category.register(Identifier.fromNamespaceAndPath("warmachines", "war_machines"));
     /** V reloads the gun in hand. */
-    public static KeyMapping reloadKey;
+    public static KeyMapping reloadKey, jetCamKey, swapSeatKey;
+    public static int jetCamPresses;
 
     /** The ammo display the server last sent. */
     public static volatile AmmoPayload ammo = AmmoPayload.NONE;
@@ -94,6 +95,17 @@ public class WarMachinesClient implements ClientModInitializer {
         net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry.attachElementAfter(
                 net.fabricmc.fabric.api.client.rendering.v1.hud.VanillaHudElements.HOTBAR,
                 Identifier.fromNamespaceAndPath("warmachines", "jet"), WarMachinesClient::drawJet);
+        // war spec 03B: C cycles the jet's camera (first person, chase, wide chase); the mount's hearts give way to the jet strip's HP
+        jetCamKey = net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper.registerKeyMapping(new KeyMapping(
+                "key.warmachines.jet_camera", com.mojang.blaze3d.platform.InputConstants.Type.KEYBOARD,
+                com.mojang.blaze3d.platform.InputConstants.KEY_C, CATEGORY));
+        net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry.replaceElement(
+                net.fabricmc.fabric.api.client.rendering.v1.hud.VanillaHudElements.MOUNT_HEALTH,
+                old -> (g, d) -> { if (JetView.jet(Minecraft.getInstance()) == null) old.extractRenderState(g, d); });
+        // war spec 07B: B moves you to the next free seat (drive, gun, bench) in any machine with numbered seats
+        swapSeatKey = net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper.registerKeyMapping(new KeyMapping(
+                "key.warmachines.swap_seat", com.mojang.blaze3d.platform.InputConstants.Type.KEYBOARD,
+                com.mojang.blaze3d.platform.InputConstants.KEY_B, CATEGORY));
         reloadKey = net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper.registerKeyMapping(new KeyMapping(
                 "key.warmachines.reload", com.mojang.blaze3d.platform.InputConstants.Type.KEYBOARD,
                 com.mojang.blaze3d.platform.InputConstants.KEY_V, CATEGORY));
@@ -209,6 +221,7 @@ public class WarMachinesClient implements ClientModInitializer {
     /** End of every client tick: the jet pilot's game tells the server throttle, speed, bank, gear and crash damage. */
     private static void endTick(Minecraft mc) {
         GunItemRenderer.tick(mc);
+        JetView.tick(mc);
         var jet = pilotedJet(mc);
         if (jet != null) {
             float impact = jet.pendingImpact;
@@ -227,11 +240,20 @@ public class WarMachinesClient implements ClientModInitializer {
         ethan.warmachines.PerfStats.CLIENT.endTick();
     }
 
-    /** The flight display, left of the crosshair: speed, height, throttle (AB = afterburner), gun heat, warnings. */
+    /** The jet display's last on-screen box in GUI pixels (self-test: x0, y0, x1, y1) and the screen share it covers. */
+    public static volatile int[] jetHudBox = new int[4];
+    public static volatile float jetHudShare;
+
+    /**
+     * The flight display (war spec 03B): a narrow strip at the bottom left in small text with no background, three short lines:
+     * speed, height, hull; throttle (AB = afterburner), gun heat; missiles, the bomb, gear and warnings. Plus a small green
+     * nose marker where the nose points when it lags the look. The text line jetHudText (self-test) keeps the old order.
+     */
     private static void drawJet(net.minecraft.client.gui.GuiGraphicsExtractor g, net.minecraft.client.DeltaTracker delta) {
         Minecraft mc = Minecraft.getInstance();
         var jet = pilotedJet(mc);
         if (jet == null) return;
+        long t0 = System.nanoTime();
         var font = mc.font;
         int kmh = Math.round((float) jet.spd * 72f);
         int ground = mc.level.getHeight(net.minecraft.world.level.levelgen.Heightmap.Types.MOTION_BLOCKING, jet.getBlockX(), jet.getBlockZ());
@@ -241,50 +263,69 @@ public class WarMachinesClient implements ClientModInitializer {
         int over = jet.overheatShown();
         boolean stall = !jet.onGround() && jet.spd < ethan.warmachines.entity.FighterJet.STALL;
         boolean gearDown = jet.gear > 0.5f;
-        int x = g.guiWidth() / 2 - 150, y = g.guiHeight() / 2 - 34;
-        g.fill(x - 4, y - 4, x + 104, y + 90, 0x70000000);
-        int green = 0xFF8CFF8C;
-        g.text(font, "SPD " + kmh + " km/h", x, y, green, true);
-        g.text(font, "ALT " + alt + " m", x, y + 11, green, true);
-        g.text(font, "THR", x, y + 22, green, true);
-        int bx = x + 24, bw = 60;
-        g.fill(bx, y + 23, bx + bw, y + 29, 0xFF203020);
-        g.fill(bx, y + 23, bx + Math.round(bw * thr), y + 29, thr > 0.7f ? 0xFFFF9A1E : green);
-        g.fill(bx + Math.round(bw * 0.7f), y + 22, bx + Math.round(bw * 0.7f) + 1, y + 30, 0xFFFFFFFF);
-        if (thr > 0.7f) g.text(font, "AB", bx + bw + 4, y + 22, 0xFFFF9A1E, true);
-        g.text(font, "GUN", x, y + 33, green, true);
-        g.fill(bx, y + 34, bx + bw, y + 40, 0xFF203020);
-        int hc = over > 0 ? 0xFFFF4040 : heat > 0.66f ? 0xFFFF9A1E : green;
-        g.fill(bx, y + 34, bx + Math.round(bw * Math.min(1f, heat)), y + 40, hc);
+        int hp = Math.round(100f * jet.getHealth() / jet.getMaxHealth());
+        int msl = jet.missilesShown(), mr = jet.missileReloadShown(), bomb = jet.bombReloadShown();
         String warn = "";
         if (over > 0) warn = "OVERHEAT";
         if (stall) warn = warn.isEmpty() ? "STALL" : warn + " STALL";
-        boolean blink = (mc.level.getGameTime() / 6) % 2 == 0;
-        if (!warn.isEmpty() && (blink || over > 0)) g.text(font, warn, x, y + 44, 0xFFFF4040, true);
-        if (gearDown) g.text(font, "GEAR DOWN", x, y + 55, 0xFFFFE070, true);
-        // missiles: 4 pips (lit = on the rail), a reload bar while the 4 come back; the bomb: an icon and its countdown
-        int msl = jet.missilesShown(), mr = jet.missileReloadShown(), bomb = jet.bombReloadShown();
-        g.text(font, "MSL", x, y + 66, green, true);
-        for (int i = 0; i < 4; i++) {
-            int px = bx + i * 9;
-            g.fill(px, y + 66, px + 7, y + 73, 0xFF203020);
-            if (i < msl) g.fill(px + 1, y + 67, px + 6, y + 72, green);
-        }
-        if (mr > 0) {
-            int rx = bx + 38, rw = 22;
-            g.fill(rx, y + 68, rx + rw, y + 72, 0xFF203020);
-            g.fill(rx, y + 68, rx + Math.round(rw * (1f - mr / (float) ethan.warmachines.entity.FighterJet.MISSILE_RELOAD)), y + 72, 0xFFFF9A1E);
-        }
-        int bc = bomb == 0 ? green : 0xFFFF9A1E;
-        g.fill(x + 1, y + 79, x + 15, y + 84, bc);          // the bomb icon: body
-        g.fill(x + 15, y + 78, x + 18, y + 85, bc);         // tail fins
-        g.fill(x - 1, y + 80, x + 1, y + 83, bc);           // nose
         String bt = bomb == 0 ? "BOMB READY" : "BOMB " + (bomb + 19) / 20 + "s";
-        g.text(font, bt, x + 22, y + 78, bc, true);
+        int green = 0xE08CFF8C, amber = 0xE0FFB040, red = 0xF0FF4040, yellow = 0xE0FFE070;
+        boolean blink = (mc.level.getGameTime() / 6) % 2 == 0;
+
+        final float sc = 0.6f;
+        int lh = 9;
+        int x0 = 4, y0 = g.guiHeight() - 4 - Math.round(3 * lh * sc);
+        g.pose().pushMatrix();
+        g.pose().translate(x0, y0);
+        g.pose().scale(sc, sc);
+        int w = 0, cx;
+        // line 1: speed, height, hull
+        String l1 = "SPD " + kmh + " km/h  ALT " + alt + " m  HP " + hp + "%";
+        g.text(font, l1, 0, 0, hp < 35 ? red : green, true);
+        w = Math.max(w, font.width(l1));
+        // line 2: throttle (amber on afterburner) and gun heat
+        String thrS = "THR " + Math.round(thr * 100) + "%" + (thr > 0.7f ? " AB" : "");
+        g.text(font, thrS, 0, lh, thr > 0.7f ? amber : green, true);
+        cx = font.width(thrS) + 8;
+        String gunS = "GUN " + Math.round(Math.min(1f, heat) * 100) + "%";
+        g.text(font, gunS, cx, lh, over > 0 ? red : heat > 0.66f ? amber : green, true);
+        cx += font.width(gunS) + 8;
+        if (!warn.isEmpty() && (blink || over > 0)) g.text(font, warn, cx, lh, red, true);
+        w = Math.max(w, cx + font.width(warn));
+        // line 3: missiles (reload countdown), the bomb, the gear
+        String mslS = "MSL " + msl + (mr > 0 ? " " + (mr + 19) / 20 + "s" : "");
+        g.text(font, mslS, 0, 2 * lh, mr > 0 ? amber : green, true);
+        cx = font.width(mslS) + 8;
+        g.text(font, bt, cx, 2 * lh, bomb == 0 ? green : amber, true);
+        cx += font.width(bt) + 8;
+        if (gearDown) { g.text(font, "GEAR", cx, 2 * lh, yellow, true); cx += font.width("GEAR"); }
+        w = Math.max(w, cx);
+        g.pose().popMatrix();
+        int x1 = x0 + Math.round(w * sc) + 1, y1 = y0 + Math.round(3 * lh * sc);
+        jetHudBox = new int[]{x0, y0, x1, y1};
+        jetHudShare = (x1 - x0) * (float) (y1 - y0) / (g.guiWidth() * (float) g.guiHeight());
+
+        // the nose marker: where the nose points, when it is more than 2 degrees off the look (the jet turns after the look)
+        if (mc.options.getCameraType().isFirstPerson()) {
+            float dy = net.minecraft.util.Mth.wrapDegrees(jet.getYRot() - mc.player.getYRot());
+            float dp = jet.getXRot() - mc.player.getXRot();
+            if (Math.abs(dy) > 2f || Math.abs(dp) > 2f) {
+                float fov = mc.gameRenderer.mainCamera().getFov();
+                double t = Math.tan(Math.toRadians(fov / 2f));
+                double half = g.guiHeight() / 2.0;
+                int mx = g.guiWidth() / 2 + (int) Math.round(Math.tan(Math.toRadians(net.minecraft.util.Mth.clamp(dy, -60f, 60f))) / t * half);
+                int my = g.guiHeight() / 2 + (int) Math.round(Math.tan(Math.toRadians(net.minecraft.util.Mth.clamp(dp, -60f, 60f))) / t * half);
+                int c = 0xB08CFF8C;
+                g.fill(mx - 4, my, mx - 1, my + 1, c);
+                g.fill(mx + 2, my, mx + 5, my + 1, c);
+                g.fill(mx, my - 2, mx + 1, my - 1, c);
+            }
+        }
         jetHudText = "SPD " + kmh + " km/h | ALT " + alt + " m | THR " + Math.round(thr * 100) + "%" + (thr > 0.7f ? " AB" : "")
                 + " | GUN " + Math.round(Math.min(1f, heat) * 100) + "%" + (warn.isEmpty() ? "" : " | " + warn) + (gearDown ? " | GEAR DOWN" : "")
-                + " | MSL " + msl + (mr > 0 ? " RELOAD " + (mr + 19) / 20 + "s" : "") + " | " + bt;
+                + " | MSL " + msl + (mr > 0 ? " RELOAD " + (mr + 19) / 20 + "s" : "") + " | " + bt + " | HP " + hp + "%";
         jetHudDrawnAt = System.currentTimeMillis();
+        ethan.warmachines.PerfStats.CLIENT.add("jet-hud", t0);
     }
 
     /** Rocket requests sent (self-test). */
@@ -307,6 +348,8 @@ public class WarMachinesClient implements ClientModInitializer {
 
     /** Called every tick from the game's key handling: holding the use key fires guns and the tank cannon. */
     private static boolean jumpWas;
+    /** Self-test: B presses sent to the server. */
+    public static int seatSwapSent;
 
     public static void tick(Minecraft mc) {
         if (mc.player != null && mc.gui.screen() == null) {
@@ -322,6 +365,18 @@ public class WarMachinesClient implements ClientModInitializer {
         boolean flying = mc.gui.screen() == null && pilotedHeli(mc) != null;
         ethan.warmachines.entity.Helicopter.clientClimb = flying && mc.options.keyJump.isDown();
         ethan.warmachines.entity.Helicopter.clientDescend = flying && mc.options.keySprint.isDown();
+        if (swapSeatKey != null) {
+            while (swapSeatKey.consumeClick())
+                if (mc.player != null && mc.gui.screen() == null && mc.player.getVehicle() instanceof ethan.warmachines.entity.Machine m && m.seatPointMesh(0) != null) {
+                    ClientPlayNetworking.send(ethan.warmachines.SeatSwapPayload.INSTANCE);
+                    seatSwapSent++;
+                }
+        }
+        if (jetCamKey != null) {
+            boolean pressed = false;
+            while (jetCamKey.consumeClick()) pressed = true;
+            if (pressed && mc.gui.screen() == null && JetView.jet(mc) != null) { JetView.cycle(mc); jetCamPresses++; }
+        }
         if (reloadKey != null) {
             boolean pressed = false;
             while (reloadKey.consumeClick()) pressed = true;
