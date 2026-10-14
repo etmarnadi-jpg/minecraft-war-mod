@@ -31,7 +31,8 @@ public class WarMachines implements ModInitializer {
                 ModItems.PILOT_HELMET, ModItems.FLIGHT_SUIT, ModItems.FLIGHT_SUIT_LEGS, ModItems.FLIGHT_BOOTS,
                 ModItems.BIG_TANK,   // phase 4 added last: in a nearly full bag the older items keep their place, the big tank drops beside him
                 ModItems.COMBAT_HELMET, ModItems.TACTICAL_VEST, ModItems.COMBAT_PANTS, ModItems.COMBAT_BOOTS,
-                ModItems.HELICOPTER}) {   // phase 7   // phase 5: the soldiers' gear, so he can wear it too
+                ModItems.HELICOPTER,   // phase 7
+                ModItems.SNIPER_RIFLE, ModItems.HUMVEE_GUN, ModItems.HUMVEE_TROOP, ModItems.TROOP_TRUCK, ModItems.HOWITZER}) {   // phase 8   // phase 5: the soldiers' gear, so he can wear it too
             boolean h = has(p, it);
             if (h) continue;
             var st = new net.minecraft.world.item.ItemStack(it);
@@ -88,7 +89,7 @@ public class WarMachines implements ModInitializer {
         var p = src.getPlayerOrException();
         ethan.warmachines.entity.Soldier.Kind kind;
         try { kind = ethan.warmachines.entity.Soldier.Kind.valueOf(kindName.toUpperCase(java.util.Locale.ROOT)); }
-        catch (IllegalArgumentException e) { src.sendFailure(net.minecraft.network.chat.Component.literal("kinds: rifleman, gunner, pistoleer, pilot, paratrooper")); return 0; }
+        catch (IllegalArgumentException e) { src.sendFailure(net.minecraft.network.chat.Component.literal("kinds: rifleman, gunner, pistoleer, pilot, paratrooper, medic, sniper, engineer")); return 0; }
         var l = p.level();
         float yaw = p.getYRot();
         net.minecraft.world.phys.Vec3 fwd = net.minecraft.world.phys.Vec3.directionFromRotation(0, yaw), side = new net.minecraft.world.phys.Vec3(-fwd.z, 0, fwd.x);
@@ -112,15 +113,19 @@ public class WarMachines implements ModInitializer {
         ethan.warmachines.entity.VillageDefender.Rank rank = null;
         if (what.equals("defender")) {
             try { rank = ethan.warmachines.entity.VillageDefender.Rank.valueOf(rankName.toUpperCase(java.util.Locale.ROOT)); }
-            catch (IllegalArgumentException e) { src.sendFailure(net.minecraft.network.chat.Component.literal("ranks: swordsman, knight")); return 0; }
+            catch (IllegalArgumentException e) { src.sendFailure(net.minecraft.network.chat.Component.literal("ranks: swordsman, knight, archer")); return 0; }
         }
-        double gap = what.equals("golem") ? 2.0 : what.equals("defender") ? 1.2 : 4.0, ahead = what.equals("defender") ? 4 : 6;
+        boolean small = what.equals("defender") || what.equals("cleric");
+        double gap = what.equals("golem") ? 2.0 : small ? 1.2 : what.equals("trebuchet") ? 8.0 : 4.0, ahead = small ? 4 : what.equals("trebuchet") ? 10 : 6;
         for (int i = 0; i < n; i++) {
             var at = p.position().add(fwd.scale(ahead)).add(side.scale((i - (n - 1) / 2.0) * gap));
             switch (what) {
                 case "defender" -> ethan.warmachines.entity.VillageDefender.spawn(l, at, rank, net.minecraft.core.BlockPos.containing(at), face);
                 case "cannon" -> ethan.warmachines.entity.VillageCannon.spawn(l, at, face, Side.Team.CITY);
                 case "catapult" -> ethan.warmachines.entity.VillageCatapult.spawn(l, at, face, Side.Team.CITY);
+                case "ballista" -> ethan.warmachines.entity.VillageBallista.spawn(l, at, face, Side.Team.CITY);
+                case "trebuchet" -> ethan.warmachines.entity.VillageTrebuchet.spawn(l, at, face, Side.Team.CITY);
+                case "cleric" -> ethan.warmachines.entity.VillageCleric.spawn(l, at, net.minecraft.core.BlockPos.containing(at), face);
                 default -> {
                     var g = net.minecraft.world.entity.EntityTypes.IRON_GOLEM.create(l, net.minecraft.world.entity.EntitySpawnReason.COMMAND);
                     if (g != null) {
@@ -134,6 +139,24 @@ public class WarMachines implements ModInitializer {
         String name = what.equals("defender") ? rankName : what;
         src.sendSuccess(() -> net.minecraft.network.chat.Component.literal(n + " " + name + (n > 1 ? "s" : "")), false);
         return n;
+    }
+
+    /** /warspawn humvee_gun|humvee_troop|troop_truck|howitzer: 8 blocks in front of the player, facing where he faces. The gun
+     *  Humvee comes with a gunner at the gun, the truck with 8 soldiers in the back; the troop Humvee and the howitzer empty. */
+    private static int spawnMachine(net.minecraft.commands.CommandSourceStack src, String what) throws com.mojang.brigadier.exceptions.CommandSyntaxException {
+        var p = src.getPlayerOrException();
+        var l = p.level();
+        float yaw = p.getYRot();
+        var at = p.position().add(net.minecraft.world.phys.Vec3.directionFromRotation(0, yaw).scale(8));
+        Object made = switch (what) {
+            case "humvee_gun" -> ethan.warmachines.entity.Humvee.spawn(l, at, yaw, true, -1, true, 0);
+            case "humvee_troop" -> ethan.warmachines.entity.Humvee.spawn(l, at, yaw, false, -1, false, 0);
+            case "troop_truck" -> ethan.warmachines.entity.TroopTruck.spawn(l, at, yaw, 8);
+            default -> ethan.warmachines.entity.Howitzer.spawn(l, at, yaw);
+        };
+        if (made == null) return 0;
+        src.sendSuccess(() -> net.minecraft.network.chat.Component.literal(what.replace('_', ' ')), false);
+        return 1;
     }
 
     private static int captainOrder(net.minecraft.server.level.ServerPlayer p, ethan.warmachines.entity.Helicopter.Order o) {
@@ -157,6 +180,14 @@ public class WarMachines implements ModInitializer {
         FabricDefaultAttributeRegistry.register(ModEntities.DEFENDER, ethan.warmachines.entity.VillageDefender.createAttributes());
         FabricDefaultAttributeRegistry.register(ModEntities.VILLAGE_CANNON, ethan.warmachines.entity.VillageCannon.createAttributes());
         FabricDefaultAttributeRegistry.register(ModEntities.VILLAGE_CATAPULT, ethan.warmachines.entity.VillageCatapult.createAttributes());
+        // war phase 8
+        FabricDefaultAttributeRegistry.register(ModEntities.HUMVEE_GUN, ethan.warmachines.entity.Humvee.createAttributes());
+        FabricDefaultAttributeRegistry.register(ModEntities.HUMVEE_TROOP, ethan.warmachines.entity.Humvee.createAttributes());
+        FabricDefaultAttributeRegistry.register(ModEntities.TROOP_TRUCK, ethan.warmachines.entity.TroopTruck.createAttributes());
+        FabricDefaultAttributeRegistry.register(ModEntities.HOWITZER, ethan.warmachines.entity.Howitzer.createAttributes());
+        FabricDefaultAttributeRegistry.register(ModEntities.VILLAGE_BALLISTA, ethan.warmachines.entity.VillageBallista.createAttributes());
+        FabricDefaultAttributeRegistry.register(ModEntities.VILLAGE_TREBUCHET, ethan.warmachines.entity.VillageTrebuchet.createAttributes());
+        FabricDefaultAttributeRegistry.register(ModEntities.VILLAGE_CLERIC, ethan.warmachines.entity.VillageCleric.createAttributes());
         Golems.init();
         // the jet pilot's game reports throttle, speed, bank, gear and crash damage every tick
         PayloadTypeRegistry.serverboundPlay().register(JetControlPayload.TYPE, JetControlPayload.CODEC);
@@ -180,6 +211,10 @@ public class WarMachines implements ModInitializer {
         PayloadTypeRegistry.clientboundPlay().register(AmmoPayload.TYPE, AmmoPayload.CODEC);
         ServerPlayNetworking.registerGlobalReceiver(ReloadPayload.TYPE, (payload, context) -> Weapons.handleReload(context.player()));
         net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents.END_SERVER_TICK.register(Weapons::tick);
+        // war phase 8: the city's militia waves and the engineers' sandbag walls
+        PayloadTypeRegistry.clientboundPlay().register(MilitiaPayload.TYPE, MilitiaPayload.CODEC);
+        net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents.END_SERVER_TICK.register(Militia::tick);
+        net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents.END_SERVER_TICK.register(Sandbags::tick);
         net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents.DISCONNECT.register((handler, server) -> Weapons.forget(handler.getPlayer().getUUID()));
         ServerPlayNetworking.registerGlobalReceiver(ExitPayload.TYPE, (payload, context) -> {
             var v = context.player().getVehicle();
@@ -255,7 +290,7 @@ public class WarMachines implements ModInitializer {
                     .requires(net.minecraft.commands.Commands.hasPermission(net.minecraft.commands.Commands.LEVEL_GAMEMASTERS))
                     .then(net.minecraft.commands.Commands.literal("soldier")
                             .then(net.minecraft.commands.Commands.argument("kind", com.mojang.brigadier.arguments.StringArgumentType.word())
-                                    .suggests((c, b) -> net.minecraft.commands.SharedSuggestionProvider.suggest(new String[]{"rifleman", "gunner", "pistoleer", "pilot", "paratrooper"}, b))
+                                    .suggests((c, b) -> net.minecraft.commands.SharedSuggestionProvider.suggest(new String[]{"rifleman", "gunner", "pistoleer", "pilot", "paratrooper", "medic", "sniper", "engineer"}, b))
                                     .executes(ctx -> spawnSoldiers(ctx.getSource(), com.mojang.brigadier.arguments.StringArgumentType.getString(ctx, "kind"), 1))
                                     .then(net.minecraft.commands.Commands.argument("n", com.mojang.brigadier.arguments.IntegerArgumentType.integer(1, 32))
                                             .executes(ctx -> spawnSoldiers(ctx.getSource(), com.mojang.brigadier.arguments.StringArgumentType.getString(ctx, "kind"),
@@ -265,13 +300,20 @@ public class WarMachines implements ModInitializer {
                     .requires(net.minecraft.commands.Commands.hasPermission(net.minecraft.commands.Commands.LEVEL_GAMEMASTERS))
                     .then(net.minecraft.commands.Commands.literal("defender")
                             .then(net.minecraft.commands.Commands.argument("rank", com.mojang.brigadier.arguments.StringArgumentType.word())
-                                    .suggests((c, b) -> net.minecraft.commands.SharedSuggestionProvider.suggest(new String[]{"swordsman", "knight"}, b))
+                                    .suggests((c, b) -> net.minecraft.commands.SharedSuggestionProvider.suggest(new String[]{"swordsman", "knight", "archer"}, b))
                                     .executes(ctx -> spawnCity(ctx.getSource(), "defender", com.mojang.brigadier.arguments.StringArgumentType.getString(ctx, "rank"), 1))
                                     .then(net.minecraft.commands.Commands.argument("n", com.mojang.brigadier.arguments.IntegerArgumentType.integer(1, 32))
                                             .executes(ctx -> spawnCity(ctx.getSource(), "defender", com.mojang.brigadier.arguments.StringArgumentType.getString(ctx, "rank"),
                                                     com.mojang.brigadier.arguments.IntegerArgumentType.getInteger(ctx, "n"))))))
                     .then(net.minecraft.commands.Commands.literal("cannon").executes(ctx -> spawnCity(ctx.getSource(), "cannon", "", 1)))
                     .then(net.minecraft.commands.Commands.literal("catapult").executes(ctx -> spawnCity(ctx.getSource(), "catapult", "", 1)))
+                    // war phase 8: the city's counters
+                    .then(net.minecraft.commands.Commands.literal("ballista").executes(ctx -> spawnCity(ctx.getSource(), "ballista", "", 1)))
+                    .then(net.minecraft.commands.Commands.literal("trebuchet").executes(ctx -> spawnCity(ctx.getSource(), "trebuchet", "", 1)))
+                    .then(net.minecraft.commands.Commands.literal("cleric").executes(ctx -> spawnCity(ctx.getSource(), "cleric", "", 1)))
+                    .then(net.minecraft.commands.Commands.literal("archer").executes(ctx -> spawnCity(ctx.getSource(), "defender", "archer", 1))
+                            .then(net.minecraft.commands.Commands.argument("n", com.mojang.brigadier.arguments.IntegerArgumentType.integer(1, 32))
+                                    .executes(ctx -> spawnCity(ctx.getSource(), "defender", "archer", com.mojang.brigadier.arguments.IntegerArgumentType.getInteger(ctx, "n")))))
                     .then(net.minecraft.commands.Commands.literal("golem").executes(ctx -> spawnCity(ctx.getSource(), "golem", "", 1))
                             .then(net.minecraft.commands.Commands.argument("n", com.mojang.brigadier.arguments.IntegerArgumentType.integer(1, 16))
                                     .executes(ctx -> spawnCity(ctx.getSource(), "golem", "", com.mojang.brigadier.arguments.IntegerArgumentType.getInteger(ctx, "n"))))));
@@ -287,6 +329,11 @@ public class WarMachines implements ModInitializer {
                         p.level().addFreshEntity(h);
                         return 1;
                     }))
+                    // war phase 8: /warspawn humvee_gun (with a gunner) | humvee_troop | troop_truck (with 8 soldiers) | howitzer
+                    .then(net.minecraft.commands.Commands.literal("humvee_gun").executes(ctx -> spawnMachine(ctx.getSource(), "humvee_gun")))
+                    .then(net.minecraft.commands.Commands.literal("humvee_troop").executes(ctx -> spawnMachine(ctx.getSource(), "humvee_troop")))
+                    .then(net.minecraft.commands.Commands.literal("troop_truck").executes(ctx -> spawnMachine(ctx.getSource(), "troop_truck")))
+                    .then(net.minecraft.commands.Commands.literal("howitzer").executes(ctx -> spawnMachine(ctx.getSource(), "howitzer")))
                     .then(net.minecraft.commands.Commands.literal("gunship").executes(ctx -> {
                         var p = ctx.getSource().getPlayerOrException();
                         var at = p.position().add(net.minecraft.world.phys.Vec3.directionFromRotation(0, p.getYRot()).scale(20)).add(0, 15, 0);
@@ -335,6 +382,11 @@ public class WarMachines implements ModInitializer {
             out.accept(ModItems.BLACK_COMBAT_BOOTS);
             out.accept(ModItems.CANNON);
             out.accept(ModItems.CATAPULT);
+            out.accept(ModItems.SNIPER_RIFLE);
+            out.accept(ModItems.HUMVEE_GUN);
+            out.accept(ModItems.HUMVEE_TROOP);
+            out.accept(ModItems.TROOP_TRUCK);
+            out.accept(ModItems.HOWITZER);
         });
     }
 }

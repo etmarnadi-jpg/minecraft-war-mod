@@ -25,4 +25,8 @@ public final class Kit {
     // row 2 (war phase 7): aircrew and parachutes (the same in both pictures)
     static final float[] HEADSET = p(0, 2), CANOPY_W = p(1, 2), CANOPY_O = p(2, 2), CORD = p(3, 2), HARNESS = p(4, 2),
             CHUTE_PACK = p(5, 2), MIC = p(6, 2), JUMP = p(7, 2);
+    // row 3 (war phase 8): the medic, the sniper, the engineer (cloth patches black in the black picture)
+    static final float[] RED_CROSS = p(0, 3), MEDBAG = p(1, 3), GHILLIE = p(2, 3), GHILLIE_D = p(3, 3), BOONIE = p(4, 3), HARDHAT = p(5, 3),
+            GOGGLE = p(6, 3), TOOLVEST = p(7, 3), GLOVE = p(8, 3), CHROME = p(9, 3), ARMBAND = p(10, 3), SNIPER = p(11, 3),
+            SCOPE = p(12, 3), SCOPE_LENS = p(13, 3), TOOLRED = p(14, 3), STAFF = p(15, 3);
 }

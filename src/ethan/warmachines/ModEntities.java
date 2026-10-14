@@ -84,5 +84,29 @@ public final class ModEntities {
                     .sized(2.4f, 2.6f).eyeHeight(2.0f).clientTrackingRange(10)
                     .build(key("village_catapult")));
 
+    // ---- war spec 08: more military units and the city's fair counters ----
+    /** The gun Humvee and the troop Humvee: 5.6 long; the box is the middle of the body (as the car's). */
+    public static final EntityType<ethan.warmachines.entity.Humvee> HUMVEE_GUN = Registry.register(BuiltInRegistries.ENTITY_TYPE, key("humvee_gun"),
+            EntityType.Builder.<ethan.warmachines.entity.Humvee>of((t, l) -> new ethan.warmachines.entity.Humvee(t, l, true), MobCategory.MISC)
+                    .sized(3.0f, 2.3f).clientTrackingRange(12).build(key("humvee_gun")));
+    public static final EntityType<ethan.warmachines.entity.Humvee> HUMVEE_TROOP = Registry.register(BuiltInRegistries.ENTITY_TYPE, key("humvee_troop"),
+            EntityType.Builder.<ethan.warmachines.entity.Humvee>of((t, l) -> new ethan.warmachines.entity.Humvee(t, l, false), MobCategory.MISC)
+                    .sized(3.0f, 2.3f).clientTrackingRange(12).build(key("humvee_troop")));
+    public static final EntityType<ethan.warmachines.entity.TroopTruck> TROOP_TRUCK = Registry.register(BuiltInRegistries.ENTITY_TYPE, key("troop_truck"),
+            EntityType.Builder.<ethan.warmachines.entity.TroopTruck>of(ethan.warmachines.entity.TroopTruck::new, MobCategory.MISC)
+                    .sized(3.0f, 2.9f).clientTrackingRange(12).build(key("troop_truck")));
+    public static final EntityType<ethan.warmachines.entity.Howitzer> HOWITZER = Registry.register(BuiltInRegistries.ENTITY_TYPE, key("howitzer"),
+            EntityType.Builder.<ethan.warmachines.entity.Howitzer>of(ethan.warmachines.entity.Howitzer::new, MobCategory.MISC)
+                    .sized(2.6f, 1.8f).eyeHeight(1.4f).clientTrackingRange(12).fireImmune().build(key("howitzer")));
+    public static final EntityType<ethan.warmachines.entity.VillageBallista> VILLAGE_BALLISTA = Registry.register(BuiltInRegistries.ENTITY_TYPE, key("village_ballista"),
+            EntityType.Builder.<ethan.warmachines.entity.VillageBallista>of(ethan.warmachines.entity.VillageBallista::new, MobCategory.MISC)
+                    .sized(1.8f, 2.0f).eyeHeight(1.6f).clientTrackingRange(10).build(key("village_ballista")));
+    public static final EntityType<ethan.warmachines.entity.VillageTrebuchet> VILLAGE_TREBUCHET = Registry.register(BuiltInRegistries.ENTITY_TYPE, key("village_trebuchet"),
+            EntityType.Builder.<ethan.warmachines.entity.VillageTrebuchet>of(ethan.warmachines.entity.VillageTrebuchet::new, MobCategory.MISC)
+                    .sized(3.6f, 6.0f).eyeHeight(4.0f).clientTrackingRange(12).build(key("village_trebuchet")));
+    public static final EntityType<ethan.warmachines.entity.VillageCleric> VILLAGE_CLERIC = Registry.register(BuiltInRegistries.ENTITY_TYPE, key("village_cleric"),
+            EntityType.Builder.<ethan.warmachines.entity.VillageCleric>of(ethan.warmachines.entity.VillageCleric::new, MobCategory.MISC)
+                    .sized(0.6f, 1.95f).eyeHeight(1.7f).clientTrackingRange(10).build(key("village_cleric")));
+
     public static void init() {}
 }

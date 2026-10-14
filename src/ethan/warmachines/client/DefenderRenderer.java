@@ -17,11 +17,11 @@ import net.minecraft.world.entity.HumanoidArm;
  * sword is a real blade, the knight's kite shield is on his left forearm).
  */
 public class DefenderRenderer extends HumanoidMobRenderer<VillageDefender, DefenderRenderState, HumanoidModel<DefenderRenderState>> {
-    private static final Identifier[][] SKINS = new Identifier[2][VillageDefender.FACES];
+    static final Identifier[][] SKINS = new Identifier[3][VillageDefender.FACES];
     static {
-        for (int k = 0; k < 2; k++)
+        for (int k = 0; k < 3; k++)
             for (int f = 0; f < VillageDefender.FACES; f++)
-                SKINS[k][f] = Identifier.fromNamespaceAndPath("warmachines", "textures/entity/defender/" + (k == 1 ? "knight" : "sword") + "_" + f + ".png");
+                SKINS[k][f] = Identifier.fromNamespaceAndPath("warmachines", "textures/entity/defender/" + (k == 2 ? "archer" : k == 1 ? "knight" : "sword") + "_" + f + ".png");
     }
 
     public DefenderRenderer(EntityRendererProvider.Context ctx) {
@@ -37,7 +37,7 @@ public class DefenderRenderer extends HumanoidMobRenderer<VillageDefender, Defen
 
     public static void warmUp() {
         long t0 = System.nanoTime();
-        int tri = DefenderMesh.triangles() + SiegeMesh.triangles();
+        int tri = DefenderMesh.triangles() + SiegeMesh.triangles() + EngineMesh.triangles();
         System.out.println("[warmachines] city meshes ready: " + tri + " triangles in " + (System.nanoTime() - t0) / 1_000_000 + " ms");
     }
 
@@ -45,12 +45,13 @@ public class DefenderRenderer extends HumanoidMobRenderer<VillageDefender, Defen
 
     @Override
     public Identifier getTextureLocation(DefenderRenderState s) {
-        return SKINS[s.knight ? 1 : 0][Math.floorMod(s.face, VillageDefender.FACES)];
+        return SKINS[s.archer ? 2 : s.knight ? 1 : 0][Math.floorMod(s.face, VillageDefender.FACES)];
     }
 
     /** The sword arm is held a little forward (the ITEM pose); the knight's shield arm a little forward too. */
     @Override
     protected HumanoidModel.ArmPose getArmPose(VillageDefender e, HumanoidArm arm) {
+        if (e.archer()) return e.isAggressive() ? HumanoidModel.ArmPose.BOW_AND_ARROW : arm == HumanoidArm.RIGHT ? HumanoidModel.ArmPose.ITEM : HumanoidModel.ArmPose.EMPTY;
         return arm == HumanoidArm.RIGHT || e.knight() ? HumanoidModel.ArmPose.ITEM : HumanoidModel.ArmPose.EMPTY;
     }
 
@@ -59,6 +60,8 @@ public class DefenderRenderer extends HumanoidMobRenderer<VillageDefender, Defen
         long t0 = System.nanoTime();
         super.extractRenderState(e, s, partial);
         s.knight = e.knight();
+        s.archer = e.archer();
+        s.aiming = s.archer && e.isAggressive();
         s.face = e.face();
         extracted++;
         ethan.warmachines.PerfStats.CLIENT.add("defender-render", t0);

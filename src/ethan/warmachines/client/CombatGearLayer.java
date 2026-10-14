@@ -70,6 +70,30 @@ public class CombatGearLayer<S extends HumanoidRenderState, M extends HumanoidMo
             }
             any = true;
         }
+        // war spec 08: the medic's crosses, armband and aid bag; the sniper's boonie and ghillie; the engineer's hard hat, tools, gloves
+        if (kind == Soldier.Kind.MEDIC || kind == Soldier.Kind.SNIPER || kind == Soldier.Kind.ENGINEER) {
+            RenderType t = soldierBlack ? BLACK : CAMO;
+            switch (kind) {
+                case MEDIC -> {
+                    if (head != null && ModItems.isCombatGear(head)) on(pose, out, m.head, t, SpecialistMesh.MEDIC_HELMET, light, overlay);
+                    on(pose, out, m.body, t, SpecialistMesh.MEDBAG, light, overlay);
+                    on(pose, out, m.leftArm, t, SpecialistMesh.ARMBAND, light, overlay);
+                }
+                case SNIPER -> {
+                    on(pose, out, m.head, t, SpecialistMesh.BOONIE, light, overlay);
+                    on(pose, out, m.body, t, SpecialistMesh.GHILLIE_BODY, light, overlay);
+                    on(pose, out, m.rightArm, t, SpecialistMesh.GHILLIE_ARM_R, light, overlay);
+                    on(pose, out, m.leftArm, t, SpecialistMesh.GHILLIE_ARM_L, light, overlay);
+                }
+                default -> {
+                    on(pose, out, m.head, t, SpecialistMesh.HARDHAT, light, overlay);
+                    on(pose, out, m.body, t, SpecialistMesh.TOOL_VEST, light, overlay);
+                    on(pose, out, m.rightArm, t, SpecialistMesh.GLOVE_R, light, overlay);
+                    on(pose, out, m.leftArm, t, SpecialistMesh.GLOVE_L, light, overlay);
+                }
+            }
+            any = true;
+        }
         if (kind == Soldier.Kind.PARATROOPER) {   // the jump harness, the parachute pack (gone once it has opened), the leg loops
             on(pose, out, m.body, CAMO, SoldierMesh.HARNESS, light, overlay);
             if (!(s instanceof SoldierRenderState ss && ss.chute)) on(pose, out, m.body, CAMO, SoldierMesh.CHUTE_PACK, light, overlay);

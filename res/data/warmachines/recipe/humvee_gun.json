@@ -1,0 +1,17 @@
+{
+ "type": "minecraft:crafting_shapeless",
+ "category": "equipment",
+ "ingredients": [
+  "warmachines:car",
+  "minecraft:iron_block",
+  "minecraft:iron_block",
+  "warmachines:machine_gun",
+  "minecraft:black_wool",
+  "minecraft:black_wool",
+  "minecraft:glass_pane"
+ ],
+ "result": {
+  "id": "warmachines:humvee_gun",
+  "count": 1
+ }
+}

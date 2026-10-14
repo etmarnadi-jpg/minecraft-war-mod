@@ -53,7 +53,7 @@ import java.util.UUID;
  * <p>Mesh space (shared with HeliMesh and HeliRenderer): blocks, +x right, +y up, -z nose, y = 0 under the skids; the
  * model turns about (0, PIVOT_Y, 0) for pitch and roll.
  */
-public class Helicopter extends Machine {
+public class Helicopter extends Machine implements GunMount {
     // ---- numbers (SPEC-07) ----
     public static final double FWD = 1.0, BACK = 0.4, STRAFE = 0.5, CLIMB = 0.35, DESCEND = 0.3;
     public static final float MAX_PITCH = 14f, MAX_ROLL = 18f, MAX_YAW_RATE = 2.5f, PITCH_RATE = 1.5f, ROLL_RATE = 2f;
@@ -261,7 +261,8 @@ public class Helicopter extends Machine {
 
     /** A door gun seat (1..4, the Captain 2..5) or the Captain's ramp gun (1). */
     public boolean isGunSeat(int s) { return s >= 1 && s < firstCabinSeat(); }
-    public boolean isGunSeat(Entity e) { return isGunSeat(seatOf(e)); }
+    @Override public boolean isGunSeat(Entity e) { return isGunSeat(seatOf(e)); }
+    @Override public String gunName(Entity e) { return isRampSeat(seatOf(e)) ? "Captain's gun" : "Door gun"; }
     /** The Captain's seat 1: the player's centre ramp gun. */
     public boolean isRampSeat(int s) { return isCaptain() && s == 1; }
 

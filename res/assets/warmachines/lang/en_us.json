@@ -41,5 +41,17 @@
  "entity.warmachines.village_catapult": "Catapult",
  "item.warmachines.helicopter": "Helicopter",
  "entity.warmachines.helicopter": "Helicopter",
- "entity.warmachines.parachute": "Parachute"
+ "entity.warmachines.parachute": "Parachute",
+ "item.warmachines.sniper_rifle": "Sniper Rifle",
+ "item.warmachines.humvee_gun": "Gun Humvee",
+ "item.warmachines.humvee_troop": "Troop Humvee",
+ "item.warmachines.troop_truck": "Troop Truck",
+ "item.warmachines.howitzer": "Howitzer",
+ "entity.warmachines.humvee_gun": "Gun Humvee",
+ "entity.warmachines.humvee_troop": "Troop Humvee",
+ "entity.warmachines.troop_truck": "Troop Truck",
+ "entity.warmachines.howitzer": "Howitzer",
+ "entity.warmachines.village_ballista": "Ballista",
+ "entity.warmachines.village_trebuchet": "Trebuchet",
+ "entity.warmachines.village_cleric": "Cleric"
 }

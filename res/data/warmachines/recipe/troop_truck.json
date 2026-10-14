@@ -1,0 +1,19 @@
+{
+ "type": "minecraft:crafting_shapeless",
+ "category": "equipment",
+ "ingredients": [
+  "minecraft:iron_block",
+  "minecraft:iron_block",
+  "minecraft:iron_block",
+  "minecraft:redstone_block",
+  "minecraft:green_wool",
+  "minecraft:green_wool",
+  "minecraft:black_wool",
+  "minecraft:black_wool",
+  "minecraft:glass_pane"
+ ],
+ "result": {
+  "id": "warmachines:troop_truck",
+  "count": 1
+ }
+}

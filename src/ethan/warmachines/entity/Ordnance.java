@@ -17,7 +17,7 @@ import net.minecraft.world.level.storage.ValueOutput;
  * cannot be hit, removes itself if nothing moves it any more.
  */
 public class Ordnance extends Entity {
-    public static final int MISSILE = 0, BOMB = 1, CANNONBALL = 2, BOULDER = 3;
+    public static final int MISSILE = 0, BOMB = 1, CANNONBALL = 2, BOULDER = 3, SHELL = 4, BOLT = 5;
     private static final EntityDataAccessor<Integer> DATA_KIND = SynchedEntityData.defineId(Ordnance.class, EntityDataSerializers.INT);
     private int lastMoved;
 

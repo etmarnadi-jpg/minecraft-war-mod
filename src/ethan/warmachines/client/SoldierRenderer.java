@@ -21,11 +21,11 @@ import net.minecraft.world.entity.HumanoidArm;
  */
 public class SoldierRenderer extends HumanoidMobRenderer<Soldier, SoldierRenderState, SoldierModel> {
     /** Skins: camouflage, all black, and the paratrooper's olive jump suit; six faces each. */
-    private static final Identifier[][] SKINS = new Identifier[3][Soldier.FACES];
+    private static final Identifier[][] SKINS = new Identifier[4][Soldier.FACES];
     static {
-        for (int v = 0; v < 3; v++)
+        for (int v = 0; v < 4; v++)
             for (int f = 0; f < Soldier.FACES; f++)
-                SKINS[v][f] = Identifier.fromNamespaceAndPath("warmachines", "textures/entity/soldier/" + (v == 2 ? "para" : v == 1 ? "black" : "camo") + "_" + f + ".png");
+                SKINS[v][f] = Identifier.fromNamespaceAndPath("warmachines", "textures/entity/soldier/" + (v == 3 ? "ghillie" : v == 2 ? "para" : v == 1 ? "black" : "camo") + "_" + f + ".png");
     }
     /** Self-test: frames drawn, and the slowest pose-and-state work (ns). */
     public static int extracted;
@@ -42,17 +42,17 @@ public class SoldierRenderer extends HumanoidMobRenderer<Soldier, SoldierRenderS
      *  than the rest (the first draw would otherwise build about 6,500 triangles and load the pose code mid-frame). */
     public static void warmUp() {
         long t0 = System.nanoTime();
-        int tri = SoldierMesh.triangles() + GunMesh.AK.triangles() + GunMesh.MG_BODY.triangles() + GunMesh.MG_BARRELS.triangles() + GunMesh.PISTOL.triangles() + GunMesh.FLASH.triangles();
+        int tri = SoldierMesh.triangles() + SpecialistMesh.triangles() + GunMesh.SNIPER.triangles() + GunMesh.MG_SPADES.triangles() + GunMesh.AK.triangles() + GunMesh.MG_BODY.triangles() + GunMesh.MG_BARRELS.triangles() + GunMesh.PISTOL.triangles() + GunMesh.FLASH.triangles();
         SoldierRenderState s = new SoldierRenderState();
         for (Soldier.Kind k : Soldier.Kind.values())
             for (float a = 0f; a <= 1f; a += 0.25f) {
-                for (int m = 0; m < 4; m++) {
-                    s.doorGunner = m == 1; s.heliPilot = m == 2; s.chute = m == 3;
+                for (int m = 0; m < 6; m++) {
+                    s.doorGunner = m == 1; s.heliPilot = m == 2; s.chute = m == 3; s.humveeGunner = m == 4; s.benchSit = m == 5;
                     s.kind = k; s.aim = a; s.reload = 0f; s.recoil = a; SoldierPose.compute(s);
                     s.reload = a; SoldierPose.compute(s);
                 }
             }
-        s.doorGunner = s.heliPilot = s.chute = false;
+        s.doorGunner = s.heliPilot = s.chute = s.humveeGunner = s.benchSit = false;
         System.out.println("[warmachines] soldier meshes and poses ready: " + tri + " triangles in " + (System.nanoTime() - t0) / 1_000_000 + " ms");
     }
 
@@ -61,7 +61,7 @@ public class SoldierRenderer extends HumanoidMobRenderer<Soldier, SoldierRenderS
 
     @Override
     public Identifier getTextureLocation(SoldierRenderState s) {
-        return SKINS[s.kind == Soldier.Kind.PARATROOPER ? 2 : s.variant == Soldier.BLACK ? 1 : 0][Math.floorMod(s.face, Soldier.FACES)];
+        return SKINS[s.kind == Soldier.Kind.SNIPER ? 3 : s.kind == Soldier.Kind.PARATROOPER ? 2 : s.variant == Soldier.BLACK ? 1 : 0][Math.floorMod(s.face, Soldier.FACES)];
     }
 
     @Override
@@ -84,9 +84,19 @@ public class SoldierRenderer extends HumanoidMobRenderer<Soldier, SoldierRenderS
         s.flicker = (int) (System.nanoTime() / 16_000_000L) + e.getId() * 7;
         s.isCrouching = false;
         // war phase 7: in a helicopter (at a door gun, flying it, in the cabin) or under a parachute
-        s.doorGunner = s.heliPilot = s.aircrew = s.chute = false;
+        s.doorGunner = s.heliPilot = s.aircrew = s.chute = s.humveeGunner = s.benchSit = false;
         net.minecraft.world.entity.Entity v = e.getVehicle();
-        if (v instanceof ethan.warmachines.entity.Helicopter h) {
+        if (v instanceof ethan.warmachines.entity.Humvee hv && hv.isGunSeat(e)) {
+            // war spec 08: standing in the hatch behind the roof gun, turned with it, both hands on its spade grips
+            s.humveeGunner = true;
+            s.isPassenger = false;
+            s.bodyRot = Mth.rotLerp(partial, e.yRotO, e.getYRot());
+            s.yRot = 0f;
+            s.xRot = ethan.warmachines.entity.Humvee.clampPitch(e.getXRot());
+        } else if (v instanceof ethan.warmachines.entity.Transport tr) {
+            int seat = tr.seatOf(e);
+            s.benchSit = seat >= 0 && Math.abs(tr.seatYaw(seat)) > 45f;
+        } else if (v instanceof ethan.warmachines.entity.Helicopter h) {
             int seat = h.seatOf(e);
             s.doorGunner = h.isGunSeat(seat) && s.kind == Soldier.Kind.GUNNER;
             s.heliPilot = seat == 0;

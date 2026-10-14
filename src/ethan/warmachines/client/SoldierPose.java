@@ -210,6 +210,46 @@ public final class SoldierPose {
         p.headPitch = 25f;
     }
 
+    /** The Humvee roof gun's turning point ahead of and above the gunner's feet (blocks) and its scale. */
+    static final float HV_FWD = (float) (ethan.warmachines.entity.Humvee.PIVOT_FWD + ethan.warmachines.entity.Humvee.GUNNER_BACK),
+            HV_UP = (float) (ethan.warmachines.entity.Humvee.PIVOT_Y - ethan.warmachines.entity.Humvee.GUNNER_FEET);
+
+    /**
+     * Standing in the gun Humvee's hatch: the gun (drawn by the Humvee) turns with him and tilts about its pivot in front of
+     * his chest; both fists on the two spade grips at the back of the gun, elbows out and down, the head over the sights.
+     */
+    static void humveeGun(P p, float pitch) {
+        p.stance = 0f;
+        p.lean = 0f;
+        fwd(p.f, 0, pitch);
+        down(p.u, p.f, 0, 1, 0);
+        float k = MotorMesh.MG_SCALE * 16f;
+        float[] pivot = {0, (1.5f - HV_UP) * 16f, -HV_FWD * 16f};
+        // the gun's origin (the top of its carry handle) is above the barrel axis
+        for (int i = 0; i < 3; i++) p.o[i] = pivot[i] + p.u[i] * GunMesh.MG_AXIS_Y * k;
+        float[] gx = {p.u[1] * p.f[2] - p.u[2] * p.f[1], p.u[2] * p.f[0] - p.u[0] * p.f[2], p.u[0] * p.f[1] - p.u[1] * p.f[0]};
+        for (int i = 0; i < 3; i++) {
+            float base = p.o[i] - p.u[i] * GunMesh.SPADE_Y * k - p.f[i] * GunMesh.SPADE_Z * k;
+            p.hr[i] = base + gx[i] * GunMesh.SPADE_X * k;
+            p.hl[i] = base - gx[i] * GunMesh.SPADE_X * k;
+        }
+        p.headPitch = pitch * 0.5f;
+    }
+
+    /** Sitting on a bench facing in: the rifle upright between the knees, muzzle up, both hands on it. */
+    static void benchSit(P p) {
+        p.stance = 0f;
+        p.lean = 0f;
+        set(p.f, 0.12f, -1f, -0.1f);
+        norm(p.f);
+        down(p.u, p.f, 0, 0, -1f);
+        set(p.o, 0.3f, 9.6f, -5.4f);
+        set(p.hl, p.o[0], p.o[1], p.o[2]);
+        at(p.hl, p.o, p, -AK_GRIP_BACK * AK_K, AK_GRIP_DOWN * AK_KY);
+        at(p.hr, p.o, p, AK_FRONT * AK_K, AK_FRONT_DOWN * AK_KY);
+        p.headPitch = 8f;
+    }
+
     private static void lerp(P a, P b, float t) {
         a.stance += (b.stance - a.stance) * t;
         a.lean += (b.lean - a.lean) * t;
@@ -249,6 +289,33 @@ public final class SoldierPose {
             set(s.poleL, 0.6f, 1f, 0.2f);
             return;
         }
+        if (s.humveeGunner) {
+            humveeGun(base, Mth.clamp(s.xRot, -ethan.warmachines.entity.Humvee.GUN_UP, ethan.warmachines.entity.Humvee.GUN_DOWN));
+            s.posed = true;
+            s.noGun = true;
+            s.stance = 0f; s.lean = 0f; s.headPitch = base.headPitch; s.headRoll = 0f; s.leftFree = false;
+            System.arraycopy(base.hr, 0, s.handR, 0, 3);
+            System.arraycopy(base.hl, 0, s.handL, 0, 3);
+            set(s.poleR, -0.9f, 0.8f, 0.4f);
+            set(s.poleL, 0.9f, 0.8f, 0.4f);
+            return;
+        }
+        boolean longGun = s.kind != Soldier.Kind.GUNNER && s.kind != Soldier.Kind.PISTOLEER && s.kind != Soldier.Kind.PILOT
+                && s.kind != Soldier.Kind.MEDIC && s.kind != Soldier.Kind.ENGINEER;
+        if (s.benchSit && longGun && s.aim < 0.5f && s.reload < 0.5f) {
+            benchSit(base);
+            s.posed = true;
+            s.stance = 0f; s.lean = 0f; s.headPitch = base.headPitch; s.headRoll = 0f; s.leftFree = false;
+            System.arraycopy(base.hr, 0, s.handR, 0, 3);
+            System.arraycopy(base.hl, 0, s.handL, 0, 3);
+            System.arraycopy(base.o, 0, s.gunO, 0, 3);
+            s.gunScale = s.kind == Soldier.Kind.SNIPER ? 1f : GunMesh.SOLDIER_AK_XY;
+            s.gunScaleZ = s.kind == Soldier.Kind.SNIPER ? 1f : GunMesh.SOLDIER_AK_Z;
+            set(s.poleR, -0.6f, 1f, 0.2f);
+            set(s.poleL, 0.6f, 1f, 0.2f);
+            rotation(s, base.f, base.u);
+            return;
+        }
         switch (s.kind) {
             case GUNNER -> {
                 if (s.doorGunner) {
@@ -263,7 +330,7 @@ public final class SoldierPose {
                 mgReload(rel);
                 scale = GunMesh.SOLDIER_MG_SCALE;
             }
-            case PISTOLEER, PILOT -> {
+            case PISTOLEER, PILOT, MEDIC, ENGINEER -> {
                 pistolLow(base);
                 pistolAim(aim, pitch);
                 pistolReload(rel);
@@ -282,9 +349,9 @@ public final class SoldierPose {
         // recoil: the gun kicks back along itself (the pistol's muzzle also flips up); the machine gun shudders
         float r = s.recoil;
         if (r > 0.01f) {
-            float back = switch (s.kind) { case GUNNER -> 0.35f; case PISTOLEER, PILOT -> 0.7f; default -> 0.9f; } * r;
+            float back = switch (s.kind) { case GUNNER -> 0.35f; case PISTOLEER, PILOT, MEDIC, ENGINEER -> 0.7f; case SNIPER -> 1.4f; default -> 0.9f; } * r;
             for (int i = 0; i < 3; i++) p.o[i] -= p.f[i] * back;
-            if (s.kind == Soldier.Kind.PISTOLEER || s.kind == Soldier.Kind.PILOT) {
+            if (s.kind == Soldier.Kind.PISTOLEER || s.kind == Soldier.Kind.PILOT || s.kind == Soldier.Kind.MEDIC || s.kind == Soldier.Kind.ENGINEER) {
                 for (int i = 0; i < 3; i++) p.f[i] -= p.u[i] * 0.22f * r;
                 norm(p.f);
                 down(p.u, p.f, p.u[0], p.u[1], p.u[2]);
@@ -305,8 +372,8 @@ public final class SoldierPose {
         System.arraycopy(p.hr, 0, s.handR, 0, 3);
         System.arraycopy(p.hl, 0, s.handL, 0, 3);
         System.arraycopy(p.o, 0, s.gunO, 0, 3);
-        s.gunScale = scale;
-        s.gunScaleZ = s.kind == Soldier.Kind.RIFLEMAN ? GunMesh.SOLDIER_AK_Z : scale;
+        s.gunScale = s.kind == Soldier.Kind.SNIPER ? 1f : scale;
+        s.gunScaleZ = s.kind == Soldier.Kind.SNIPER ? 1f : s.kind == Soldier.Kind.RIFLEMAN ? GunMesh.SOLDIER_AK_Z : scale;
         // the machine gunner's elbows go out and back (fists down onto the top handles); everyone else's down and out
         boolean mgHold = s.kind == Soldier.Kind.GUNNER && s.reload < 0.5f;
         set(s.poleR, -0.6f, mgHold ? 0f : 1f, mgHold ? 0.8f : 0.2f);

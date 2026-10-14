@@ -50,7 +50,7 @@ import java.util.List;
  * check or a shot, never both).
  */
 public class Soldier extends PathfinderMob implements Side.Sided {
-    public enum Kind { RIFLEMAN, GUNNER, PISTOLEER, PILOT, PARATROOPER }
+    public enum Kind { RIFLEMAN, GUNNER, PISTOLEER, PILOT, PARATROOPER, MEDIC, SNIPER, ENGINEER }
     public enum Mode { GUARD, ADVANCE, RETREAT, HOLD }
 
     private static final EntityDataAccessor<Byte> DATA_KIND = SynchedEntityData.defineId(Soldier.class, EntityDataSerializers.BYTE);
@@ -134,7 +134,7 @@ public class Soldier extends PathfinderMob implements Side.Sided {
         if (s == null) return null;
         long seed = Mth.getSeed((int) Math.floor(pos.x), (int) Math.floor(pos.y), (int) Math.floor(pos.z));
         java.util.Random r = new java.util.Random(seed);
-        float blackChance = switch (kind) { case RIFLEMAN -> 0.3f; case GUNNER -> 0.65f; case PISTOLEER -> 0.4f; case PILOT -> 0f; case PARATROOPER -> 0f; };
+        float blackChance = switch (kind) { case RIFLEMAN -> 0.3f; case GUNNER -> 0.65f; case PISTOLEER -> 0.4f; case PILOT -> 0f; case PARATROOPER -> 0f; case MEDIC -> 0.3f; case SNIPER -> 0f; case ENGINEER -> 0.35f; };
         int v = variant >= 0 ? variant : (r.nextFloat() < blackChance ? BLACK : CAMO);
         float yaw = level.getRandom().nextFloat() * 360f;
         s.snapTo(pos.x, pos.y, pos.z, yaw, 0f);
@@ -186,7 +186,12 @@ public class Soldier extends PathfinderMob implements Side.Sided {
     public Entity target() { return target; }
 
     public GunItem gun() {
-        return switch (kind()) { case RIFLEMAN, PARATROOPER -> ModItems.AK; case GUNNER -> ModItems.MACHINE_GUN; default -> ModItems.PISTOL; };
+        return switch (kind()) { case RIFLEMAN, PARATROOPER -> ModItems.AK; case GUNNER -> ModItems.MACHINE_GUN; case SNIPER -> ModItems.SNIPER_RIFLE; default -> ModItems.PISTOL; };
+    }
+
+    /** The gun he fires now: the mounted gun when he stands at one (a Humvee's roof gun, a helicopter's door gun). */
+    public GunItem gunNow() {
+        return getVehicle() instanceof GunMount gm && gm.isGunSeat(this) ? ModItems.MACHINE_GUN : gun();
     }
 
     /** The gear: combat helmet for riflemen (the officer a beret and the gunner a bandana, drawn by the gear layer), vest, pants, boots, in the
@@ -205,9 +210,10 @@ public class Soldier extends PathfinderMob implements Side.Sided {
             gear(EquipmentSlot.LEGS, null);
             gear(EquipmentSlot.FEET, ModItems.COMBAT_BOOTS);
         } else {
-            gear(EquipmentSlot.HEAD, k != Kind.RIFLEMAN ? null : black ? ModItems.BLACK_COMBAT_HELMET : ModItems.COMBAT_HELMET);
-            gear(EquipmentSlot.CHEST, black ? ModItems.BLACK_TACTICAL_VEST : ModItems.TACTICAL_VEST);
-            gear(EquipmentSlot.LEGS, black ? ModItems.BLACK_COMBAT_PANTS : ModItems.COMBAT_PANTS);
+            gear(EquipmentSlot.HEAD, k != Kind.RIFLEMAN && k != Kind.MEDIC ? null : black ? ModItems.BLACK_COMBAT_HELMET : ModItems.COMBAT_HELMET);
+            // the sniper wears no vest or trousers over his ghillie suit (the skin and the gear layer's strips are the suit)
+            gear(EquipmentSlot.CHEST, k == Kind.SNIPER ? null : black ? ModItems.BLACK_TACTICAL_VEST : ModItems.TACTICAL_VEST);
+            gear(EquipmentSlot.LEGS, k == Kind.SNIPER ? null : black ? ModItems.BLACK_COMBAT_PANTS : ModItems.COMBAT_PANTS);
             gear(EquipmentSlot.FEET, black ? ModItems.BLACK_COMBAT_BOOTS : ModItems.COMBAT_BOOTS);
         }
         setItemSlot(EquipmentSlot.MAINHAND, k == Kind.PILOT ? ItemStack.EMPTY : new ItemStack(gun()));
@@ -356,7 +362,8 @@ public class Soldier extends PathfinderMob implements Side.Sided {
         if (home == null) home = blockPosition();
         long now = level.getGameTime();
         raysThisTick = 0;
-        GunItem gun = gun();
+        GunItem gun = gunNow();
+        if (gun != lastGun) { if (lastGun != null) inMag = gun.magazine; lastGun = gun; }
         // reload finishing
         if (reloadDoneAt > 0 && now >= reloadDoneAt) {
             inMag = gun.magazine;
@@ -366,19 +373,27 @@ public class Soldier extends PathfinderMob implements Side.Sided {
         }
         Entity veh = getVehicle();
         boolean heli = veh instanceof Helicopter;
-        boolean seated = veh instanceof BigTank || heli || veh instanceof Parachute;
+        boolean gunSeat = veh instanceof GunMount gm && gm.isGunSeat(this);
+        boolean seated = veh != null;
         if (kind() == Kind.PARATROOPER && veh == null && jumpedAt >= 0 && landedAt < 0) freeFall(level, now);
-        double range = heli ? HELI_RANGE : seated ? SEAT_RANGE : mode() == Mode.ADVANCE ? ADVANCE_RANGE : GUARD_RANGE;
-        boolean mayFight = War.active() || hitByCityRecently(now);
-        // in a helicopter only a door gunner fights (the pilot flies, the cabin waits for the jump); a pilot never fires; nor does anyone under a canopy
-        if (kind() == Kind.PILOT || veh instanceof Parachute || heli && !(kind() == Kind.GUNNER && ((Helicopter) veh).isGunSeat(this))) mayFight = false;
+        double range = heli ? HELI_RANGE : gunSeat ? Humvee.GUN_RANGE : seated ? SEAT_RANGE : kind() == Kind.SNIPER ? SNIPER_RANGE
+                : mode() == Mode.ADVANCE ? ADVANCE_RANGE : GUARD_RANGE;
+        boolean mayFight = War.active() || hitByCityRecently(now) || forced != null;
+        // in a helicopter only a door gunner fights (the pilot flies, the cabin waits for the jump); a pilot never fires; nor does anyone under a canopy;
+        // in any other machine only the man at a mounted gun and the big tank's crew at their windows
+        if (kind() == Kind.PILOT || veh instanceof Parachute || heli && !(kind() == Kind.GUNNER && gunSeat)) mayFight = false;
+        if (veh != null && !(veh instanceof BigTank) && !gunSeat) mayFight = false;
         if (veh == null && jumpedAt >= 0 && landedAt < 0 && !onGround()) mayFight = false;
         if (mode() == Mode.RETREAT && !hitByCityRecently(now)) mayFight = false;
+        // the medic fights only when he is shot at (SPEC-08)
+        if (kind() == Kind.MEDIC && !hitByCityRecently(now) && forced == null) mayFight = false;
+        if (forced != null && (!forced.isAlive() || forced.isRemoved())) forced = null;
         // the target: searched every 10 ticks (staggered), sight checked one candidate a tick, the target itself every 5
         if (!mayFight) { target = null; candidates.clear(); }
         else {
-            if (target != null && (!target.isAlive() || target.isRemoved() || distanceToSqr(target) > range * range || !Side.enemies(this, target))) { target = null; targetVisible = false; }
-            if ((now + getId()) % 10 == 0) scan(level, range);
+            if (target != null && (!target.isAlive() || target.isRemoved() || distanceToSqr(target) > range * range || (target != forced && !Side.enemies(this, target)))) { target = null; targetVisible = false; }
+            if (forced != null && target != forced && distanceToSqr(forced) <= range * range) { target = forced; targetVisible = true; burstLeft = 0; }
+            if (forced == null && (now + getId()) % (kind() == Kind.SNIPER ? 20 : 10) == 0) scan(level, range);
             if (target != null && (now + getId()) % 5 == 0 && now >= nextShotAt) {
                 targetVisible = sees(target);
                 if (!targetVisible) { candidates.add(0, target); target = null; }   // lost sight: look at the others first
@@ -391,8 +406,16 @@ public class Soldier extends PathfinderMob implements Side.Sided {
         boolean engaged = target != null && targetVisible;
         if (engaged) lastSawTarget = now;
         // movement by mode
+        boolean working = false;
+        if (!seated && !engaged && reloadDoneAt == 0) {
+            if (kind() == Kind.MEDIC) working = medicWork(level, now);
+            else if (kind() == Kind.ENGINEER) working = engineerWork(level, now);
+        }
+        if (!seated && kind() == Kind.ENGINEER && mode() == Mode.ADVANCE) wallWork(level, now, engaged);
         if (seated) {
             getNavigation().stop();
+        } else if (working) {
+            // walking to a patient or a machine (medicWork / engineerWork move him)
         } else if (reloadDoneAt > 0) {
             getNavigation().stop();   // reloading: stand still, crouched
         } else {
@@ -403,7 +426,7 @@ public class Soldier extends PathfinderMob implements Side.Sided {
             Vec3 aimAt = aimPoint(target);
             face(aimAt);
             if (reloadDoneAt == 0 && raysThisTick == 0 && now >= nextShotAt) tryFire(level, now, gun, aimAt, seated);
-        } else if (!seated) {
+        } else if (!seated && !working) {
             idleLook(now);
         }
         // synced flags for the renderer
@@ -424,6 +447,7 @@ public class Soldier extends PathfinderMob implements Side.Sided {
      *  ordinary villagers are never chosen (only hit when they stand in the line of fire). */
     private void scan(ServerLevel level, double range) {
         candidates.clear();
+        if (kind() == Kind.SNIPER) { sniperScan(level, range); return; }
         AABB box = getBoundingBox().inflate(range, range * 0.5, range);
         List<Entity> found = level.getEntities(this, box, e -> e.isAlive() && !e.isSpectator()
                 && Side.of(e) == Side.Team.CITY && !(e instanceof net.minecraft.world.entity.npc.villager.AbstractVillager)
@@ -446,9 +470,9 @@ public class Soldier extends PathfinderMob implements Side.Sided {
             Vec3 w = bt.crewFire(this, e.getBoundingBox().getCenter());
             if (w == null) return false;   // not out of my side's windows
             from = w;
-        } else if (getVehicle() instanceof Helicopter h) {
+        } else if (getVehicle() instanceof GunMount h && h.isGunSeat(this)) {
             Vec3 w = h.doorGunFire(this, e.getBoundingBox().getCenter(), false);
-            if (w == null) return false;   // not in my door's half
+            if (w == null) return false;   // not in my gun's arc
             from = w;
         }
         Vec3 to = new Vec3(e.getX(), e.getY() + e.getBbHeight() * 0.6, e.getZ());
@@ -473,11 +497,15 @@ public class Soldier extends PathfinderMob implements Side.Sided {
 
     private void tryFire(ServerLevel level, long now, GunItem gun, Vec3 aimAt, boolean seated) {
         if (inMag <= 0) { startReload(level, now, gun); return; }
+        // the Humvee's roof gun sits on a ring mount: braced, so a third of a soldier's aiming error, 1 degree of spread and the mount's full damage (MOUNT_GUN_DAMAGE)
+        boolean mounted = seated && getVehicle() instanceof Humvee hm && hm.isGunSeat(this);
         if (burstLeft <= 0) {
             if (now < pauseUntil) return;
             var r = getRandom();
-            burstLeft = switch (kind()) { case RIFLEMAN, PARATROOPER -> 3 + r.nextInt(3); case GUNNER -> 10 + r.nextInt(11); default -> 1; };
-            double err = Math.sqrt(distanceToSqr(target)) * 0.035;   // this burst's aiming error, about 2 degrees
+            boolean mg = gun == ModItems.MACHINE_GUN;
+            burstLeft = mg ? 10 + r.nextInt(11) : switch (kind()) { case RIFLEMAN, PARATROOPER -> 3 + r.nextInt(3); default -> 1; };
+            // this burst's aiming error, about 2 degrees; the sniper's about 0.07 degrees; on the ring mount about 0.7
+            double err = Math.sqrt(distanceToSqr(target)) * (kind() == Kind.SNIPER && !mg ? SNIPER_ERROR : mounted ? 0.012 : 0.035);
             burstError = new Vec3((r.nextDouble() - 0.5) * 2 * err, (r.nextDouble() - 0.5) * err, (r.nextDouble() - 0.5) * 2 * err);
         }
         Vec3 from = getEyePosition().add(0, -0.25, 0);
@@ -486,17 +514,29 @@ public class Soldier extends PathfinderMob implements Side.Sided {
             Vec3 w = bt.crewFire(this, aimAt);
             if (w == null) return;
             from = w;
-        } else if (seated && getVehicle() instanceof Helicopter h) {
+        } else if (seated && getVehicle() instanceof GunMount h && h.isGunSeat(this)) {
             Vec3 w = h.doorGunFire(this, aimAt, true);
             if (w == null) return;
             from = w;
-            range = HELI_SHOT;
+            range = h instanceof Helicopter ? HELI_SHOT : Humvee.GUN_SHOT;
         }
+        boolean sniper = kind() == Kind.SNIPER && gun == ModItems.SNIPER_RIFLE;
+        if (sniper) range = SNIPER_SHOT;
         Vec3 dir = aimAt.subtract(from).normalize();
         raysThisTick++;
         long t0 = System.nanoTime();
-        Shooting.shoot(this, from, dir, range, gun.spreadDeg + ModItems.SOLDIER_EXTRA_SPREAD, gun.damage * ModItems.SOLDIER_DAMAGE,
+        if (sniper) { Shooting.whiteTracer = true; sniperShots++; }
+        float hpBefore = target instanceof LivingEntity tl ? tl.getHealth() + tl.getAbsorptionAmount() : 0f;
+        Shooting.shoot(this, from, dir, range, sniper ? 0f : mounted ? 1.0f : gun.spreadDeg + ModItems.SOLDIER_EXTRA_SPREAD, mounted ? ModItems.MOUNT_GUN_DAMAGE : gun.damage * ModItems.SOLDIER_DAMAGE,
                 Math.max(0f, gun.blastPower), gun.sound, gun.pitch, 1.1f, gun.flash);   // never the pistol's block breaking: see PROGRESS.md
+        Shooting.whiteTracer = false;
+        if (sniper && target instanceof LivingEntity tl2) {
+            float took = hpBefore - (tl2.getHealth() + tl2.getAbsorptionAmount());
+            if (took > 0.01f) sniperHits++;
+            lastSniperHit = took;
+            System.out.println(String.format(java.util.Locale.ROOT, "[war] sniper shot at %s %.0f blocks: took %.1f HP (%.1f left)",
+                    tl2.getType().toShortString(), Math.sqrt(distanceToSqr(tl2)), took, tl2.getHealth()));
+        }
         long t1 = System.nanoTime();
         brass(level, from, dir);
         lastShootNs = t1 - t0; lastBrassNs = System.nanoTime() - t1;
@@ -507,10 +547,10 @@ public class Soldier extends PathfinderMob implements Side.Sided {
         lastShotAt = now;
         entityData.set(DATA_SHOTS, shotsSynced() + 1);
         burstLeft--;
-        nextShotAt = now + (kind() == Kind.PISTOLEER || kind() == Kind.PILOT ? 15 : gun.cooldownTicks);
+        nextShotAt = now + (gun == ModItems.PISTOL ? 15 : gun.cooldownTicks);
         if (burstLeft <= 0) {
             var r = getRandom();
-            pauseUntil = now + switch (kind()) { case RIFLEMAN, PARATROOPER -> 20 + r.nextInt(21); case GUNNER -> 20; default -> 15; };
+            pauseUntil = now + (gun == ModItems.MACHINE_GUN ? 20 : switch (kind()) { case RIFLEMAN, PARATROOPER -> 20 + r.nextInt(21); case SNIPER -> gun.cooldownTicks; default -> 15; });
         }
         if (inMag <= 0) startReload(level, now, gun);
     }
@@ -572,6 +612,7 @@ public class Soldier extends PathfinderMob implements Side.Sided {
         switch (mode()) {
             case GUARD -> {
                 if (engaged) { nav.stop(); return; }
+                if (kind() == Kind.SNIPER) { perchMove(level, now); return; }
                 double dh = home == null ? 0 : Math.sqrt(home.distToCenterSqr(position()));
                 if (dh > GUARD_RADIUS) {
                     if ((now + getId()) % 20 == 0) nav.moveTo(home.getX() + 0.5, home.getY(), home.getZ() + 0.5, 1.0);
@@ -616,5 +657,170 @@ public class Soldier extends PathfinderMob implements Side.Sided {
         if (mode() == Mode.GUARD) yaw += 40f * Mth.sin((now + getId() * 37) * (float) (Math.PI * 2 / 220.0));
         setYRot(yaw); setYHeadRot(yaw); setYBodyRot(yaw);
         setXRot(0f);
+    }
+
+    // ------------------------------------------------------------------ war spec 08: medic, sniper, engineer
+    /** The sniper sees and fires this far; his aiming error per block; the nearest he chooses (closer only when shot at). */
+    public static final double SNIPER_RANGE = 210, SNIPER_SHOT = 220, SNIPER_ERROR = 0.0012, SNIPER_MIN = 50;
+    /** The medic: looks for the most hurt soldier or player within 25 blocks every 20 ticks, heals 6 every 20 ticks from 4 blocks. */
+    public static final double MEDIC_RANGE = 25, MEDIC_REACH = 4;
+    public static final float MEDIC_HEAL = 6f;
+    /** The engineer: repairs a hurt machine within 6 blocks by 30 every 40 ticks, walks to one within 24. */
+    public static final double ENGINEER_REACH = 6, ENGINEER_SEEK = 24;
+    public static final float REPAIR = 30f;
+    public static final int WALL_EVERY = 1200;
+
+    private GunItem lastGun;
+    private Entity forced;
+    private LivingEntity patient, machine;
+    private long nextHeal, nextRepair, nextWallAt;
+    private BlockPos perch;
+    /** Self-test: health the medics gave, repairs, sniper rounds and hits, the last sniper hit's damage. */
+    public float healGiven, repairGiven;
+    public static float totalHealGiven, totalRepairGiven;
+    public static int sniperShots, sniperHits, repairs, walls;
+    public static float lastSniperHit;
+    /** Self-test: when this medic first stood within reach of the patient, and when the patient got its first heal. */
+    public long reachedAt = -1, firstHealAt = -1;
+
+    /** Orders this soldier to shoot at e (any side; the radio and the self-test). Null clears it. */
+    public void orderTarget(Entity e) { forced = e; target = e; targetVisible = e != null; burstLeft = 0; candidates.clear(); }
+
+    /** Sniper: city units 50..210 blocks away (nearer only the one who shot him), knights and cannon crews (defenders within
+     *  6 blocks of a siege engine) first, then the nearest; never the engines themselves; at most 6 candidates. */
+    private void sniperScan(ServerLevel level, double range) {
+        AABB box = getBoundingBox().inflate(range, range * 0.5, range);
+        List<Entity> found = level.getEntities(this, box, e -> e instanceof LivingEntity && e.isAlive() && !e.isSpectator()
+                && Side.of(e) == Side.Team.CITY && !(e instanceof net.minecraft.world.entity.npc.villager.AbstractVillager)
+                && !(e instanceof SiegeEngine) && distanceToSqr(e) <= range * range && distanceToSqr(e) >= SNIPER_MIN * SNIPER_MIN);
+        java.util.Map<Entity, Integer> band = new java.util.HashMap<>();
+        for (Entity e : found) {
+            int b = 2;
+            if (e instanceof VillageDefender d) {
+                if (d.knight()) b = 0;
+                else if (!level.getEntitiesOfClass(SiegeEngine.class, d.getBoundingBox().inflate(6), x -> x.isAlive() && Side.of(x) == Side.Team.CITY).isEmpty()) b = 0;
+                else b = 1;
+            }
+            band.put(e, b);
+        }
+        found.sort(java.util.Comparator.comparingDouble(e -> band.get(e) * 1e7 + distanceToSqr(e)));
+        for (int i = 0; i < Math.min(6, found.size()); i++) if (found.get(i) != target) candidates.add(found.get(i));
+        LivingEntity h = getLastHurtByMob();
+        if (h != null && h != target && Side.of(h) == Side.Team.CITY && h.isAlive() && distanceToSqr(h) <= range * range) { candidates.remove(h); candidates.add(0, h); }
+    }
+
+    /** Sniper on guard: up to the highest open ground within 10 blocks of his post, and stays there. */
+    private void perchMove(ServerLevel level, long now) {
+        var nav = getNavigation();
+        if (perch == null && home != null) {
+            int best = Integer.MIN_VALUE;
+            for (int dx = -10; dx <= 10; dx += 2) for (int dz = -10; dz <= 10; dz += 2) {
+                int x = home.getX() + dx, z = home.getZ() + dz;
+                if (!level.hasChunkAt(new BlockPos(x, home.getY(), z))) continue;
+                int y = level.getHeight(net.minecraft.world.level.levelgen.Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, x, z);
+                if (y > best && y - home.getY() < 24) { best = y; perch = new BlockPos(x, y, z); }
+            }
+            if (perch == null) perch = home;
+        }
+        if (perch == null) return;
+        double d = Math.sqrt(perch.distToCenterSqr(position().x, perch.getY() + 0.5, position().z));
+        if (d > 1.5 && ((now + getId()) % 20 == 0 || nav.isDone())) {
+            if (!nav.moveTo(perch.getX() + 0.5, perch.getY(), perch.getZ() + 0.5, 1.0)) perch = home;
+        } else if (d <= 1.5) nav.stop();
+    }
+
+    /** Medic: to the most hurt soldier or player within 25 blocks (never a machine), and 6 health every 20 ticks within 4. */
+    private boolean medicWork(ServerLevel level, long now) {
+        if ((now + getId()) % 20 == 0 || (patient != null && (!patient.isAlive() || patient.getHealth() >= patient.getMaxHealth()))) patient = findPatient(level);
+        if (patient == null) return false;
+        var nav = getNavigation();
+        double d = Math.sqrt(distanceToSqr(patient));
+        if (d > MEDIC_REACH) {
+            reachedAt = -1;
+            if ((now + getId()) % 10 == 0 || nav.isDone()) nav.moveTo(patient, 1.25);
+            return true;
+        }
+        nav.stop();
+        if (reachedAt < 0) reachedAt = now;
+        Vec3 at = patient.getEyePosition();
+        face(at.add(0, -0.6, 0));
+        if (now >= nextHeal) {
+            nextHeal = now + 20;
+            float before = patient.getHealth();
+            patient.heal(MEDIC_HEAL);
+            float got = patient.getHealth() - before;
+            healGiven += got; totalHealGiven += got;
+            if (firstHealAt < 0) firstHealAt = now;
+            level.sendParticles(ParticleTypes.HEART, at.x, at.y + 0.3, at.z, 3, 0.3, 0.2, 0.3, 0.05);
+            level.playSound(null, patient.getX(), patient.getY(), patient.getZ(), SoundEvents.ITEM_PICKUP, SoundSource.NEUTRAL, 0.8f, 1.4f);
+            entityData.set(DATA_SHOTS, shotsSynced());   // (no shot: the hands work, the gun stays down)
+        }
+        return true;
+    }
+
+    private LivingEntity findPatient(ServerLevel level) {
+        LivingEntity best = null;
+        float worst = 1f;
+        for (LivingEntity e : level.getEntitiesOfClass(LivingEntity.class, getBoundingBox().inflate(MEDIC_RANGE, 12, MEDIC_RANGE),
+                x -> x != this && x.isAlive() && (x instanceof Soldier || (x instanceof net.minecraft.world.entity.player.Player p && !p.isSpectator()))
+                        && x.getVehicle() == null && x.getHealth() < x.getMaxHealth())) {
+            if (distanceToSqr(e) > MEDIC_RANGE * MEDIC_RANGE) continue;
+            float f = e.getHealth() / e.getMaxHealth();
+            if (f < worst) { worst = f; best = e; }
+        }
+        return best;
+    }
+
+    /** Engineer: to a hurt machine of ours within 24 blocks, and 30 every 40 ticks within 6, with sparks. */
+    private boolean engineerWork(ServerLevel level, long now) {
+        if ((now + getId()) % 20 == 0 || (machine != null && (!machine.isAlive() || hp(machine) >= maxHp(machine)))) machine = findMachine(level);
+        if (machine == null) return false;
+        var nav = getNavigation();
+        double d = Math.sqrt(distanceToSqr(machine)) - machine.getBbWidth() / 2;
+        if (d > ENGINEER_REACH - 1) {
+            if ((now + getId()) % 10 == 0 || nav.isDone()) nav.moveTo(machine, 1.15);
+            if (d > ENGINEER_REACH) return true;
+        } else nav.stop();
+        face(machine.getBoundingBox().getCenter());
+        if (now >= nextRepair) {
+            nextRepair = now + 40;
+            float before = hp(machine);
+            machine.heal(machine instanceof BigTank ? REPAIR / BigTank.HP_SCALE : REPAIR);
+            float got = hp(machine) - before;
+            repairGiven += got; totalRepairGiven += got; repairs++;
+            Vec3 c = machine.getBoundingBox().getCenter();
+            Vec3 at = position().add(c.subtract(position()).normalize().scale(Math.max(0.5, Math.sqrt(distanceToSqr(machine)) - machine.getBbWidth() / 2))).add(0, 1.0, 0);
+            level.sendParticles(ParticleTypes.ELECTRIC_SPARK, at.x, at.y, at.z, 14, 0.25, 0.25, 0.25, 0.25);
+            level.sendParticles(ParticleTypes.SMALL_FLAME, at.x, at.y, at.z, 3, 0.1, 0.1, 0.1, 0.01);
+            level.playSound(null, at.x, at.y, at.z, SoundEvents.ANVIL_USE, SoundSource.NEUTRAL, 0.5f, 1.6f);
+        }
+        return true;
+    }
+
+    private static float hp(LivingEntity m) { return m instanceof BigTank bt ? bt.hp() : m.getHealth(); }
+    private static float maxHp(LivingEntity m) { return m instanceof BigTank ? BigTank.MAX_HP : m.getMaxHealth(); }
+
+    private LivingEntity findMachine(ServerLevel level) {
+        LivingEntity best = null;
+        double bd = ENGINEER_SEEK * ENGINEER_SEEK;
+        for (LivingEntity e : level.getEntitiesOfClass(LivingEntity.class, getBoundingBox().inflate(ENGINEER_SEEK, 10, ENGINEER_SEEK),
+                x -> x.isAlive() && (x instanceof Machine || x instanceof Howitzer) && Side.of(x) == Side.Team.MILITARY && hp(x) < maxHp(x) - 0.5f)) {
+            double d = distanceToSqr(e);
+            if (d < bd) { bd = d; best = e; }
+        }
+        return best;
+    }
+
+    /** Engineer advancing in war: a sandbag wall 6 blocks ahead, facing the enemy (one a minute; at most 6 stand). */
+    private void wallWork(ServerLevel level, long now, boolean engaged) {
+        if (!War.active() || now < nextWallAt || (now + getId()) % 20 != 0 || advanceTarget == null) return;
+        Vec3 enemy = engaged && target != null ? target.position() : advanceTarget;
+        double d = enemy.subtract(position()).horizontalDistance();
+        if (!engaged && d > 16) return;   // he builds where the fight is: in sight of the enemy, or at his objective
+        if (d < 8) enemy = position().add(enemy.subtract(position()).normalize().scale(10));
+        Vec3 dd = enemy.subtract(position());
+        float yaw = (float) (Mth.atan2(dd.z, dd.x) * Mth.RAD_TO_DEG) - 90f;
+        if (ethan.warmachines.Sandbags.build(level, position(), yaw, 6)) { walls++; nextWallAt = now + WALL_EVERY; }
+        else nextWallAt = now + 100;
     }
 }

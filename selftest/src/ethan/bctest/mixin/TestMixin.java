@@ -36,6 +36,8 @@ public abstract class TestMixin implements ethan.bctest.Acc {
     private static final boolean ONLY_CITY = "city".equals(System.getenv("BCTEST_ONLY"));
     /** Debug runs only: BCTEST_ONLY=heli runs just the helicopter checks (phase 7). */
     private static final boolean ONLY_HELI = "heli".equals(System.getenv("BCTEST_ONLY"));
+    /** Debug runs only: BCTEST_ONLY=more runs just the phase 8 checks (medic, sniper, engineer, Humvees, truck, howitzer, city units). */
+    private static final boolean ONLY_MORE = "more".equals(System.getenv("BCTEST_ONLY"));
 
     private static void log(String s) { System.out.println("[BCTEST] " + s); }
 
@@ -56,7 +58,7 @@ public abstract class TestMixin implements ethan.bctest.Acc {
                 n--;
                 return;
             }
-            if ((ONLY_BIG || ONLY_SOLDIERS || ONLY_CITY || ONLY_HELI) && n >= 40) { if (n == 40) { mc.options.keyShift.setDown(false); log("BCTEST_ONLY=" + System.getenv("BCTEST_ONLY") + ": only those checks run (a quick debug run, not the full suite)"); gTest = 8; vStage = 0; vT = 0; } vehicleTests(mc); return; }
+            if ((ONLY_BIG || ONLY_SOLDIERS || ONLY_CITY || ONLY_HELI || ONLY_MORE) && n >= 40) { if (n == 40) { mc.options.keyShift.setDown(false); log("BCTEST_ONLY=" + System.getenv("BCTEST_ONLY") + ": only those checks run (a quick debug run, not the full suite)"); gTest = 8; vStage = 0; vT = 0; } vehicleTests(mc); return; }
             if (n == 0) {
                 var server = mc.getSingleplayerServer();
                 server.execute(() -> {
@@ -282,7 +284,7 @@ public abstract class TestMixin implements ethan.bctest.Acc {
         if (n == 325) { server.execute(() -> { sp.stopRiding(); veh.discard();
             long c = server.getRecipeManager().getRecipes().stream().filter(r -> r.id().toString().contains("warmachines")).count();
             long rr = server.getRecipeManager().getRecipes().stream().filter(r -> r.id().toString().contains("rocket_launcher")).count();
-            log((c == 11 && rr == 0 ? "PASS" : "FAIL") + " 16 (adapted): all 11 crafting recipes loaded (phase 3 added the fighter jet, phase 4 the big tank, phase 7 the helicopter), none for the rocket launcher (" + c + ", rocket " + rr + ")"); }); }
+            log((c == 16 && rr == 0 ? "PASS" : "FAIL") + " 16 (adapted): all 16 crafting recipes loaded (phase 3 added the fighter jet, phase 4 the big tank, phase 7 the helicopter, phase 8 the sniper rifle, two Humvees, the troop truck and the howitzer), none for the rocket launcher (" + c + ", rocket " + rr + ")"); }); }
         if (n == 335) {
             server.execute(() -> { sp.setPermanentlyInvulnerable(false); sp.getInventory().clearContent(); sp.kill(sp.level()); });
         }
@@ -797,9 +799,9 @@ public abstract class TestMixin implements ethan.bctest.Acc {
     private static boolean mNoExtra, mHudOk1, mHudOk2;
     private static String mHud1 = "", mHud2 = "";
     private static final Object[][] MAG = {
-            {"T-G1", 0, ethan.warmachines.ModItems.AK, 30, 45},
-            {"T-G2a", 1, ethan.warmachines.ModItems.MACHINE_GUN, 100, 70},
-            {"T-G2b", 2, ethan.warmachines.ModItems.PISTOL, 12, 30}};
+            {"T-G1", 0, ethan.warmachines.ModItems.AK, 45, 45},   // magazines raised 13 Oct (Ethan): AK 30 -> 45, MG 100 -> 200, pistol 12 -> 17
+            {"T-G2a", 1, ethan.warmachines.ModItems.MACHINE_GUN, 200, 70},
+            {"T-G2b", 2, ethan.warmachines.ModItems.PISTOL, 17, 30}};
 
     private static ServerPlayer gp(Minecraft mc) { return mc.getSingleplayerServer().getPlayerList().getPlayers().get(0); }
     private static int fired() { return ethan.warmachines.Shooting.shotsFired; }
@@ -873,7 +875,7 @@ public abstract class TestMixin implements ethan.bctest.Acc {
             // f >= 7, not == 7: a busy client can see the count jump from 6 to 8 (13 Oct run 3: no hud_ak.png, text "")
             if (slot == 0 && f >= 7 && mHud1.isEmpty()) {
                 mHud1 = ethan.warmachines.client.WarMachinesClient.hudText;
-                mHudOk1 = mHud1.startsWith("AK ") && mHud1.endsWith("/30") && System.currentTimeMillis() - ethan.warmachines.client.WarMachinesClient.hudDrawnAt < 1000;
+                mHudOk1 = mHud1.startsWith("AK ") && mHud1.endsWith("/45") && System.currentTimeMillis() - ethan.warmachines.client.WarMachinesClient.hudDrawnAt < 1000;
                 shot(mc, "hud_ak.png");
             }
             if (ethan.warmachines.Weapons.reloadsStarted > mReload0) { mEmptyFired = f; mEmptyT = gT; gStage = 2; gT = 0; return; }
@@ -929,8 +931,8 @@ public abstract class TestMixin implements ethan.bctest.Acc {
                 }
                 zb.discard();
             }
-            boolean dmgOk = hits[0] >= 4 && hits[0] <= 6 && hits[1] >= 4 && hits[2] >= 4;
-            log((dmgOk ? "PASS" : "FAIL") + " T-G3a: a 20 HP zombie takes " + hits[0] + " AK hits (want 4..6), " + hits[1] + " pistol hits (want 4+), " + hits[2] + " machine gun hits (want 4+)");
+            boolean dmgOk = hits[0] >= 3 && hits[0] <= 5 && hits[1] >= 3 && hits[2] >= 4;   // 13 Oct (Ethan): AK 8, pistol 8, MG 6 a round
+            log((dmgOk ? "PASS" : "FAIL") + " T-G3a: a 20 HP zombie takes " + hits[0] + " AK hits (want 3..5), " + hits[1] + " pistol hits (want 3+), " + hits[2] + " machine gun hits (want 4+)");
             // stone wall 12 ahead: 30 AK shots and 30 machine gun shots break nothing
             for (int z = -2; z <= 2; z++) for (int y = 0; y <= 4; y++) l.setBlock(ga.offset(12, y, z), net.minecraft.world.level.block.Blocks.STONE.defaultBlockState(), 2);
             int before = countBlocks(l, net.minecraft.world.level.block.Blocks.STONE, ga.getX() + 9, ga.getY(), ga.getZ() - 4, ga.getX() + 15, ga.getY() + 6, ga.getZ() + 4);
@@ -988,19 +990,19 @@ public abstract class TestMixin implements ethan.bctest.Acc {
         if (gStage == 2 && gT == 14) {
             var a = ethan.warmachines.Weapons.ammo(np, ak);
             boolean cancelled = ethan.warmachines.Weapons.reloadsCancelled == mDone0 + 1 && !a.reloading() && a.inMag == mHalf;
-            log((cancelled ? "PASS" : "FAIL") + " T-G5b: swapping to another item cancels the reload (reloading=" + a.reloading() + ", AK still " + a.inMag + "/30)");
+            log((cancelled ? "PASS" : "FAIL") + " T-G5b: swapping to another item cancels the reload (reloading=" + a.reloading() + ", AK still " + a.inMag + "/45)");
             mReload0 = ethan.warmachines.Weapons.reloadsStarted;
             KeyMapping.click(VKEY);   // machine gun magazine is full: nothing should happen
         }
         if (gStage == 2 && gT == 18) {
             var mg = ethan.warmachines.Weapons.ammo(np, ethan.warmachines.ModItems.MACHINE_GUN);
             boolean none = ethan.warmachines.Weapons.reloadsStarted == mReload0 && !mg.reloading();
-            log((none ? "PASS" : "FAIL") + " T-G5c: V with a full magazine does nothing (machine gun " + mg.inMag + "/100, reloading=" + mg.reloading() + ")");
+            log((none ? "PASS" : "FAIL") + " T-G5c: V with a full magazine does nothing (machine gun " + mg.inMag + "/200, reloading=" + mg.reloading() + ")");
             mc.player.getInventory().setSelectedSlot(0);
         }
         if (gStage == 2 && gT == 70) {
             var a = ethan.warmachines.Weapons.ammo(np, ak);
-            log((!a.reloading() && a.inMag == mHalf ? "PASS" : "FAIL") + " T-G5d: back on the AK the cancelled reload did not finish by itself (" + a.inMag + "/30)");
+            log((!a.reloading() && a.inMag == mHalf ? "PASS" : "FAIL") + " T-G5d: back on the AK the cancelled reload did not finish by itself (" + a.inMag + "/45)");
             gTest = 6; gStage = 0; gT = 0;
         }
     }
@@ -1048,7 +1050,8 @@ public abstract class TestMixin implements ethan.bctest.Acc {
                 int rl = count(np, ethan.warmachines.ModItems.ROCKET_LAUNCHER);
                 int mag = ethan.warmachines.Weapons.ammo(np, ethan.warmachines.ModItems.AK).inMag;
                 boolean kept = count(np, ethan.warmachines.ModItems.AK) >= 1;
-                log((np.isAlive() && rl == 0 && mag == 30 ? "PASS" : "FAIL") + " T-G6d: after dying and respawning (bag kept=" + kept + ") no rocket launcher (" + rl + ") and the AK magazine is full (" + mag + "/30)");
+                int full = ethan.warmachines.ModItems.AK.magazine;   // 45 since 13 Oct (was 30)
+                log((np.isAlive() && rl == 0 && mag == full ? "PASS" : "FAIL") + " T-G6d: after dying and respawning (bag kept=" + kept + ") no rocket launcher (" + rl + ") and the AK magazine is full (" + mag + "/" + full + ")");
             });
         }
         if (gT == 64) { gTest = 7; gT = 0; }
@@ -1108,7 +1111,7 @@ public abstract class TestMixin implements ethan.bctest.Acc {
                 vb = va.offset(0, 0, 40);
                 log("vehicle arena at " + va + ", crater arena at " + vb);
             });
-            if (vT == 3) { vStage = ONLY_HELI ? CLIMB.length + 8 : ONLY_CITY ? CLIMB.length + 7 : ONLY_SOLDIERS ? CLIMB.length + 6 : ONLY_BIG ? CLIMB.length + 5 : 1; vT = 0; }
+            if (vT == 3) { vStage = ONLY_MORE ? CLIMB.length + 9 : ONLY_HELI ? CLIMB.length + 8 : ONLY_CITY ? CLIMB.length + 7 : ONLY_SOLDIERS ? CLIMB.length + 6 : ONLY_BIG ? CLIMB.length + 5 : 1; vT = 0; }
             return;
         }
         if (va == null) return;
@@ -1121,7 +1124,8 @@ public abstract class TestMixin implements ethan.bctest.Acc {
         if (vStage == CLIMB.length + 6) { soldierTests(mc); return; }
         if (vStage == CLIMB.length + 7) { cityTests(mc); return; }
         if (vStage == CLIMB.length + 8) { heliTests(mc); return; }
-        if (vStage == CLIMB.length + 9) { log("DONE"); n = -2; }
+        if (vStage == CLIMB.length + 9) { moreTests(mc); return; }
+        if (vStage == CLIMB.length + 10) { log("DONE"); n = -2; }
     }
 
     private void nextStage(Minecraft mc) {
@@ -1369,7 +1373,8 @@ public abstract class TestMixin implements ethan.bctest.Acc {
                     if (ethan.warmachines.Shooting.shoot(np, np.getEyePosition(), d, ak.range, 0f, ak.damage, ak.blastPower, ak.sound, ak.pitch, 0.3f, 0) != null) hits++;
                     if (i == 9) {
                         float lost = h0 - tank.getHealth();
-                        log((lost >= 8 && lost <= 12 && hits == 10 ? "PASS" : "FAIL") + " T-V5a: 10 AK bullets (" + ak.damage + " each) took " + lost + " from the tank (want 8..12)");
+                        float wantLo = 10 * ak.damage * 0.2f * 0.8f, wantHi = 10 * ak.damage * 0.2f * 1.2f;   // x0.2 on the tank (8..12 at the old AK 5; 13 Oct AK 8)
+                        log((lost >= wantLo && lost <= wantHi && hits == 10 ? "PASS" : "FAIL") + " T-V5a: 10 AK bullets (" + ak.damage + " each) took " + lost + " from the tank (want " + f1(wantLo) + ".." + f1(wantHi) + ")");
                     }
                 }
                 boolean alive = tank.isAlive() && !tank.isRemoved();
@@ -3580,7 +3585,8 @@ public abstract class TestMixin implements ethan.bctest.Acc {
     }
 
     /** One step of the picture loop (shared by the soldiers' and the city's pictures). */
-    private static final java.util.Set<String> FREEZE_PICS = java.util.Set.of("city_cannon_firing.png", "city_catapult_throw.png", "city_boulder_flight.png");
+    private static final java.util.Set<String> FREEZE_PICS = java.util.Set.of("city_cannon_firing.png", "city_catapult_throw.png", "city_boulder_flight.png",
+            "more_humvee_spin.png", "more_trebuchet_throw.png", "more_howitzer_fire.png");
     private static int sFrozenAt = -1;
 
     private void picStep(Minecraft mc) {
@@ -4178,7 +4184,7 @@ public abstract class TestMixin implements ethan.bctest.Acc {
                     var l = gp(mc).level();
                     var h = hH;
                     var src = l.damageSources().mobAttack((net.minecraft.world.entity.LivingEntity) hUnits.get(0));
-                    float raw = 5f * ethan.warmachines.ModItems.SOLDIER_DAMAGE;   // an AK round at the soldiers' x0.7
+                    float raw = ethan.warmachines.ModItems.AK.damage * ethan.warmachines.ModItems.SOLDIER_DAMAGE;   // an AK round at the soldiers' factor
                     var pilot = h.aiPilot();
                     float hp0 = h.getHealth(), pilotHp0 = pilot.getHealth(), first = -1;
                     int hits = 0, crewHurtSafe = 0, pilotGoneSafe = 0, crewTriesSafe = 0;
@@ -4434,5 +4440,1197 @@ public abstract class TestMixin implements ethan.bctest.Acc {
             logNearCamera(mc, name);
         }
         if (sTaken && r >= sShotAt + 4) { sPic++; sPicR = 0; }
+    }
+
+    // ================================================================== PHASE 8: more units (war spec 08), T-M1..T-M9
+    private static int mStage = 0, mT = 0, mPhase = 0, mMark = 0, mSimWas = -1;
+    private static volatile long mG0 = -1;
+    private static BlockPos ma;   // the field: grass 301 x 81 blocks in the sky
+    private static final java.util.List<net.minecraft.world.entity.Entity> mUnits = new java.util.concurrent.CopyOnWriteArrayList<>();
+    private static volatile net.minecraft.world.entity.LivingEntity mA, mB, mC;
+    private static volatile String mMsg, mMsg2;
+    private static volatile boolean mBusy, mFlag;
+    private static volatile int mI0, mI1, mI2, mI3, mSectors;
+    private static volatile float mF0, mF1, mF2, mF3;
+    private static volatile long mL0 = -1, mL1 = -1, mL2 = -1, mL3 = -1;
+    private static volatile double mD0, mD1;
+    private static final java.util.List<Float> mHpA = new java.util.concurrent.CopyOnWriteArrayList<>(), mHpB = new java.util.concurrent.CopyOnWriteArrayList<>();
+    private static final java.util.List<Long> mTicks = new java.util.concurrent.CopyOnWriteArrayList<>();
+    private static final java.util.List<String> mHits = new java.util.concurrent.CopyOnWriteArrayList<>();
+
+    private static Vec3 mv(double x, double y, double z) { return new Vec3(ma.getX() + 0.5 + x, ma.getY() + y, ma.getZ() + 0.5 + z); }
+    private static BlockPos mb(double x, double z) { return BlockPos.containing(mv(x, 0, z)); }
+
+    private static void mField(net.minecraft.server.level.ServerLevel l) {
+        var grass = net.minecraft.world.level.block.Blocks.GRASS_BLOCK.defaultBlockState();
+        var dirt = net.minecraft.world.level.block.Blocks.COARSE_DIRT.defaultBlockState();
+        var soil = net.minecraft.world.level.block.Blocks.DIRT.defaultBlockState();
+        for (int x = -40; x <= 260; x++) for (int z = -40; z <= 40; z++) {
+            l.setBlock(ma.offset(x, -4, z), STONE, 2);
+            for (int y = -3; y <= -2; y++) l.setBlock(ma.offset(x, y, z), soil, 2);
+            l.setBlock(ma.offset(x, -1, z), Math.floorMod(x * 7 + z * 13, 11) == 0 ? dirt : grass, 2);
+            // open sky over the whole field, not just 10 up: in hills (the full run's field is at y 145) the hillside left over
+            // the field caught every trebuchet boulder about 40 up and 20 short of the howitzer (phase 8 full runs 1 and 2)
+            int top = Math.max(10, l.getHeight(net.minecraft.world.level.levelgen.Heightmap.Types.WORLD_SURFACE, ma.getX() + x, ma.getZ() + z) - ma.getY());
+            for (int y = 0; y <= top; y++) if (!l.getBlockState(ma.offset(x, y, z)).isAir()) l.setBlock(ma.offset(x, y, z), AIR, 2);
+        }
+    }
+
+    /** Mends the field's floor (shell holes) and clears anything standing on it. */
+    private static void mMend(net.minecraft.server.level.ServerLevel l, int x0, int x1, int z0, int z1) {
+        var grass = net.minecraft.world.level.block.Blocks.GRASS_BLOCK.defaultBlockState();
+        var soil = net.minecraft.world.level.block.Blocks.DIRT.defaultBlockState();
+        for (int x = x0; x <= x1; x++) for (int z = z0; z <= z1; z++) {
+            l.setBlock(ma.offset(x, -4, z), STONE, 2);
+            for (int y = -3; y <= -2; y++) l.setBlock(ma.offset(x, y, z), soil, 2);
+            l.setBlock(ma.offset(x, -1, z), grass, 2);
+            for (int y = 0; y <= 10; y++) if (!l.getBlockState(ma.offset(x, y, z)).isAir()) l.setBlock(ma.offset(x, y, z), AIR, 2);
+        }
+    }
+
+    /** Removes everything a phase-8 check made (not the player). */
+    private static void mClear(net.minecraft.server.level.ServerLevel l) {
+        var box = new net.minecraft.world.phys.AABB(ma).inflate(320, 140, 90);
+        for (var e : l.getEntities((net.minecraft.world.entity.Entity) null, box, e -> e instanceof ethan.warmachines.entity.Soldier
+                || e instanceof ethan.warmachines.entity.Machine || e instanceof ethan.warmachines.entity.Parachute || e instanceof ethan.warmachines.entity.VillageDefender
+                || e instanceof ethan.warmachines.entity.SiegeEngine || e instanceof ethan.warmachines.entity.VillageCleric
+                || e instanceof net.minecraft.world.entity.animal.golem.IronGolem || e instanceof ethan.warmachines.entity.Ordnance
+                || e instanceof net.minecraft.world.entity.item.ItemEntity || e instanceof Zombie
+                || e instanceof net.minecraft.world.entity.projectile.arrow.AbstractArrow)) {
+            for (var p : new java.util.ArrayList<>(e.getPassengers())) if (!(p instanceof net.minecraft.world.entity.player.Player)) p.stopRiding();
+            if (e.getVehicle() != null) e.stopRiding();
+            e.discard();
+        }
+        mA = null; mB = null; mC = null; mUnits.clear();
+        if (tv != null && tv.isRemoved()) tv = null;
+    }
+
+    private static void mWatch(ServerPlayer np, Vec3 at, boolean survival) {
+        np.setGameMode(survival ? net.minecraft.world.level.GameType.SURVIVAL : net.minecraft.world.level.GameType.CREATIVE);
+        np.getAbilities().flying = !survival; np.onUpdateAbilities();
+        np.teleportTo(at.x, at.y, at.z);
+    }
+
+    private static ethan.warmachines.entity.Soldier mSoldier(net.minecraft.server.level.ServerLevel l, Vec3 p, ethan.warmachines.entity.Soldier.Kind k, float yaw, boolean still) {
+        var s = ethan.warmachines.entity.Soldier.spawn(l, p, k, BlockPos.containing(p), -1);
+        s.snapTo(p.x, p.y, p.z, yaw, 0f); s.setYHeadRot(yaw); s.setYBodyRot(yaw);
+        if (still) s.setNoAi(true);
+        mUnits.add(s);
+        return s;
+    }
+
+    private static ethan.warmachines.entity.VillageDefender mDef(net.minecraft.server.level.ServerLevel l, Vec3 p, ethan.warmachines.entity.VillageDefender.Rank r, float yaw, boolean still) {
+        var d = ethan.warmachines.entity.VillageDefender.spawn(l, p, r, BlockPos.containing(p), yaw);
+        d.snapTo(p.x, p.y, p.z, yaw, 0f); d.setYHeadRot(yaw); d.setYBodyRot(yaw);
+        if (still) d.setNoAi(true);
+        mUnits.add(d);
+        return d;
+    }
+
+    private static <T extends net.minecraft.world.entity.Mob> T mMob(net.minecraft.world.entity.EntityType<T> type, net.minecraft.server.level.ServerLevel l, Vec3 p, float yaw) {
+        T m = type.create(l, EntitySpawnReason.COMMAND);
+        m.snapTo(p.x, p.y, p.z, yaw, 0f); m.setYHeadRot(yaw); m.setYBodyRot(yaw);
+        m.setPersistenceRequired();
+        l.addFreshEntity(m);
+        mUnits.add(m);
+        return m;
+    }
+
+    private void mNext(Minecraft mc) {
+        serverHold = null;
+        for (var k : new KeyMapping[]{mc.options.keyUp, mc.options.keyDown, mc.options.keyLeft, mc.options.keyRight, mc.options.keyJump,
+                mc.options.keySprint, mc.options.keyShift, mc.options.keyUse}) k.setDown(false);
+        mc.options.setCameraType(net.minecraft.client.CameraType.FIRST_PERSON);
+        hideHud(mc, false);
+        mStage++; mT = 0; mPhase = 0; mMark = 0; mMsg = null; mMsg2 = null; mBusy = false; mFlag = false;
+        mI0 = mI1 = mI2 = mI3 = 0; mF0 = mF1 = mF2 = mF3 = 0f; mL0 = mL1 = mL2 = mL3 = -1; mD0 = mD1 = 0; mSectors = 0;
+        mHpA.clear(); mHpB.clear(); mTicks.clear(); mHits.clear();
+        var sv = mc.getSingleplayerServer();
+        sv.execute(() -> sv.getCommands().performPrefixedCommand(sv.createCommandSourceStack().withSuppressedOutput(), "time set 5000"));
+    }
+
+    private static float maxGain(java.util.List<Float> hp, int window) {
+        float best = 0f;
+        for (int i = window; i < hp.size(); i++) best = Math.max(best, hp.get(i) - hp.get(i - window));
+        return best;
+    }
+
+    /** Ticks a second over the recorded server ticks, and the most it fell behind 50 ms a tick (ms). */
+    private static double[] mTps(java.util.List<Long> ticks, int last) {
+        java.util.List<Long> ts = new java.util.ArrayList<>(ticks);
+        int from = Math.max(0, ts.size() - last);
+        if (ts.size() < from + 2) return new double[]{0, 0};
+        double tps = (ts.size() - 1 - from) / ((ts.get(ts.size() - 1) - ts.get(from)) / 1e9);
+        double behind = 0;
+        for (int i = from + 1; i < ts.size(); i++) behind = Math.max(behind, (ts.get(i) - ts.get(from)) / 1e6 - (i - from) * 50.0);
+        return new double[]{tps, behind};
+    }
+
+    private void moreTests(Minecraft mc) {
+        var server = mc.getSingleplayerServer();
+        mT++;
+        // a busy server may run a stage's setup a few client ticks late: until it has stored the stage's start tick, gt stays 0
+        // (the third run's T-M4b climb and T-M6a judged the new stage against the last one's start and closed at once)
+        if (mT == 1) mG0 = -1;
+        long gt = mT > 2 && mG0 >= 0 ? server.overworld().getGameTime() - mG0 : 0;
+        switch (mStage) {
+            case 0 -> {   // the field (far units need the simulation distance: 12 chunks while these checks run)
+                if (mT == 1) {
+                    mSimWas = mc.options.simulationDistance().get();
+                    mc.options.simulationDistance().set(12);
+                    server.execute(() -> {
+                        var np = gp(mc);
+                        var l = np.level();
+                        dropVehicle(np);
+                        clearCrew();
+                        if (ethan.warmachines.Doom.isDoom(np)) ethan.warmachines.Doom.deactivate(np, false);
+                        ethan.warmachines.War.setActive(false);
+                        ethan.warmachines.War.setCity(null, null);
+                        ma = va.offset(0, 0, 420);
+                        mField(l);
+                        mClear(l);
+                        np.getInventory().clearContent();
+                        np.setPermanentlyInvulnerable(true);
+                        mWatch(np, mv(0, 0, -8), true);
+                        log("phase 8 field at " + ma + " (" + ethan.warmachines.client.MotorMesh.triangles() + " triangles in the Humvee, truck and howitzer meshes, "
+                                + ethan.warmachines.client.EngineMesh.triangles() + " in the ballista, trebuchet, bow and staff, "
+                                + ethan.warmachines.client.SpecialistMesh.triangles() + " in the medic, sniper and engineer gear)");
+                    });
+                }
+                if (mT == 100) { log("dbg phase 8: simulation distance " + server.getPlayerList().getSimulationDistance() + " (was " + mSimWas + ")"); mNext(mc); }
+            }
+            case 1 -> {   // T-M1: the medic heals a hurt soldier and the player, within 5 s of reaching each; at most 6 every 20 ticks
+                if (mT == 1) server.execute(() -> {
+                    var np = gp(mc);
+                    var l = np.level();
+                    mClear(l);
+                    mWatch(np, mv(12, 0, 4), true);
+                    np.setHealth(8f);
+                    np.getFoodData().setFoodLevel(17);   // no natural healing (18+), no starving
+                    var hurt = mSoldier(l, mv(12, 0, -4), ethan.warmachines.entity.Soldier.Kind.RIFLEMAN, 90f, true);
+                    hurt.setHealth(6f);
+                    var medic = mSoldier(l, mv(-6, 0, 0), ethan.warmachines.entity.Soldier.Kind.MEDIC, -90f, false);
+                    mA = medic; mB = hurt;
+                    // looked up by UUID each tick: in runs 2-4 the new field's chunk unloaded both on their first tick
+                    // (removed UNLOADED_TO_CHUNK) and loaded them again as new objects, which the old references never saw
+                    final java.util.UUID medicId = medic.getUUID(), hurtId = hurt.getUUID();
+                    holdOnServer(sv -> {
+                        var p = sv.getPlayerList().getPlayers().get(0);
+                        long now = sv.overworld().getGameTime() - mG0;
+                        if (!(sv.overworld().getEntity(medicId) instanceof ethan.warmachines.entity.Soldier me) || !(sv.overworld().getEntity(hurtId) instanceof ethan.warmachines.entity.Soldier hu)) {
+                            if (mI3 == 0) { mI3 = 1; log("dbg T-M1 at t" + now + " the medic or the soldier is not in the world (" + medic.getRemovalReason() + ", " + medicId + ")"); }
+                            return;
+                        }
+                        if (me != medic && mI2 == 0) { mI2 = 1; log("dbg T-M1 at t" + now + " the medic is back in the world (loaded again with his chunk)"); }
+                        mHpA.add(hu.getHealth()); mHpB.add(p.getHealth());
+                        if (mL0 < 0 && me.distanceTo(hu) <= ethan.warmachines.entity.Soldier.MEDIC_REACH + 0.3) mL0 = now;
+                        if (mL1 < 0 && me.distanceTo(p) <= ethan.warmachines.entity.Soldier.MEDIC_REACH + 0.3) mL1 = now;
+                        int n = mHpA.size();
+                        if (mL2 < 0 && n > 1 && mHpA.get(n - 1) > mHpA.get(n - 2)) mL2 = now;
+                        if (mL3 < 0 && n > 1 && mHpB.get(n - 1) > mHpB.get(n - 2)) mL3 = now;
+                        if (now % 80 == 0 && now <= 320)
+                            log("dbg T-M1 t" + now + " medic at " + f1(me.getX() - ma.getX()) + "," + f1(me.getY() - ma.getY()) + "," + f1(me.getZ() - ma.getZ())
+                                    + " alive " + me.isAlive() + " noAi " + me.isNoAi() + " to soldier " + f1(me.distanceTo(hu)) + " to player " + f1(me.distanceTo(p))
+                                    + " player at " + f1(p.getX() - ma.getX()) + "," + f1(p.getY() - ma.getY()) + "," + f1(p.getZ() - ma.getZ()) + " creative " + p.isCreative()
+                                    + " reachedAt " + me.reachedAt + " firstHeal " + me.firstHealAt + " gave " + f1(me.healGiven) + " soldier hp " + f1(hu.getHealth()) + "/" + f1(hu.getMaxHealth())
+                                    + " nav done " + me.getNavigation().isDone());
+                    });
+                    mG0 = l.getGameTime();
+                });
+                if (mT >= 3 && (gt >= 600 || (mHpA.size() > 0 && mHpA.get(mHpA.size() - 1) >= 20f && mHpB.get(mHpB.size() - 1) >= 20f && gt > 60))) {
+                    serverHold = null;
+                    float gA = maxGain(mHpA, 20), gB = maxGain(mHpB, 20);
+                    long dA = mL2 - mL0, dB = mL3 - mL1;
+                    float endA = mHpA.isEmpty() ? 0 : mHpA.get(mHpA.size() - 1), endB = mHpB.isEmpty() ? 0 : mHpB.get(mHpB.size() - 1);
+                    boolean ok = mL0 >= 0 && mL1 >= 0 && mL2 >= 0 && mL3 >= 0 && dA <= 100 && dB <= 100 && gA <= 6.01f && gB <= 6.01f && endA >= 20f && endB >= 20f;
+                    log((ok ? "PASS" : "FAIL") + " T-M1: the medic reached the hurt soldier (6 HP) at tick " + mL0 + " and healed him at " + mL2 + " (" + f1(dA / 20.0)
+                            + " s, want 5 or less), the player (8 HP) at " + mL1 + " and healed him at " + mL3 + " (" + f1(dB / 20.0) + " s); the most either got in 20 ticks: "
+                            + f1(gA) + " and " + f1(gB) + " (want 6 or less); they ended at " + f1(endA) + " and " + f1(endB) + " HP (want 20) after " + gt + " ticks");
+                    server.execute(() -> { gp(mc).getFoodData().setFoodLevel(20); gp(mc).setHealth(20f); mClear(gp(mc).level()); });
+                    mNext(mc);
+                }
+            }
+            case 2 -> {   // T-M2: the sniper: a zombie at 180 dies within 5 shots; a knight at 100: each hit logged against 14 x his armour
+                if (mT == 1) server.execute(() -> {
+                    var np = gp(mc);
+                    var l = np.level();
+                    mClear(l);
+                    mWatch(np, mv(90, 20, -12), false);
+                    var z = mMob(net.minecraft.world.entity.EntityTypes.ZOMBIE, l, mv(180, 0, 0), 90f);
+                    z.setItemSlot(net.minecraft.world.entity.EquipmentSlot.HEAD, new ItemStack(Items.LEATHER_HELMET));
+                    z.setNoAi(true);
+                    var s = mSoldier(l, mv(0, 0, 0), ethan.warmachines.entity.Soldier.Kind.SNIPER, -90f, false);
+                    s.orderTarget(z);
+                    mA = s; mB = z;
+                    mI0 = ethan.warmachines.entity.Soldier.sniperShots; mI1 = ethan.warmachines.entity.Soldier.sniperHits;
+                    mF0 = z.getHealth();
+                    mG0 = l.getGameTime();
+                    // the field's first ticks can unload both with their chunk and load them again as new objects (phase 8's
+                    // fifth debug run: the old zombie read "not alive" with 20 HP): follow them by UUID and keep the order on
+                    final java.util.UUID zid = z.getUUID(), sid = s.getUUID();
+                    holdOnServer(sv -> {
+                        if (mPhase != 0) return;
+                        var lv = sv.overworld();
+                        if (lv.getEntity(zid) instanceof net.minecraft.world.entity.LivingEntity zz && zz != mB) {
+                            log("dbg T-M2a the zombie is back in the world (loaded again with his chunk)");
+                            mB = zz;
+                        }
+                        if (lv.getEntity(sid) instanceof ethan.warmachines.entity.Soldier ss && ss != mA) {
+                            log("dbg T-M2a the sniper is back in the world (loaded again with his chunk)");
+                            mA = ss;
+                        }
+                        if (mA instanceof ethan.warmachines.entity.Soldier ss && mB != null && !mB.isRemoved() && ss.target() != mB) ss.orderTarget(mB);
+                    });
+                });
+                if (mT < 3) return;
+                if (mPhase == 0) {
+                    var z = mB;
+                    if (z == null) return;
+                    // killed = dying or removed as KILLED; removed any other way (unloaded) is not a kill
+                    boolean dead = z.isDeadOrDying() || z.getRemovalReason() == net.minecraft.world.entity.Entity.RemovalReason.KILLED;
+                    if (dead || gt >= 900) {
+                        int shots = ethan.warmachines.entity.Soldier.sniperShots - mI0, hits = ethan.warmachines.entity.Soldier.sniperHits - mI1;
+                        log((dead && shots <= 5 ? "PASS" : "FAIL") + " T-M2a: the sniper killed a zombie 180 blocks away: " + dead + " with " + shots + " shots (want 5 or fewer), "
+                                + hits + " hits, the last for " + f1(ethan.warmachines.entity.Soldier.lastSniperHit) + " HP, after " + gt + " ticks");
+                        mPhase = 1; mMark = mT;
+                        final var zombie = mB;
+                        mB = null;
+                        server.execute(() -> {
+                            var l = gp(mc).level();
+                            if (zombie != null) zombie.discard();
+                            // facing away: a knight facing the shot takes it on his shield (1.35 a hit in the second run); this is the armour alone
+                            var k = mDef(l, mv(100, 0, 0), ethan.warmachines.entity.VillageDefender.Rank.KNIGHT, -90f, true);
+                            mB = k;
+                            ((ethan.warmachines.entity.Soldier) mA).orderTarget(k);
+                            mF0 = k.getHealth();
+                            mI0 = ethan.warmachines.entity.Soldier.sniperShots;
+                            float armour = k.getArmorValue(), tough = (float) k.getAttributeValue(net.minecraft.world.entity.ai.attributes.Attributes.ARMOR_TOUGHNESS);
+                            float dmg = ethan.warmachines.ModItems.SNIPER_RIFLE.damage * ethan.warmachines.ModItems.SOLDIER_DAMAGE;   // the AI does the profile damage x SOLDIER_DAMAGE
+                            float f = net.minecraft.util.Mth.clamp(armour - dmg / (2f + tough / 4f), armour * 0.2f, 20f);
+                            mF1 = dmg * (1f - f / 25f);
+                            mMsg = "facing away, armour " + f1(armour) + ", toughness " + f1(tough);
+                            final var kk = k;
+                            holdOnServer(sv -> {
+                                float h = kk.isAlive() ? kk.getHealth() : 0f;
+                                if (h < mF0 - 0.01f) { mHits.add(f2(mF0 - h)); mF0 = h; }
+                            });
+                        });
+                    }
+                    return;
+                }
+                if (mPhase == 1) {
+                    var k = mB;
+                    if (k == null) return;
+                    boolean dead = !k.isAlive();
+                    if (dead || mT - mMark >= 700 || mHits.size() >= 3) {
+                        serverHold = null;
+                        boolean each = !mHits.isEmpty();
+                        for (String h : mHits) if (Math.abs(Double.parseDouble(h) - mF1) > Math.max(0.6, mF1 * 0.15) && !(dead && h.equals(mHits.get(mHits.size() - 1)))) each = false;
+                        int shots = ethan.warmachines.entity.Soldier.sniperShots - mI0;
+                        log((each && mHits.size() >= 2 ? "PASS" : "FAIL") + " T-M2b: the sniper at a knight 100 blocks away (" + mMsg + "): " + shots + " shots, hits took " + mHits
+                                + " HP each (" + f1(ethan.warmachines.ModItems.SNIPER_RIFLE.damage) + " x " + ethan.warmachines.ModItems.SOLDIER_DAMAGE + " for an AI sniper = " + f1(ethan.warmachines.ModItems.SNIPER_RIFLE.damage * ethan.warmachines.ModItems.SOLDIER_DAMAGE) + ", after his armour: want " + f2(mF1) + "; the killing hit may be less: what was left)");
+                        server.execute(() -> mClear(gp(mc).level()));
+                        mNext(mc);
+                    }
+                }
+            }
+            case 3 -> {   // T-M2c: the player's sniper rifle: R held fires the whole magazine (8 since 13 Oct) 40 ticks apart, reloads in 60, fires again
+                var gun = ethan.warmachines.ModItems.SNIPER_RIFLE;
+                mc.player.setYRot(-90f); mc.player.setXRot(-35f);
+                if (mT == 1) server.execute(() -> {
+                    var np = gp(mc);
+                    mClear(np.level());
+                    mWatch(np, mv(0, 0, 0), true);
+                    np.getInventory().clearContent();
+                    np.getInventory().setItem(0, new ItemStack(gun));
+                    np.getInventory().setSelectedSlot(0);
+                    ethan.warmachines.Weapons.refill(np);
+                });
+                if (mT == 4) mc.player.getInventory().setSelectedSlot(0);
+                if (mT == 10) {
+                    mI0 = fired(); mI1 = ethan.warmachines.Weapons.reloadsStarted; mI2 = ethan.warmachines.Weapons.reloadsDone; mI3 = ethan.warmachines.Weapons.dryClicks;
+                    mL0 = -1; mFlag = true;
+                    mc.options.keyUse.setDown(true);
+                    holdOnServer(sv -> { var pl = sv.getPlayerList().getPlayers(); if (!pl.isEmpty()) ethan.warmachines.Weapons.handleFire(pl.get(0)); });
+                    mPhase = 1; mMark = mT;
+                }
+                if (mPhase == 0) return;
+                int f = fired() - mI0;
+                if (mPhase == 1) {
+                    if (f >= 1 && mL0 < 0) mL0 = ethan.warmachines.Weapons.lastShotAt - (long) (f - 1) * gun.cooldownTicks;
+                    if (ethan.warmachines.Weapons.reloadsStarted > mI1) { mF0 = f; mPhase = 2; mMark = mT; return; }
+                    if (mT - mMark > gun.magazine * gun.cooldownTicks * 2 + 60) { log("FAIL T-M2c: the sniper rifle never ran empty (fired " + f + ")"); mNext(mc); }
+                    return;
+                }
+                if (mPhase == 2) {
+                    int t = mT - mMark;
+                    if (t < 57 && f != (int) mF0 && ethan.warmachines.Weapons.reloadsDone == mI2) mFlag = false;
+                    if (t == 75) {
+                        var np = gp(mc);
+                        var a = ethan.warmachines.Weapons.ammo(np, gun);
+                        boolean reloaded = ethan.warmachines.Weapons.reloadsDone > mI2;
+                        long took = ethan.warmachines.Weapons.lastReloadTicks;
+                        int again = f - (int) mF0;
+                        long serverTicks = a.reloadStartedAt - mL0;
+                        boolean ok = Math.abs(serverTicks - (long) (gun.magazine - 1) * gun.cooldownTicks) <= 2 && (int) mF0 == gun.magazine && mFlag && reloaded && Math.abs(took - 60) <= 1 && again > 0;
+                        log((ok ? "PASS" : "FAIL") + " T-M2c: the player's sniper rifle (damage " + f1(gun.damage) + ", every " + gun.cooldownTicks + " ticks) with R held fired " + (int) mF0
+                                + " of " + gun.magazine + " in " + serverTicks + " server ticks first to last (want " + (gun.magazine - 1) * gun.cooldownTicks + "), nothing while reloading: " + mFlag
+                                + ", reloaded in " + took + " ticks (want 60), then fired " + again + " more (magazine " + a.inMag + "/" + gun.magazine + ")");
+                        mNext(mc);
+                    }
+                }
+            }
+            case 4 -> {   // T-M3: the engineer mends a tank 100 HP in 10 s; builds a sandbag wall that stops a bullet's line; walls come down
+                if (mT == 1) server.execute(() -> {
+                    var np = gp(mc);
+                    var l = np.level();
+                    mClear(l);
+                    np.getInventory().clearContent();
+                    mWatch(np, mv(-4, 12, 14), false);
+                    var t = ethan.warmachines.ModEntities.TANK.create(l, EntitySpawnReason.COMMAND);
+                    Vec3 p = mv(0, 0, 0);
+                    t.snapTo(p.x, p.y, p.z, -90f, 0f);
+                    l.addFreshEntity(t);
+                    t.setHealth(t.getMaxHealth() - 160f);
+                    mA = t;
+                    mB = mSoldier(l, mv(-16, 0, 5), ethan.warmachines.entity.Soldier.Kind.ENGINEER, -90f, false);
+                    final var tank = t;
+                    holdOnServer(sv -> mHpA.add(tank.getHealth()));
+                    mF0 = ethan.warmachines.entity.Soldier.totalRepairGiven;
+                    mG0 = l.getGameTime();
+                });
+                if (mT < 3) return;
+                if (mPhase == 0) {
+                    int first = -1;
+                    for (int i = 1; i < mHpA.size(); i++) if (mHpA.get(i) > mHpA.get(i - 1)) { first = i; break; }
+                    if ((first >= 0 && mHpA.size() >= first + 201) || gt >= 900) {
+                        serverHold = null;
+                        float gain = first >= 0 ? mHpA.get(Math.min(mHpA.size() - 1, first + 199)) - mHpA.get(first - 1) : 0f;
+                        log((gain >= 100f ? "PASS" : "FAIL") + " T-M3a: the engineer walked 16 blocks to a tank 160 HP down and mended " + f1(gain)
+                                + " HP in the 10 s from his first weld (want 100+; first weld at tick " + first + ")");
+                        mPhase = 1; mMark = mT;
+                        server.execute(() -> {
+                            var l = gp(mc).level();
+                            if (mA != null) mA.discard();
+                            ethan.warmachines.Sandbags.reset();
+                            var e = (ethan.warmachines.entity.Soldier) mB;
+                            e.teleportTo(mv(-16, 0, 5).x, mv(-16, 0, 5).y, mv(-16, 0, 5).z);
+                            ethan.warmachines.War.setActive(true);
+                            e.advance(mv(14, 0, 5));
+                            mI0 = ethan.warmachines.entity.Soldier.walls;
+                        });
+                    }
+                    return;
+                }
+                if (mPhase == 1) {
+                    if (ethan.warmachines.Sandbags.built > 0 && !mBusy) {
+                        mBusy = true;
+                        server.execute(() -> {
+                            var l = gp(mc).level();
+                            ethan.warmachines.War.setActive(false);
+                            if (mB != null) mB.discard();
+                            var blocks = new java.util.ArrayList<>(ethan.warmachines.Sandbags.LAST);
+                            double cx = 0, cz = 0, cy = 1e9;
+                            for (var b : blocks) { cx += b.getX() + 0.5; cz += b.getZ() + 0.5; cy = Math.min(cy, b.getY()); }
+                            cx /= blocks.size(); cz /= blocks.size();
+                            // a bullet's line at chest height across the wall (along +x, the way he advanced)
+                            Vec3 a = new Vec3(cx - 5, cy + 1.3, cz), b = new Vec3(cx + 5, cy + 1.3, cz);
+                            var hit = l.clip(new net.minecraft.world.level.ClipContext(a, b, net.minecraft.world.level.ClipContext.Block.COLLIDER, net.minecraft.world.level.ClipContext.Fluid.NONE, gp(mc)));
+                            boolean stops = hit.getType() == net.minecraft.world.phys.HitResult.Type.BLOCK && blocks.contains(hit.getBlockPos());
+                            mI1 = blocks.size();
+                            mMsg = blocks.size() + " blocks (" + l.getBlockState(blocks.get(0)).getBlock().getName().getString() + " under " + l.getBlockState(blocks.get(blocks.size() - 1)).getBlock().getName().getString()
+                                    + ") at " + f1(cx - mv(0, 0, 0).x) + " east, " + f1(cz - mv(0, 0, 0).z) + " south; a line at chest height across it stops on it: " + stops;
+                            mFlag = stops;
+                            ethan.warmachines.Sandbags.lifeTicks = 60;
+                            mL0 = l.getGameTime();
+                            mI2 = ethan.warmachines.Sandbags.decayed;
+                        });
+                        mMark = mT;
+                    }
+                    if (mBusy && mT - mMark == 30) { hideHud(mc, true); server.execute(() -> { var np = gp(mc); np.teleportTo(mv(-4, 3.5, 8).x, mv(-4, 3.5, 8).y - 1.62, mv(-4, 3.5, 8).z); }); }
+                    if (mBusy && mT - mMark > 32 && mT - mMark < 40 && !ethan.warmachines.Sandbags.LAST.isEmpty()) { var b = ethan.warmachines.Sandbags.LAST.get(0); aim(mc, new Vec3(b.getX() + 0.5, b.getY() + 0.6, b.getZ() + 2.5)); }
+                    if (mBusy && mT - mMark == 40) { shot(mc, "more_sandbags.png"); hideHud(mc, false); }
+                    if (mBusy && (ethan.warmachines.Sandbags.alive() == 0 || mT - mMark > 500)) {
+                        int dec = ethan.warmachines.Sandbags.decayed - mI2;
+                        boolean built = ethan.warmachines.entity.Soldier.walls - mI0 >= 1;
+                        log((built && mFlag && dec == mI1 && ethan.warmachines.Sandbags.alive() == 0 ? "PASS" : "FAIL") + " T-M3b: the engineer advancing in war built a sandbag wall: " + mMsg
+                                + "; with its life cut to 3 s it came down a block a second: " + dec + " of " + mI1 + " gone after " + (mT - mMark) + " ticks (picture more_sandbags.png)");
+                        ethan.warmachines.Sandbags.lifeTicks = 6000;
+                        server.execute(() -> mClear(gp(mc).level()));
+                        mNext(mc);
+                    } else if (!mBusy && mT - mMark > 900) {
+                        log("FAIL T-M3b: no sandbag wall in 45 s of advancing in war");
+                        ethan.warmachines.War.setActive(false);
+                        server.execute(() -> mClear(gp(mc).level()));
+                        mNext(mc);
+                    }
+                }
+            }
+            case 5 -> {   // T-M4a: the player at the gun Humvee's gun: turns all the way round, tilts -10..+60, fires; the barrels spin
+                if (mT == 1) server.execute(() -> {
+                    var np = gp(mc);
+                    var l = np.level();
+                    mClear(l);
+                    mWatch(np, mv(0, 0, 4), true);
+                    var h = ethan.warmachines.entity.Humvee.spawn(l, mv(0, 0, 0), -90f, true, ethan.warmachines.entity.Humvee.TAN, false, 0);
+                    mA = h;
+                    boolean in = h.board(np, ethan.warmachines.entity.Humvee.GUNNER);
+                    log("dbg T-M4a boarded the gun: " + in + " seat " + h.seatOf(np));
+                    mF0 = 999f; mF1 = -999f;
+                    mI0 = ethan.warmachines.entity.Humvee.playerShots;
+                    final var hv = h;
+                    holdOnServer(sv -> {
+                        if (hv.gunner() == null) return;
+                        float y = hv.gunYawRel();
+                        mSectors |= 1 << (int) Math.floor(Math.floorMod((int) Math.floor(y + 22.5f), 360) / 45f);
+                        mF0 = Math.min(mF0, hv.gunPitch()); mF1 = Math.max(mF1, hv.gunPitch());
+                    });
+                });
+                if (mT < 20) return;
+                int t = mT - 20;
+                float yaw0 = -90f;
+                if (t <= 80) { mc.player.setYRot(yaw0 + t * 4.5f); mc.player.setXRot(0f); }
+                if (t > 80 && t <= 100) { mc.player.setYRot(yaw0); mc.player.setXRot(-80f); }   // past the top stop: held at 60 up
+                if (t > 100 && t <= 120) mc.player.setXRot(30f);                                   // past the bottom stop: held at 10 down
+                if (t == 121) { mc.player.setXRot(-8f); mc.player.setYRot(yaw0 + 30f); mc.options.keyUse.setDown(true); }
+                if (t == 135) mF2 = ethan.warmachines.client.TransportRenderer.lastSpin;
+                if (t == 139) mF3 = ethan.warmachines.client.TransportRenderer.lastSpin;
+                if (t == 137) { mc.options.setCameraType(net.minecraft.client.CameraType.THIRD_PERSON_BACK); }
+                if (t == 142) shot(mc, "more_humvee_player_gun.png");
+                if (t == 150) {
+                    mc.options.keyUse.setDown(false);
+                    mc.options.setCameraType(net.minecraft.client.CameraType.FIRST_PERSON);
+                    int shots = ethan.warmachines.entity.Humvee.playerShots - mI0;
+                    boolean all = mSectors == 0xFF;
+                    boolean tilt = Math.abs(mF0 + 60f) < 0.6f && Math.abs(mF1 - 10f) < 0.6f;
+                    boolean spun = Math.abs(mF2 - mF3) > 0.05f;
+                    log((all && tilt && shots > 0 && spun ? "PASS" : "FAIL") + " T-M4a: the player at the gun Humvee's gun: it turned through all 8 compass sectors: " + all
+                            + " (" + Integer.toBinaryString(mSectors) + "); tilt held between " + f1(-mF0) + " up and " + f1(mF1) + " down (want 60 and 10); the use key fired "
+                            + shots + " rounds; the barrels' drawn angle " + f2(mF2) + " then " + f2(mF3) + " 4 ticks later (want different: spinning)");
+                    server.execute(() -> { dropVehicle(gp(mc)); mClear(gp(mc).level()); });
+                    mNext(mc);
+                }
+            }
+            case 6 -> {   // T-M4a: a soldier gunner kills a target 60 blocks off
+                if (mT == 1) server.execute(() -> {
+                    var np = gp(mc);
+                    var l = np.level();
+                    mClear(l);
+                    mWatch(np, mv(-12, 14, 26), false);
+                    var h = ethan.warmachines.entity.Humvee.spawn(l, mv(0, 0, 0), -90f, true, ethan.warmachines.entity.Humvee.OLIVE, true, 0);
+                    mA = h;
+                    mB = mDef(l, mv(0, 0, 60), ethan.warmachines.entity.VillageDefender.Rank.SWORDSMAN, 180f, true);
+                    mI0 = ethan.warmachines.entity.Humvee.aiShots;
+                    ethan.warmachines.War.setActive(true);
+                    mG0 = l.getGameTime();
+                });
+                if (mT < 3) return;
+                if (mT > 6) aim(mc, mv(0, 2, 20));
+                boolean dead = mB != null && !mB.isAlive();
+                if (dead || gt >= 800) {
+                    int shots = ethan.warmachines.entity.Humvee.aiShots - mI0;
+                    log((dead ? "PASS" : "FAIL") + " T-M4a: the soldier at the gun killed a swordsman 60 blocks off: " + dead + " after " + gt + " ticks and " + shots + " rounds"
+                            + (dead ? "" : " (he still has " + f1(mB == null ? -1 : mB.getHealth()) + " of " + f1(mB == null ? -1 : mB.getMaxHealth()) + ")"));
+                    ethan.warmachines.War.setActive(false);
+                    server.execute(() -> mClear(gp(mc).level()));
+                    mNext(mc);
+                }
+            }
+            case 7 -> {   // T-M4b: the troop Humvee: in from the open back, 6 aboard (2 + 2 on the benches), 100 blocks driven, unloaded
+                if (mT == 1) server.execute(() -> {
+                    var np = gp(mc);
+                    var l = np.level();
+                    mClear(l);
+                    mMend(l, -40, 120, -6, 6);
+                    var h = ethan.warmachines.entity.Humvee.spawn(l, mv(-30, 0, 0), -90f, false, ethan.warmachines.entity.Humvee.TAN, false, 0);
+                    mA = h;
+                    mWatch(np, mv(-33.7, 0, 0), true);
+                    np.setYRot(-90f);
+                });
+                if (mT < 3) return;
+                if (mPhase == 0) {
+                    if (mT >= 10 && mT < 16) aim(mc, mv(-31.6, 1.2, 0));
+                    if (mT == 14) mc.options.keyUse.setDown(true);
+                    if (mT == 16) mc.options.keyUse.setDown(false);
+                    if (mT == 26) server.execute(() -> {
+                        var np = gp(mc);
+                        var h = (ethan.warmachines.entity.Humvee) mA;
+                        int s = h.seatOf(np);
+                        mI0 = s;
+                        np.stopRiding();
+                        h.board(np, 0);
+                        java.util.List<ethan.warmachines.entity.Soldier> troops = new java.util.ArrayList<>();
+                        for (int i = 0; i < 5; i++) troops.add(mSoldier(np.level(), mv(-34, 0, 3), ethan.warmachines.entity.Soldier.Kind.RIFLEMAN, -90f, false));
+                        mI1 = h.load(troops);
+                    });
+                    // the benches measured a few ticks later: on the boarding tick they still stand where they were made
+                    if (mT == 30) server.execute(() -> {
+                        var np = gp(mc);
+                        var h = (ethan.warmachines.entity.Humvee) mA;
+                        int s = mI0, n = mI1;
+                        int left = 0, right = 0;
+                        boolean walls = true;
+                        StringBuilder sb = new StringBuilder();
+                        for (int k = 2; k <= 5; k++) {
+                            var o = h.occupant(k);
+                            if (o == null) continue;
+                            double[] m = h.worldToMesh(o.position());
+                            if (m[0] < 0) left++; else right++;
+                            walls &= Math.abs(m[0]) > 0.7;
+                            sb.append(" seat ").append(k).append(" x ").append(f2(m[0])).append(" facing ").append(f1(net.minecraft.util.Mth.wrapDegrees(o.getYRot() - h.getYRot())));
+                        }
+                        mI2 = h.getPassengers().size();
+                        mFlag = left == 2 && right == 2 && walls && h.occupant(1) != null && h.getControllingPassenger() == np;
+                        mMsg = "use from behind put the player in seat " + s + " (want a bench seat 2..5: in from the open back); then 5 riflemen loaded " + n + ", "
+                                + mI2 + " aboard with the player driving; benches: " + left + " left, " + right + " right (want 2 + 2, against the walls):" + sb;
+                        mD0 = h.getX();
+                    });
+                    if (mT == 32) {
+                        hideHud(mc, true);
+                        mc.options.setCameraType(net.minecraft.client.CameraType.THIRD_PERSON_BACK);
+                        mc.player.setYRot(90f); mc.player.setXRot(18f);
+                    }
+                    if (mT == 38) shot(mc, "more_humvee_troop_loaded.png");
+                    if (mT == 40) { hideHud(mc, false); mc.options.setCameraType(net.minecraft.client.CameraType.FIRST_PERSON); mPhase = 1; mMark = mT; mc.player.setYRot(-90f); mc.player.setXRot(10f); mc.options.keyUp.setDown(true); }
+                    return;
+                }
+                if (mPhase == 1) {
+                    mc.player.setYRot(-90f);
+                    var v = mc.player.getVehicle();
+                    double went = v == null ? 0 : v.getX() - mD0;
+                    if (went >= 100 || mT - mMark > 400) {
+                        mc.options.keyUp.setDown(false);
+                        mD1 = went;
+                        mPhase = 2; mMark = mT;
+                    }
+                    return;
+                }
+                if (mPhase == 2 && mT - mMark == 30) server.execute(() -> {
+                    var h = (ethan.warmachines.entity.Humvee) mA;
+                    int aboard = h.soldiersAboard().size();
+                    int out = h.unload(null);
+                    int standing = 0;
+                    for (var u : mUnits) if (u instanceof ethan.warmachines.entity.Soldier so && so.getVehicle() == null && so.isAlive()) standing++;
+                    boolean ok = mI0 >= 2 && mI0 <= 5 && mI1 == 5 && mI2 == 6 && mFlag && mD1 >= 100 && aboard == 5 && out == 5 && standing == 5;
+                    log((ok ? "PASS" : "FAIL") + " T-M4b: troop Humvee: " + mMsg + "; drove " + f1(mD1) + " blocks with " + aboard + " soldiers still aboard (want 100+, 5); unloaded "
+                            + out + ", " + standing + " standing on the ground (want 5; picture more_humvee_troop_loaded.png)");
+                    dropVehicle(gp(mc));
+                    mClear(gp(mc).level());
+                });
+                if (mPhase == 2 && mT - mMark == 40) mNext(mc);
+            }
+            case 8 -> {   // T-M4b: both Humvees climb a 3-block step by themselves (AI driving)
+                if (mT == 1) server.execute(() -> {
+                    var np = gp(mc);
+                    var l = np.level();
+                    mClear(l);
+                    mMend(l, -10, 60, -8, 8);
+                    for (int x = 14; x <= 40; x++) for (int z = -8; z <= 8; z++) for (int y = 0; y <= 2; y++) l.setBlock(ma.offset(x, y, z), STONE, 2);
+                    mWatch(np, mv(6, 6, 14), false);
+                    mA = ethan.warmachines.entity.Humvee.spawn(l, mv(2, 0, 0), -90f, mPhase == 0, -1, false, 0);
+                    mL0 = -1;
+                    mG0 = l.getGameTime();
+                });
+                if (mT == 1) mL0 = -1;
+                if (mT < 6 || mA == null || mG0 < 0) return;
+                aim(mc, mv(14, 2, 0));
+                var h = mA;
+                if (h != null) server.execute(() -> { if (mA instanceof ethan.warmachines.entity.Machine m && m.isAlive()) m.autopilot(-90f, 1f); });
+                if (h != null && mL0 < 0 && h.getY() >= mv(0, 3, 0).y - 0.05 && h.getX() > mv(16, 0, 0).x && h.onGround()) mL0 = gt;
+                if (mL0 >= 0 || gt >= 160) {
+                    String which = mPhase == 0 ? "gun Humvee" : "troop Humvee";
+                    log((mL0 >= 0 && mL0 <= 140 ? "PASS" : "FAIL") + " T-M4b climb: the " + which + " (AI driving) on top of a 3-block step: " + (mL0 >= 0 ? "after " + mL0 + " ticks" : "NOT after " + gt + " ticks")
+                            + " (height " + f2(h == null ? -1 : h.getY() - mv(0, 0, 0).y) + ")");
+                    server.execute(() -> { if (mA instanceof ethan.warmachines.entity.Machine m) m.autopilotStop(); });
+                    if (mPhase == 0) {
+                        mPhase = 1; mT = 0;   // again for the troop Humvee (mT 1 builds it)
+                    } else {
+                        server.execute(() -> { var l = gp(mc).level(); mClear(l); mMend(l, -10, 60, -8, 8); });
+                        mNext(mc);
+                    }
+                }
+            }
+            case 9 -> {   // T-M4b: the truck carries 8 soldiers 100 blocks by itself and lets them out; all three pack into the inventory
+                if (mT == 1) server.execute(() -> {
+                    var np = gp(mc);
+                    var l = np.level();
+                    mClear(l);
+                    mMend(l, -40, 120, -6, 6);
+                    mWatch(np, mv(20, 18, 16), false);
+                    var t = ethan.warmachines.entity.TroopTruck.spawn(l, mv(-30, 0, 0), -90f, 8);
+                    mA = t;
+                    mI0 = t.soldiersAboard().size();
+                    mI1 = ethan.warmachines.entity.Transport.unloaded;
+                    mD0 = t.getX();
+                    t.deliver(mv(75, 0, 0), mv(95, 0, 0));
+                    mG0 = l.getGameTime();
+                });
+                if (mT < 3) return;
+                if (mPhase == 0) {
+                    if (mA != null) aim(mc, mA.position());
+                    var t = mA instanceof ethan.warmachines.entity.TroopTruck tt0 ? tt0 : null;
+                    if (t != null && !t.delivering() && gt > 20 || gt >= 900) {
+                        mPhase = 1; mMark = mT;
+                        server.execute(() -> {
+                            var tt = (ethan.warmachines.entity.TroopTruck) mA;
+                            int out = ethan.warmachines.entity.Transport.unloaded - mI1;
+                            int standing = 0;
+                            for (var e : gp(mc).level().getEntitiesOfClass(ethan.warmachines.entity.Soldier.class, tt.getBoundingBox().inflate(30)))
+                                if (e.getVehicle() == null && e.isAlive()) standing++;
+                            log((mI0 == 8 && tt.drove >= 100 && out == 8 && standing == 8 && !tt.delivering() ? "PASS" : "FAIL") + " T-M4b truck: 8 soldiers aboard: " + mI0 + "; it drove itself "
+                                    + f1(tt.drove) + " blocks (want 100+) in " + gt + " ticks, stopped and let out " + out + " (" + standing + " on their feet nearby, want 8)");
+                        });
+                    }
+                    return;
+                }
+                if (mPhase == 1 && mT - mMark == 10) server.execute(() -> {
+                    var np = gp(mc);
+                    var l = np.level();
+                    mClear(l);
+                    mWatch(np, mv(0, 0, 6), true);
+                    np.getInventory().clearContent();
+                    var g = ethan.warmachines.entity.Humvee.spawn(l, mv(-8, 0, 0), -90f, true, 0, false, 0);
+                    var tr = ethan.warmachines.entity.Humvee.spawn(l, mv(0, 0, 0), -90f, false, 1, false, 0);
+                    var tk = ethan.warmachines.entity.TroopTruck.spawn(l, mv(10, 0, 0), -90f, 0);
+                    StringBuilder sb = new StringBuilder();
+                    boolean all = true;
+                    for (var m : new net.minecraft.world.entity.LivingEntity[]{g, tr, tk}) {
+                        m.hurtServer(l, np.damageSources().playerAttack(np), 1f);
+                        m.hurtServer(l, np.damageSources().playerAttack(np), 1f);
+                        all &= m.isRemoved();
+                        sb.append(net.minecraft.core.registries.BuiltInRegistries.ENTITY_TYPE.getKey(m.getType()).getPath()).append(m.isRemoved() ? " packed, " : " NOT packed, ");
+                    }
+                    var inv = np.getInventory();
+                    boolean items = inv.contains(new ItemStack(ethan.warmachines.ModItems.HUMVEE_GUN)) && inv.contains(new ItemStack(ethan.warmachines.ModItems.HUMVEE_TROOP))
+                            && inv.contains(new ItemStack(ethan.warmachines.ModItems.TROOP_TRUCK));
+                    log((all && items ? "PASS" : "FAIL") + " T-M4b packing: two punches each: " + sb + "the three items in the inventory: " + items);
+                    np.getInventory().clearContent();
+                });
+                if (mPhase == 1 && mT - mMark == 20) mNext(mc);
+            }
+            case 10 -> {   // T-M5: the howitzer: not in peace; 4 shells within 12 of the point; a stone-brick wall there mostly stands
+                if (mT == 1) server.execute(() -> {
+                    var np = gp(mc);
+                    var l = np.level();
+                    mClear(l);
+                    mWatch(np, mv(100, 30, -24), false);
+                    ethan.warmachines.War.setActive(false);
+                    var h = ethan.warmachines.entity.Howitzer.spawn(l, mv(0, 0, 0), -90f);
+                    mA = h;
+                    var brick = net.minecraft.world.level.block.Blocks.STONE_BRICKS.defaultBlockState();
+                    mI2 = 0;
+                    // a piece of the city's outer wall (SPEC-10: stone bricks, 4 thick): 9 wide, 6 high, 4 thick, 3 behind the point
+                    for (int x = 200; x <= 203; x++) for (int z = -4; z <= 4; z++) for (int y = 0; y <= 5; y++) { l.setBlock(ma.offset(x, y, z), brick, 2); mI2++; }
+                    mI0 = ethan.warmachines.entity.Howitzer.fired;
+                    h.salvo(mv(197, 0, 0));
+                    mG0 = l.getGameTime();
+                });
+                if (mT < 3) return;
+                if (mPhase == 0 && gt >= 300) {
+                    mI1 = ethan.warmachines.entity.Howitzer.fired - mI0;
+                    mPhase = 1; mMark = mT;
+                    server.execute(() -> {
+                        synchronized (ethan.warmachines.Projectiles.SHELL_LANDINGS) { ethan.warmachines.Projectiles.SHELL_LANDINGS.clear(); }
+                        ethan.warmachines.War.setActive(true);
+                        mI0 = ethan.warmachines.entity.Howitzer.fired;
+                        mI3 = 0;
+                        ((ethan.warmachines.entity.Howitzer) mA).salvo(mv(197, 0, 0));
+                    });
+                }
+                if (mPhase == 1) {
+                    aim(mc, mv(197, 0, 0));
+                    // one order a round: the next as soon as the last is away
+                    int shots = ethan.warmachines.entity.Howitzer.fired - mI0;
+                    if (shots > mI3 && shots < 4) { mI3 = shots; server.execute(() -> ((ethan.warmachines.entity.Howitzer) mA).salvo(mv(197, 0, 0))); }
+                    int landed;
+                    synchronized (ethan.warmachines.Projectiles.SHELL_LANDINGS) { landed = ethan.warmachines.Projectiles.SHELL_LANDINGS.size(); }
+                    if (landed >= 4 || mT - mMark > 1500) {
+                        mPhase = 2;
+                        server.execute(() -> {
+                            var l = gp(mc).level();
+                            ethan.warmachines.War.setActive(false);
+                            Vec3 p = mv(197, 0, 0);
+                            StringBuilder sb = new StringBuilder();
+                            int near = 0, n = 0;
+                            synchronized (ethan.warmachines.Projectiles.SHELL_LANDINGS) {
+                                for (Vec3 s : ethan.warmachines.Projectiles.SHELL_LANDINGS) {
+                                    if (n++ >= 4) break;
+                                    double d = Math.hypot(s.x - p.x, s.z - p.z);
+                                    if (d <= 12) near++;
+                                    sb.append(f1(d)).append(Math.abs(s.y - p.y) > 3 ? "(dy " + f1(s.y - p.y) + ")" : "").append(' ');
+                                }
+                            }
+                            int left = 0, holes = 0;
+                            for (int z = -4; z <= 4; z++) for (int y = 0; y <= 5; y++) {
+                                int layers = 0;
+                                for (int x = 200; x <= 203; x++) if (l.getBlockState(ma.offset(x, y, z)).is(net.minecraft.world.level.block.Blocks.STONE_BRICKS)) { left++; layers++; }
+                                if (layers == 0) holes++;
+                            }
+                            // the spec: "no shell kills a wall (stone brick survives power 5 mostly)": 80 % standing. Holes are logged, not
+                            // judged: a power 5 shell landing ON the wall punches through its 4 layers (phase 8 runs: 0, 1 and 4 one-block holes)
+                            boolean ok = mI1 == 0 && n >= 4 && near == 4 && left >= mI2 * 0.8;
+                            log((ok ? "PASS" : "FAIL") + " T-M5: the howitzer fired " + mI1 + " rounds in 15 s of peace with an order (want 0); in war 4 rounds at a point 197 blocks off landed "
+                                    + sb + "blocks from it (want all within 12); the stone-brick wall 3 behind the point (4 thick like the city's): " + left + " of " + mI2 + " blocks stand (want 80 % or more), "
+                                    + holes + " one-block holes right through (logged; a shell landing on the wall makes them)");
+                            mClear(l);
+                            mMend(l, 180, 220, -16, 16);
+                        });
+                    }
+                }
+                if (mPhase == 2) { mPhase = 3; mMark = mT; }
+                if (mPhase == 3 && mT - mMark == 10) mNext(mc);
+            }
+            case 11 -> {   // T-M6: archers: a Humvee 60 blocks off, then a paratrooper under his canopy
+                if (mT == 1) server.execute(() -> {
+                    var np = gp(mc);
+                    var l = np.level();
+                    mClear(l);
+                    mWatch(np, mv(30, 22, -22), false);
+                    mB = mDef(l, mv(0, 0, 0), ethan.warmachines.entity.VillageDefender.Rank.ARCHER, -90f, false);
+                    mA = ethan.warmachines.entity.Humvee.spawn(l, mv(60, 0, 0), 0f, false, 1, false, 0);
+                    mF0 = mA.getHealth();
+                    final var hv = mA;
+                    holdOnServer(sv -> { float h = hv.isAlive() ? hv.getHealth() : 0f; if (h < mF0 - 0.01f) { mHits.add(f1(mF0 - h)); mF0 = h; } });
+                    mI0 = ethan.warmachines.entity.VillageDefender.totalArrows;
+                    ethan.warmachines.War.setActive(true);
+                    mG0 = l.getGameTime();
+                });
+                if (mT < 3) return;
+                if (mPhase == 0) {
+                    aim(mc, mv(30, 1, 0));
+                    if (mT == 120) { hideHud(mc, true); }
+                    if (mT == 122) shot(mc, "more_archer_shooting.png");
+                    if (mT == 124) hideHud(mc, false);
+                    if (mHits.size() >= 2 || gt >= 600) {
+                        serverHold = null;
+                        int arrows = ethan.warmachines.entity.VillageDefender.totalArrows - mI0;
+                        mMsg = (mHits.size() >= 1 ? "PASS" : "FAIL") + " T-M6a: an archer at a Humvee 60 blocks off: " + arrows + " arrows, " + mHits.size() + " hits " + mHits + " in " + gt + " ticks";
+                        mHits.clear();
+                        mPhase = 1; mMark = mT; mG0 = -1;
+                        final var humvee = mA;
+                        mA = null;
+                        server.execute(() -> {
+                            var l = gp(mc).level();
+                            if (humvee != null) humvee.discard();
+                            var p = mSoldier(l, mv(40, 50, 10), ethan.warmachines.entity.Soldier.Kind.PARATROOPER, -90f, false);
+                            var chute = ethan.warmachines.entity.Parachute.open(l, p, mv(40, 0, 10));
+                            mA = p;
+                            mF0 = p.getHealth();
+                            mFlag = chute != null;
+                            mI0 = ethan.warmachines.entity.VillageDefender.totalArrows;
+                            holdOnServer(sv -> {
+                                float h = p.isAlive() ? p.getHealth() : 0f;
+                                if (h < mF0 - 0.01f) { mHits.add(f1(mF0 - h) + (p.getVehicle() instanceof ethan.warmachines.entity.Parachute ? " in the air " + f1(p.getY() - ma.getY()) + " up" : " on the ground")); mF0 = h; }
+                            });
+                            mG0 = l.getGameTime();
+                        });
+                    }
+                    return;
+                }
+                if (mPhase == 1 && mT - mMark > 3) {
+                    if (mA == null) return;
+                    aim(mc, mA.position());
+                    boolean air = false;
+                    for (String s : mHits) if (s.contains("in the air")) air = true;
+                    boolean down = mA != null && (!mA.isAlive() || mA.onGround());
+                    if (air || down || gt >= 500) {
+                        serverHold = null;
+                        int arrows = ethan.warmachines.entity.VillageDefender.totalArrows - mI0;
+                        log(mMsg);
+                        log((air && mFlag ? "PASS" : "FAIL") + " T-M6b: the archer at a paratrooper coming down under his canopy 40 blocks off (opened: " + mFlag + "): " + arrows + " arrows, hits " + mHits + " after " + gt + " ticks");
+                        ethan.warmachines.War.setActive(false);
+                        server.execute(() -> mClear(gp(mc).level()));
+                        mNext(mc);
+                    }
+                }
+            }
+            case 12 -> {   // T-M6: the ballista: a helicopter hovering 50 off (within 4 bolts), a jet circling at 70 (within 10)
+                if (mT == 1) server.execute(() -> {
+                    var np = gp(mc);
+                    var l = np.level();
+                    mClear(l);
+                    mWatch(np, mv(-14, 10, -18), false);
+                    var b = ethan.warmachines.entity.VillageBallista.spawn(l, mb(0, 0), -90f);
+                    mUnits.add(b);
+                    mC = b;
+                    var h = ethan.warmachines.ModEntities.HELICOPTER.create(l, EntitySpawnReason.COMMAND);
+                    Vec3 hp = mv(50, 18, 0);
+                    h.snapTo(hp.x, hp.y, hp.z, 90f, 0f);
+                    h.setNoGravity(true);
+                    l.addFreshEntity(h);
+                    h.displayPose(1f, 0f, 0f);
+                    mA = h;
+                    mF0 = h.getHealth();
+                    mI0 = b.boltsShot; mI1 = -1;
+                    holdOnServer(sv -> {
+                        if (!h.isAlive()) return;
+                        h.setPos(hp.x, hp.y + Math.sin(sv.overworld().getGameTime() * 0.05) * 0.3, hp.z);
+                        h.setDeltaMovement(Vec3.ZERO);
+                        float hh = h.getHealth();
+                        if (hh < mF0 - 0.01f) { mHits.add(f1(mF0 - hh) + "@" + (b.boltsShot - mI0)); if (mI1 < 0) mI1 = b.boltsShot - mI0; mF0 = hh; }
+                    });
+                    ethan.warmachines.War.setActive(true);
+                    mG0 = l.getGameTime();
+                });
+                if (mT < 3) return;
+                var b = (ethan.warmachines.entity.VillageBallista) mC;
+                if (mPhase == 0) {
+                    aim(mc, mv(25, 8, 0));
+                    int shots = b == null ? 0 : b.boltsShot - mI0;
+                    if ((mI1 >= 0 && mT > 40) || shots >= 4 && gt > 400 || gt >= 700) {
+                        serverHold = null;
+                        mMsg = (mI1 >= 1 && mI1 <= 4 ? "PASS" : "FAIL") + " T-M6c: the ballista at a helicopter hovering 50 blocks off, 18 up: first hit with bolt " + mI1 + " (want 4 or sooner); "
+                                + shots + " bolts, hits (damage@bolt) " + mHits + " in " + gt + " ticks";
+                        mHits.clear();
+                        mPhase = 1; mMark = mT; mG0 = -1;
+                        final var heli = mA;
+                        mA = null;
+                        server.execute(() -> {
+                            var l = gp(mc).level();
+                            if (heli != null) heli.discard();
+                            var j = ethan.warmachines.ModEntities.FIGHTER_JET.create(l, EntitySpawnReason.COMMAND);
+                            Vec3 c = mv(0, 0, 0);
+                            j.snapTo(c.x + 70, c.y + 26, c.z, 0f, 0f);
+                            j.setNoGravity(true);
+                            l.addFreshEntity(j);
+                            mA = j;
+                            mF0 = j.getHealth();
+                            mI0 = b.boltsShot; mI1 = -1; mI2 = 0;
+                            long g0 = l.getGameTime();
+                            holdOnServer(sv -> {
+                                if (!j.isAlive()) return;
+                                double w = 1.4 / 70.0, a = (sv.overworld().getGameTime() - g0) * w;
+                                Vec3 p = c.add(Math.cos(a) * 70, 26, Math.sin(a) * 70);
+                                Vec3 v = new Vec3(-Math.sin(a) * 1.4, 0, Math.cos(a) * 1.4);
+                                j.setPos(p.x, p.y, p.z);
+                                j.setDeltaMovement(v);
+                                float yaw = (float) (Math.atan2(v.z, v.x) * 180 / Math.PI) - 90f;
+                                j.setYRot(yaw); j.setYBodyRot(yaw); j.setYHeadRot(yaw);
+                                float hh = j.getHealth();
+                                if (hh < mF0 - 0.01f) { mHits.add(f1(mF0 - hh) + "@" + (b.boltsShot - mI0)); mI2++; if (mI1 < 0) mI1 = b.boltsShot - mI0; mF0 = hh; }
+                            });
+                            mG0 = l.getGameTime();
+                        });
+                    }
+                    return;
+                }
+                if (mPhase == 1 && mT - mMark > 3) {
+                    if (mA == null) return;
+                    aim(mc, mA.position());
+                    int shots = b == null ? 0 : b.boltsShot - mI0;
+                    if (shots >= 10 && gt > 60 || gt >= 900 || (mA != null && !mA.isAlive())) {
+                        serverHold = null;
+                        log(mMsg);
+                        log((mI1 >= 1 && mI1 <= 10 ? "PASS" : "FAIL") + " T-M6d: the ballista at a jet circling it 70 blocks out, 26 up, at 1.4 blocks a tick: " + shots + " bolts, "
+                                + mI2 + " hits (damage@bolt) " + mHits + ", the first with bolt " + mI1 + " (want 10 or sooner; a threat, not a certain kill)");
+                        ethan.warmachines.War.setActive(false);
+                        server.execute(() -> mClear(gp(mc).level()));
+                        mNext(mc);
+                    }
+                }
+            }
+            case 13 -> {   // T-M7: the trebuchet hits a howitzer 220 blocks off within 6 throws
+                if (mT == 1) server.execute(() -> {
+                    var np = gp(mc);
+                    var l = np.level();
+                    mClear(l);
+                    mWatch(np, mv(110, 30, -30), false);
+                    var t = ethan.warmachines.entity.VillageTrebuchet.spawn(l, mb(0, 0), -90f);
+                    t.setPermanentlyInvulnerable(true);   // the howitzer fires back: this check is about the trebuchet's aim
+                    mUnits.add(t);
+                    mC = t;
+                    var h = ethan.warmachines.entity.Howitzer.spawn(l, mv(220, 0, 0), 90f);
+                    mA = h;
+                    mF0 = h.getHealth(); mF1 = mF0;
+                    mI0 = t.shotsSynced(); mI1 = -1;
+                    // followed by UUID: the field's chunks can unload a unit and load it again as a new object (T-M1, T-M2a);
+                    // each boulder's landing is logged against where the howitzer is (full run 1 of phase 8: 11 throws, no damage)
+                    final java.util.UUID hid = h.getUUID();
+                    final long[] seen = {ethan.warmachines.Projectiles.lastBoulderTick};
+                    final net.minecraft.world.entity.LivingEntity[] cur = {h};
+                    mMsg = "";
+                    holdOnServer(sv -> {
+                        var lv = sv.overworld();
+                        var e = lv.getEntity(hid);
+                        if (e instanceof net.minecraft.world.entity.LivingEntity le && le != cur[0]) {
+                            log("dbg T-M7 the howitzer is back in the world as a new object (the old one: " + cur[0].getRemovalReason() + ", hp " + f1(cur[0].getHealth()) + ", the new one hp " + f1(le.getHealth()) + ")");
+                            cur[0] = le;
+                            mF0 = le.getHealth();
+                        }
+                        var hz = cur[0];
+                        if (e == null && mI3 == 0 && mT > 5) {   // (on the first tick it is not in the lookup yet)
+                             mI3 = 1; log("dbg T-M7 the howitzer is not in the world (" + hz.getRemovalReason() + ")"); }
+                        if (ethan.warmachines.Projectiles.lastBoulderTick != seen[0] && ethan.warmachines.Projectiles.lastBoulderAt != null) {
+                            seen[0] = ethan.warmachines.Projectiles.lastBoulderTick;
+                            var at = ethan.warmachines.Projectiles.lastBoulderAt;
+                            mMsg += " " + f1(Math.sqrt((at.x - hz.getX()) * (at.x - hz.getX()) + (at.z - hz.getZ()) * (at.z - hz.getZ()))) + "(dy " + f1(at.y - hz.getY()) + ")";
+                        }
+                        float hh = hz.isAlive() ? hz.getHealth() : 0f;
+                        if (hh < mF0 - 0.01f) { mHits.add(f1(mF0 - hh) + "@" + (t.shotsSynced() - mI0)); if (mI1 < 0) mI1 = t.shotsSynced() - mI0; mF0 = hh; }
+                    });
+                    ethan.warmachines.War.setActive(true);
+                    mG0 = l.getGameTime();
+                });
+                if (mT < 3) return;
+                aim(mc, mv(110, 0, 0));
+                var t = (ethan.warmachines.entity.SiegeEngine) mC;
+                int shots = t == null ? 0 : t.shotsSynced() - mI0;
+                if (mI1 >= 0 && mT > 60 && gt > 0 || shots >= 6 && gt > 2400 || gt >= 2600) {
+                    serverHold = null;
+                    log((mI1 >= 1 && mI1 <= 6 ? "PASS" : "FAIL") + " T-M7: the trebuchet at a howitzer 220 blocks off: the first damage with throw " + mI1 + " (want 6 or sooner); "
+                            + shots + " throws, hits (damage@throw) " + mHits + " in " + gt + " ticks; trebuchet boulders landed " + ethan.warmachines.Projectiles.trebuchetLanded + ", blocks from the howitzer:" + mMsg);
+                    ethan.warmachines.War.setActive(false);
+                    server.execute(() -> { var l = gp(mc).level(); mClear(l); mMend(l, 200, 240, -16, 16); mMend(l, -16, 16, -16, 16); });
+                    mNext(mc);
+                }
+            }
+            case 14 -> {   // T-M8: the cleric heals; the militia's waves on the clock, the cap, war end; ticks with 60 more fighters
+                if (mT == 1) server.execute(() -> {
+                    var np = gp(mc);
+                    var l = np.level();
+                    mClear(l);
+                    mWatch(np, mv(-4, 9, -22), false);
+                    ethan.warmachines.War.setCity(mb(0, 0), mb(14, 0));
+                    var c = ethan.warmachines.entity.VillageCleric.spawn(l, mv(2, 0, 4), mb(2, 4), -90f);
+                    mUnits.add(c);
+                    var d = mDef(l, mv(5, 0, 4), ethan.warmachines.entity.VillageDefender.Rank.SWORDSMAN, -90f, true);
+                    d.setHealth(5f);
+                    mA = d; mC = c;
+                    mF0 = ethan.warmachines.entity.VillageCleric.totalHealed;
+                    mG0 = l.getGameTime();
+                });
+                if (mT < 3) return;
+                if (mPhase == 0 && gt >= 100) {
+                    float got = mA == null ? 0 : mA.getHealth() - 5f;
+                    mMsg = (got >= 8f ? "PASS" : "FAIL") + " T-M8a: a cleric beside a swordsman at 5 HP: he has " + f1(5f + got) + " after 5 s (the clerics healed " + f1(ethan.warmachines.entity.VillageCleric.totalHealed - mF0) + "; want 8+ a cast)";
+                    log(mMsg);
+                    mPhase = 1; mMark = mT; mG0 = -1;
+                    server.execute(() -> {
+                        mClear(gp(mc).level());
+                        ethan.warmachines.Militia.reset();
+                        ethan.warmachines.Militia.period = 100;
+                        ethan.warmachines.Militia.setBarracks(mb(-12, 6));
+                        ethan.warmachines.War.setActive(true);
+                        mTicks.clear();
+                        holdOnServer(sv -> mTicks.add(System.nanoTime()));
+                        mG0 = gp(mc).level().getGameTime();
+                    });
+                    return;
+                }
+                if (mPhase == 1) {
+                    aim(mc, mv(0, 1, 0));
+                    int w = ethan.warmachines.Militia.waves;
+                    // the HUD gets the wave a packet later than the server counts it: give it up to 20 ticks to show wave 2
+                    if (w >= 2 && mL2 < 0) mL2 = mT;
+                    if (mL2 >= 0 && !mFlag) {
+                        String h = ethan.warmachines.client.WarMachinesClient.militiaHudText;
+                        if ((h != null && h.endsWith("wave 2")) || mT - mL2 >= 20 || w >= 3) { mFlag = true; mMsg2 = h; mL1 = mT; }
+                    }
+                    if (mFlag && mT == mL1 + 2) shot(mc, "more_hud_militia.png");
+                    if (w >= 6 && mL0 < 0) { mL0 = gt; mTicks.clear(); }
+                    if ((mL0 >= 0 && gt >= mL0 + 300) || gt >= 1400) {
+                        double[] tps = mTps(mTicks, 280);
+                        java.util.List<Long> times = new java.util.ArrayList<>(ethan.warmachines.Militia.WAVE_TIMES);
+                        StringBuilder gaps = new StringBuilder();
+                        boolean clock = times.size() == 6;
+                        for (int i = 1; i < times.size(); i++) { long g = times.get(i) - times.get(i - 1); gaps.append(g).append(' '); if (Math.abs(g - 100) > 1) clock = false; }
+                        int alive = ethan.warmachines.Militia.alive();
+                        String hud = ethan.warmachines.client.WarMachinesClient.militiaHudText;
+                        boolean ok = clock && ethan.warmachines.Militia.spawned == 60 && ethan.warmachines.Militia.capped == 6 && alive == 60 && tps[0] >= 19.5 && tps[1] < 2000
+                                && "City militia: wave 6".equals(hud) && "City militia: wave 2".equals(mMsg2);
+                        log((ok ? "PASS" : "FAIL") + " T-M8b: militia waves (every 100 ticks in this check, 1800 in play): " + times.size() + " waves, gaps " + gaps + "(want 6, 100 apart); "
+                                + ethan.warmachines.Militia.spawned + " fighters made, " + ethan.warmachines.Militia.capped + " held back by the cap of 60, " + alive + " alive (want 60, 6, 60); "
+                                + "with them all up the last 280 ticks ran at " + f2(tps[0]) + " a second, at most " + f1(tps[1]) + " ms behind (want 19.5+, under 2000); the HUD said \""
+                                + mMsg2 + "\" at wave 2 and \"" + hud + "\" at wave 6 (picture more_hud_militia.png)");
+                        log("dbg T-M8 perf: server militia avg " + String.format(java.util.Locale.ROOT, "%.3f", ethan.warmachines.PerfStats.SERVER.avgMs("militia")) + " ms, defender avg "
+                                + String.format(java.util.Locale.ROOT, "%.3f", ethan.warmachines.PerfStats.SERVER.avgMs("defender")) + " ms");
+                        ethan.warmachines.War.setActive(false);
+                        mPhase = 2; mMark = mT; mI0 = ethan.warmachines.Militia.waves;
+                        mG0 = server.overworld().getGameTime();
+                    }
+                    return;
+                }
+                if (mPhase == 2 && mT - mMark == 260) {
+                    serverHold = null;
+                    boolean stopped = ethan.warmachines.Militia.waves == mI0 && ethan.warmachines.Militia.wave() == 0;
+                    String hud = ethan.warmachines.client.WarMachinesClient.militiaHudText;
+                    log((stopped && hud.isEmpty() && ethan.warmachines.client.WarMachinesClient.militiaWave == 0 ? "PASS" : "FAIL") + " T-M8c: war over: no wave in the next 13 s (waves "
+                            + mI0 + " then " + ethan.warmachines.Militia.waves + "), the wave count reset (" + ethan.warmachines.Militia.wave() + "), the HUD line gone (\"" + hud + "\")");
+                    server.execute(() -> {
+                        mClear(gp(mc).level());
+                        ethan.warmachines.Militia.reset();
+                        ethan.warmachines.Militia.period = 1800;
+                        ethan.warmachines.Militia.setBarracks(null);
+                        ethan.warmachines.War.setCity(null, null);
+                    });
+                    mNext(mc);
+                }
+            }
+            case 15 -> {   // T-M9: the pictures (the builder reads each one)
+                if (mT == 1) {
+                    sPics.clear(); sPic = 0; sPicR = 0; sTaken = false; sShotAt = -1; sFrozenAt = -1; mBuildPics(mc);
+                    ethan.warmachines.PerfStats.CLIENT.flush();
+                }
+                if (sPic >= sPics.size()) {
+                    StringBuilder b = new StringBuilder();
+                    for (var p : sPics) b.append(p[0]).append(' ');
+                    log("PASS T-M9: phase 8 pictures taken (" + b.toString().trim() + " + more_sandbags.png more_humvee_player_gun.png more_humvee_troop_loaded.png more_archer_shooting.png more_hud_militia.png): the builder reads each one");
+                    var C = ethan.warmachines.PerfStats.CLIENT;
+                    var S = ethan.warmachines.PerfStats.SERVER;
+                    StringBuilder perf = new StringBuilder();
+                    for (String k : new String[]{"humvee-render", "truck-render", "howitzer-render", "ballista-render", "trebuchet-render", "cleric-render"})
+                        perf.append(k).append(' ').append(String.format(java.util.Locale.ROOT, "%.3f/%.3f", C.avgMs(k), C.maxMs(k))).append(", ");
+                    for (String k : new String[]{"transport", "howitzer", "ballista", "trebuchet", "cleric", "militia", "sandbags"})
+                        perf.append(k).append(' ').append(String.format(java.util.Locale.ROOT, "%.3f/%.3f", S.avgMs(k), S.maxMs(k))).append(", ");
+                    log("dbg T-M perf (avg/max ms): " + perf);
+                    server.execute(() -> {
+                        var np = gp(mc);
+                        mClear(np.level());
+                        ethan.warmachines.War.setActive(false);
+                        np.getAbilities().flying = false; np.onUpdateAbilities();
+                        np.setGameMode(net.minecraft.world.level.GameType.SURVIVAL);
+                        np.setPermanentlyInvulnerable(true);
+                    });
+                    mNext(mc);
+                    return;
+                }
+                picStep(mc);
+            }
+            default -> {
+                if (mSimWas > 0) mc.options.simulationDistance().set(mSimWas);
+                nextStage(mc);
+            }
+        }
+    }
+
+    /** The phase 8 pictures: {name, server setup or null, camera {eye, look}, ready, camera 0 first person, the most ticks to wait, hold use}. */
+    private void mBuildPics(Minecraft mc) {
+        java.util.function.BooleanSupplier now = () -> sPicR > 34;
+        // scene A: the tan gun Humvee with its gunner, nose east (+x), parked
+        Runnable tan = () -> {
+            var np = gp(mc);
+            var l = np.level();
+            mClear(l);
+            ethan.warmachines.War.setActive(false);
+            np.setGameMode(net.minecraft.world.level.GameType.CREATIVE);
+            np.getAbilities().flying = true; np.onUpdateAbilities();
+            mA = ethan.warmachines.entity.Humvee.spawn(l, mv(0, 0, 0), -90f, true, ethan.warmachines.entity.Humvee.TAN, true, 0);
+            for (var p : mA.getPassengers()) if (p instanceof ethan.warmachines.entity.Soldier s) { s.setNoAi(true); s.setYRot(-90f); s.setXRot(0f); }
+        };
+        add("more_humvee_tan.png", tan, () -> new Vec3[]{mv(7.5, 2.4, 5.6), mv(0, 1.3, 0)}, now, 0, 60, false);
+        add("more_humvee_gun_side.png", null, () -> new Vec3[]{mv(0.4, 2.8, 8.6), mv(0.2, 1.9, 0)}, now, 0, 60, false);
+        add("more_humvee_gun_rear.png", null, () -> new Vec3[]{mv(-6.4, 4.4, 1.6), mv(-0.6, 2.8, 0)}, now, 0, 60, false);
+        add("more_humvee_gunner_close.png", null, () -> new Vec3[]{mv(-2.6, 4.3, 2.4), mv(-0.1, 3.0, 0)}, now, 0, 60, false);
+        add("more_humvee_front.png", null, () -> new Vec3[]{mv(8.5, 1.6, 0.2), mv(0, 1.2, 0)}, now, 0, 60, false);
+        // scene B: the olive troop Humvee with four riflemen on the benches
+        Runnable olive = () -> {
+            var l = gp(mc).level();
+            mClear(l);
+            mA = ethan.warmachines.entity.Humvee.spawn(l, mv(0, 0, 0), -90f, false, ethan.warmachines.entity.Humvee.OLIVE, false, 4);
+            for (var p : mA.getPassengers()) if (p instanceof ethan.warmachines.entity.Soldier s) s.setNoAi(true);
+        };
+        add("more_humvee_olive.png", olive, () -> new Vec3[]{mv(7.5, 2.4, -5.6), mv(0, 1.3, 0)}, now, 0, 60, false);
+        add("more_humvee_troop_back.png", null, () -> new Vec3[]{mv(-7.0, 2.0, 0.6), mv(-1.6, 1.3, 0)}, now, 0, 60, false);
+        add("more_humvee_troop_side.png", null, () -> new Vec3[]{mv(-1.0, 3.2, -8.0), mv(-0.6, 1.4, 0)}, now, 0, 60, false);
+        // scene C: the gun Humvee firing at a swordsman 40 blocks to its right (war), the barrels spinning
+        Runnable firing = () -> {
+            var l = gp(mc).level();
+            mClear(l);
+            mA = ethan.warmachines.entity.Humvee.spawn(l, mv(0, 0, 0), -90f, true, ethan.warmachines.entity.Humvee.TAN, true, 0);
+            var d = mDef(l, mv(6, 0, 40), ethan.warmachines.entity.VillageDefender.Rank.SWORDSMAN, 180f, true);
+            d.setPermanentlyInvulnerable(true);
+            ethan.warmachines.War.setActive(true);
+        };
+        add("more_humvee_spin.png", firing, () -> new Vec3[]{mv(-4.2, 4.2, -3.2), mv(0.2, 3.0, 1.6)},
+                () -> cClient(mc, mA) instanceof ethan.warmachines.entity.Humvee h && h.spinSpeed > ethan.warmachines.entity.Soldier.SPIN_FULL * 0.8f && h.firingShown() != 0 && sPicR > 40, 0, 400, false);
+        // scene D: a convoy on the move east: tan gun Humvee, olive troop Humvee, the truck, olive gun Humvee
+        Runnable convoy = () -> {
+            var l = gp(mc).level();
+            ethan.warmachines.War.setActive(false);
+            mClear(l);
+            ethan.warmachines.entity.Humvee.spawn(l, mv(14, 0, 0), -90f, true, ethan.warmachines.entity.Humvee.TAN, true, 0);
+            ethan.warmachines.entity.Humvee.spawn(l, mv(5, 0, 0), -90f, false, ethan.warmachines.entity.Humvee.OLIVE, false, 4);
+            ethan.warmachines.entity.TroopTruck.spawn(l, mv(-6, 0, 0), -90f, 8);
+            ethan.warmachines.entity.Humvee.spawn(l, mv(-17, 0, 0), -90f, true, ethan.warmachines.entity.Humvee.OLIVE, true, 0);
+        };
+        add("more_convoy.png", convoy, () -> new Vec3[]{mv(26, 6.5, 13), mv(-2, 1.2, 0)}, now, 0, 60, false);
+        // scene E: the truck with eight aboard
+        Runnable truck = () -> {
+            var l = gp(mc).level();
+            mClear(l);
+            mA = ethan.warmachines.entity.TroopTruck.spawn(l, mv(0, 0, 0), -90f, 8);
+            for (var p : mA.getPassengers()) if (p instanceof ethan.warmachines.entity.Soldier s) s.setNoAi(true);
+        };
+        add("more_truck.png", truck, () -> new Vec3[]{mv(10.5, 3.2, 7.5), mv(0, 1.6, 0)}, now, 0, 60, false);
+        add("more_truck_back.png", null, () -> new Vec3[]{mv(-10.0, 2.6, 0.8), mv(-2.5, 1.7, 0)}, now, 0, 60, false);
+        // scene F: the howitzer
+        Runnable how = () -> {
+            var l = gp(mc).level();
+            mClear(l);
+            mA = ethan.warmachines.entity.Howitzer.spawn(l, mv(0, 0, 0), -90f);
+        };
+        add("more_howitzer.png", how, () -> new Vec3[]{mv(6.5, 2.4, 6.0), mv(0, 1.4, 0)}, now, 0, 60, false);
+        add("more_howitzer_side.png", null, () -> new Vec3[]{mv(-0.5, 2.0, 8.5), mv(-0.5, 1.5, 0)}, now, 0, 60, false);
+        // scene G: medic, sniper, engineer facing east; an archer drawing, an archer at rest, a cleric
+        Runnable people = () -> {
+            var l = gp(mc).level();
+            mClear(l);
+            mSoldier(l, mv(0, 0, -1.6), ethan.warmachines.entity.Soldier.Kind.MEDIC, -90f, true);
+            mSoldier(l, mv(0, 0, 0), ethan.warmachines.entity.Soldier.Kind.SNIPER, -90f, true);
+            mSoldier(l, mv(0, 0, 1.6), ethan.warmachines.entity.Soldier.Kind.ENGINEER, -90f, true);
+            var a1 = mDef(l, mv(0, 0, 5.4), ethan.warmachines.entity.VillageDefender.Rank.ARCHER, -90f, true);
+            a1.setAggressive(true);
+            mDef(l, mv(0, 0, 7.0), ethan.warmachines.entity.VillageDefender.Rank.ARCHER, -90f, true);
+            var c = ethan.warmachines.entity.VillageCleric.spawn(l, mv(0, 0, 8.6), mb(0, 8.6), -90f);
+            c.setNoAi(true);
+            c.snapTo(mv(0, 0, 8.6).x, mv(0, 0, 8.6).y, mv(0, 0, 8.6).z, -90f, 0f); c.setYHeadRot(-90f); c.setYBodyRot(-90f);
+            mUnits.add(c);
+        };
+        add("more_specialists.png", people, () -> new Vec3[]{mv(4.6, 1.7, 0), mv(0, 1.1, 0)}, now, 0, 60, false);
+        add("more_medic.png", null, () -> new Vec3[]{mv(1.9, 1.6, -1.9), mv(0, 1.2, -1.6)}, now, 0, 60, false);
+        add("more_sniper.png", null, () -> new Vec3[]{mv(1.9, 1.6, -0.3), mv(0, 1.2, 0)}, now, 0, 60, false);
+        add("more_engineer.png", null, () -> new Vec3[]{mv(1.9, 1.6, 1.3), mv(0, 1.2, 1.6)}, now, 0, 60, false);
+        add("more_specialists_back.png", null, () -> new Vec3[]{mv(-4.2, 1.8, 0.8), mv(0, 1.1, 0)}, now, 0, 60, false);
+        add("more_archers_cleric.png", null, () -> new Vec3[]{mv(4.4, 1.7, 7.0), mv(0, 1.1, 7.0)}, now, 0, 60, false);
+        add("more_archer.png", null, () -> new Vec3[]{mv(1.9, 1.6, 5.0), mv(0, 1.2, 5.4)}, now, 0, 60, false);
+        add("more_cleric.png", null, () -> new Vec3[]{mv(2.0, 1.6, 8.9), mv(0, 1.2, 8.6)}, now, 0, 60, false);
+        add("more_archer_back.png", null, () -> new Vec3[]{mv(-2.4, 1.8, 6.2), mv(0, 1.2, 6.2)}, now, 0, 60, false);
+        // scene H: the ballista (loaded) and the trebuchet (cocked), peace
+        Runnable engines = () -> {
+            var l = gp(mc).level();
+            mClear(l);
+            mUnits.add(ethan.warmachines.entity.VillageBallista.spawn(l, mb(0, 0), -90f));
+            mUnits.add(ethan.warmachines.entity.VillageTrebuchet.spawn(l, mb(0, 22), -90f));
+        };
+        add("more_ballista.png", engines, () -> new Vec3[]{mv(5.2, 2.8, 4.4), mv(0, 1.4, 0)}, () -> sPicR > 60, 0, 90, false);
+        add("more_ballista_rear.png", null, () -> new Vec3[]{mv(-4.6, 3.0, -3.0), mv(0, 1.4, 0)}, now, 0, 60, false);
+        add("more_trebuchet.png", null, () -> new Vec3[]{mv(14, 6, 34), mv(0, 4, 22)}, now, 0, 60, false);
+        add("more_trebuchet_side.png", null, () -> new Vec3[]{mv(-1, 4.5, 40), mv(-1, 4.5, 22)}, now, 0, 60, false);
+        // scene I: the trebuchet throwing at a tank 150 blocks east (war)
+        Runnable throwing = () -> {
+            var np = gp(mc);
+            var l = np.level();
+            mClear(l);
+            mC = ethan.warmachines.entity.VillageTrebuchet.spawn(l, mb(0, 0), -90f);
+            mUnits.add(mC);
+            var t = ethan.warmachines.ModEntities.TANK.create(l, EntitySpawnReason.COMMAND);
+            Vec3 p = mv(150, 0, 0);
+            t.snapTo(p.x, p.y, p.z, 90f, 0f);
+            t.setPermanentlyInvulnerable(true);
+            l.addFreshEntity(t);
+            ethan.warmachines.War.setActive(true);
+        };
+        add("more_trebuchet_throw.png", throwing, () -> new Vec3[]{mv(3, 6, 22), mv(0, 6.5, 0)},
+                () -> cClient(mc, mC) instanceof ethan.warmachines.entity.VillageTrebuchet t && t.arm() == ethan.warmachines.entity.VillageTrebuchet.THROWN
+                        && t.armT(0f) > 0.3f && t.armT(0f) < 0.7f, 0, 700, false);
+        add("more_howitzer_fire.png", () -> {
+            var l = gp(mc).level();
+            mClear(l);
+            ethan.warmachines.War.setActive(true);
+            var h = ethan.warmachines.entity.Howitzer.spawn(l, mv(0, 0, 0), -90f);
+            mA = h;
+            h.salvo(mv(200, 0, 0));
+        }, () -> new Vec3[]{mv(-3.0, 2.6, 7.5), mv(1.5, 2.2, 0)},
+                () -> cClient(mc, mA) instanceof ethan.warmachines.entity.Howitzer h && h.recoil > 0.6f && sPicR > 40, 0, 600, false);
     }
 }

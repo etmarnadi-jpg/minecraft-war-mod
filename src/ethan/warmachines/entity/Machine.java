@@ -58,7 +58,21 @@ public abstract class Machine extends Mob implements ethan.warmachines.Side.Side
     protected float golemScale() { return 1f; }
     protected float otherScale() { return 1f; }
 
+    /**
+     * War spec 08: the city's fair counters. A ballista bolt does its own number (x0.5 on tanks); a city archer's arrow does
+     * x0.4 on a helicopter and x0.2 on any other machine. -1 when neither applies.
+     */
+    protected final float counterScale(DamageSource source) {
+        if (ethan.warmachines.Projectiles.BOLT_HIT) return this instanceof Tank ? 0.5f : 1f;
+        if (source.getDirectEntity() instanceof net.minecraft.world.entity.projectile.arrow.AbstractArrow
+                && ethan.warmachines.Side.of(source.getEntity()) == ethan.warmachines.Side.Team.CITY)
+            return this instanceof Helicopter ? 0.4f : 0.2f;
+        return -1f;
+    }
+
     protected float damageTakenScale(DamageSource source) {
+        float c = counterScale(source);
+        if (c >= 0f) return c;
         if (ethan.warmachines.Shooting.SHOOTING) return bulletScale();
         if (source.is(net.minecraft.tags.DamageTypeTags.IS_EXPLOSION)) return explosionScale();
         if (source.getEntity() instanceof net.minecraft.world.entity.animal.golem.IronGolem) return golemScale();

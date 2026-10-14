@@ -21,6 +21,8 @@ public class OrdnanceRenderer extends EntityRenderer<Ordnance, OrdnanceRenderer.
     private final RenderType fire = RenderTypes.lightning();
     private final RenderType city = RenderTypes.entityCutout(CityKit.TEXTURE);
 
+    private static final net.minecraft.client.renderer.rendertype.RenderType SHELL_KIT = net.minecraft.client.renderer.rendertype.RenderTypes.entityCutout(MotorKit.OLIVE);
+
     public static class State extends EntityRenderState {
         public int kind;
         public float yaw, pitchUp;
@@ -56,6 +58,12 @@ public class OrdnanceRenderer extends EntityRenderer<Ordnance, OrdnanceRenderer.
             JetMesh.Part m = s.kind == Ordnance.CANNONBALL ? SiegeMesh.CANNONBALL : SiegeMesh.BURNING_BOULDER;
             int lit = s.kind == Ordnance.BOULDER ? 0xF000F0 : light;
             out.submitCustomGeometry(pose, city, (p, vc) -> JetRenderer.draw(m, p, vc, lit, overlay));
+        } else if (s.kind == Ordnance.SHELL) {
+            // war spec 08: the howitzer's shell, nose first, spinning on its axis
+            pose.rotateDegrees(Axis.ZP, s.ageInTicks * 40f);
+            out.submitCustomGeometry(pose, SHELL_KIT, (p, vc) -> JetRenderer.draw(MotorMesh.SHELL, p, vc, light, overlay));
+        } else if (s.kind == Ordnance.BOLT) {
+            out.submitCustomGeometry(pose, city, (p, vc) -> JetRenderer.draw(EngineMesh.BOLT, p, vc, light, overlay));
         } else if (s.kind == Ordnance.BOMB) {
             out.submitCustomGeometry(pose, solid, (p, vc) -> JetRenderer.draw(JetMesh.BOMB, p, vc, light, overlay));
         } else {

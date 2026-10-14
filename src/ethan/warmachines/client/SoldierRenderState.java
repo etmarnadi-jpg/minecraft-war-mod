@@ -31,4 +31,6 @@ public class SoldierRenderState extends HumanoidRenderState {
     public final float[] poleR = {-0.6f, 1f, 0.2f}, poleL = {0.6f, 1f, 0.2f};
     /** War phase 7: at a helicopter's door gun, flying one, aircrew (the headset), under a parachute; no gun to draw. */
     public boolean doorGunner, heliPilot, aircrew, chute, noGun;
+    /** War spec 08: standing in a gun Humvee's hatch at the roof gun (the Humvee draws the gun), sitting on a bench facing in. */
+    public boolean humveeGunner, benchSit;
 }

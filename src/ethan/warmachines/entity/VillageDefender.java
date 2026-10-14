@@ -51,7 +51,7 @@ import java.util.List;
  * <p>Cost: one look every 10 ticks per defender (staggered by id); in war, one shared search of the city a 10 ticks.
  */
 public class VillageDefender extends PathfinderMob implements Side.Sided {
-    public enum Rank { SWORDSMAN, KNIGHT }
+    public enum Rank { SWORDSMAN, KNIGHT, ARCHER }
 
     private static final EntityDataAccessor<Byte> DATA_RANK = SynchedEntityData.defineId(VillageDefender.class, EntityDataSerializers.BYTE);
     private static final EntityDataAccessor<Byte> DATA_FACE = SynchedEntityData.defineId(VillageDefender.class, EntityDataSerializers.BYTE);
@@ -113,6 +113,16 @@ public class VillageDefender extends PathfinderMob implements Side.Sided {
         entityData.set(DATA_RANK, (byte) rank.ordinal());
         entityData.set(DATA_FACE, (byte) Mth.clamp(face, 0, FACES - 1));
         boolean k = rank == Rank.KNIGHT;
+        if (rank == Rank.ARCHER) {   // war spec 08: HP 50, armour 4, a vanilla bow
+            base(Attributes.MAX_HEALTH, 50);
+            base(Attributes.ARMOR, 4);
+            base(Attributes.ATTACK_DAMAGE, 3);
+            base(Attributes.MOVEMENT_SPEED, 0.3);
+            base(Attributes.KNOCKBACK_RESISTANCE, 0.3);
+            setHealth(getMaxHealth());
+            setItemSlot(EquipmentSlot.MAINHAND, new ItemStack(Items.BOW));
+            return;
+        }
         base(Attributes.MAX_HEALTH, k ? 160 : 80);
         base(Attributes.ARMOR, k ? 15 : 8);
         base(Attributes.ATTACK_DAMAGE, k ? 18 : 12);
@@ -132,6 +142,7 @@ public class VillageDefender extends PathfinderMob implements Side.Sided {
 
     public Rank rank() { return Rank.values()[Mth.clamp(entityData.get(DATA_RANK), 0, Rank.values().length - 1)]; }
     public boolean knight() { return rank() == Rank.KNIGHT; }
+    public boolean archer() { return rank() == Rank.ARCHER; }
     public int face() { return entityData.get(DATA_FACE); }
     public BlockPos post() { return post; }
     public void setPost(BlockPos p) { post = p; }
@@ -254,6 +265,7 @@ public class VillageDefender extends PathfinderMob implements Side.Sided {
     private void think(ServerLevel level) {
         long now = level.getGameTime();
         if (post == null) post = blockPosition();
+        if (archer()) { archerThink(level, now); return; }
         LivingEntity cur = getTarget();
         boolean war = War.active();
         // drop a target that is gone, unfair, or (in peace) on the other side and not one who just hit me
@@ -321,6 +333,131 @@ public class VillageDefender extends PathfinderMob implements Side.Sided {
                 nav.moveTo(post.getX() + 0.5 + Math.cos(a) * d, post.getY(), post.getZ() + 0.5 + Math.sin(a) * d, 0.6);
             }
         }
+    }
+
+    // ------------------------------------------------------------------ the archer (war spec 08)
+    public static final double ARCHER_RANGE = 90, ARROW_SPEED = 3.2;
+    public static final float ARROW_DAMAGE = 7f;
+    public static final int ARROW_EVERY = 20;
+    private LivingEntity shootAt;
+    private long nextArrow;
+    /** Self-test: arrows loosed (this archer and all of them), and what the last one was aimed at. */
+    public int arrows;
+    public static int totalArrows;
+    public static Entity lastArrowTarget;
+
+    /**
+     * Any military unit within 90 blocks it can see, the nearest first: soldiers, the player, machines, helicopters,
+     * paratroopers under their canopies (a unit riding a machine: the machine). One vanilla arrow every 20 ticks, aimed
+     * ahead of the target and up for the drop, set so the hit does 7. In peace: monsters near its post, and whoever hit it.
+     */
+    private void archerThink(ServerLevel level, long now) {
+        if (shootAt != null && (!shootAt.isAlive() || shootAt.isRemoved() || distanceToSqr(shootAt) > ARCHER_RANGE * ARCHER_RANGE || !fair(shootAt))) shootAt = null;
+        if ((now + getId()) % 10 == 0) shootAt = archerSearch(level, now);
+        var nav = getNavigation();
+        if (shootAt == null) {
+            setAggressive(false);
+            if (War.active() && War.cityGate() == null && distanceToSqr(post.getX() + 0.5, post.getY(), post.getZ() + 0.5) > 64 && (now + getId()) % 40 == 0)
+                nav.moveTo(post.getX() + 0.5, post.getY(), post.getZ() + 0.5, 1.0);
+            else if (!War.active() && (now + getId()) % 40 == 0 && Math.sqrt(post.distToCenterSqr(position())) > POST_RADIUS)
+                nav.moveTo(post.getX() + 0.5, post.getY(), post.getZ() + 0.5, 0.8);
+            return;
+        }
+        setAggressive(true);
+        nav.stop();
+        getLookControl().setLookAt(shootAt, 30f, 30f);
+        Vec3 d = shootAt.position().subtract(position());
+        float yaw = (float) (Mth.atan2(d.z, d.x) * Mth.RAD_TO_DEG) - 90f;
+        setYRot(yaw); setYBodyRot(yaw); setYHeadRot(yaw);
+        if (now >= nextArrow) { loose(level, shootAt); nextArrow = now + ARROW_EVERY; }
+    }
+
+    private LivingEntity archerSearch(ServerLevel level, long now) {
+        java.util.List<LivingEntity> found = new ArrayList<>();
+        boolean war = War.active();
+        for (LivingEntity e : level.getEntitiesOfClass(LivingEntity.class, getBoundingBox().inflate(ARCHER_RANGE, ARCHER_RANGE * 0.8, ARCHER_RANGE), x -> x.isAlive() && !x.isSpectator())) {
+            LivingEntity t = e;
+            if (war && Side.of(e) == Side.Team.MILITARY && fair(e)) {
+                if (e.getVehicle() != null && !(e.getVehicle() instanceof Parachute)) {
+                    if (e.getRootVehicle() instanceof LivingEntity v && Side.of(v) == Side.Team.MILITARY) t = v; else continue;
+                }
+            } else if (!(e instanceof net.minecraft.world.entity.monster.Enemy && Side.of(e) == Side.Team.NONE && e.distanceToSqr(post.getX(), post.getY(), post.getZ()) < MONSTERS * MONSTERS * 4)
+                    && !(hitBy(e, now) && fair(e))) continue;
+            if (distanceToSqr(t) <= ARCHER_RANGE * ARCHER_RANGE && !found.contains(t)) found.add(t);
+        }
+        found.sort(java.util.Comparator.comparingDouble(this::distanceToSqr));
+        int rays = 0;
+        for (LivingEntity e : found) {
+            if (rays++ >= 3) break;
+            if (archerSees(e)) return e;
+        }
+        return null;
+    }
+
+    private boolean archerSees(Entity e) {
+        Vec3 from = getEyePosition();
+        Vec3 to = e.getBoundingBox().getCenter();
+        return level().clip(new net.minecraft.world.level.ClipContext(from, to, net.minecraft.world.level.ClipContext.Block.COLLIDER,
+                net.minecraft.world.level.ClipContext.Fluid.NONE, this)).getType() == net.minecraft.world.phys.HitResult.Type.MISS;
+    }
+
+    /** One arrow at the target: lead for its motion, the angle found by flying the arrow (drag 0.99, gravity 0.05). */
+    private void loose(ServerLevel level, LivingEntity t) {
+        ItemStack bow = getMainHandItem().isEmpty() ? new ItemStack(Items.BOW) : getMainHandItem();
+        net.minecraft.world.entity.projectile.arrow.Arrow a = new net.minecraft.world.entity.projectile.arrow.Arrow(level, this, new ItemStack(Items.ARROW), bow);
+        a.pickup = net.minecraft.world.entity.projectile.arrow.AbstractArrow.Pickup.DISALLOWED;
+        Vec3 from = a.position();
+        Vec3 c = t.getBoundingBox().getCenter();
+        Vec3 vel = t.getDeltaMovement();
+        if (t instanceof Helicopter || t instanceof FighterJet || t.getVehicle() instanceof Parachute) vel = t.getVehicle() instanceof Parachute pc ? pc.getDeltaMovement() : vel;
+        double[] sol = null;
+        Vec3 aim = c;
+        for (int i = 0; i < 3; i++) {
+            sol = arrowSolve(from, aim);
+            aim = c.add(vel.multiply(1, 0.5, 1).scale(sol[1]));
+        }
+        sol = arrowSolve(from, aim);
+        double h = Math.hypot(aim.x - from.x, aim.z - from.z);
+        double ang = sol[0];
+        Vec3 dir = new Vec3((aim.x - from.x) / Math.max(1e-6, h) * Math.cos(ang), Math.sin(ang), (aim.z - from.z) / Math.max(1e-6, h) * Math.cos(ang));
+        a.shoot(dir.x, dir.y, dir.z, (float) ARROW_SPEED, 1.0f);
+        // the hit does ceil(speed x base damage): set the base so the arrow arriving at its impact speed does 7
+        a.setBaseDamage((ARROW_DAMAGE - 0.01) / Math.max(0.5, sol[2]));
+        level.addFreshEntity(a);
+        arrows++; totalArrows++;
+        lastArrowTarget = t;
+        level.playSound(null, getX(), getY(), getZ(), SoundEvents.SKELETON_SHOOT, SoundSource.HOSTILE, 1.0f, 0.9f + getRandom().nextFloat() * 0.2f);
+    }
+
+    /** {angle (radians up), ticks to reach the target's distance, speed there} for an arrow from p0 that passes p1. */
+    static double[] arrowSolve(Vec3 p0, Vec3 p1) {
+        double h = Math.hypot(p1.x - p0.x, p1.z - p0.z), dy = p1.y - p0.y;
+        double lo = Math.toRadians(-40), hi = Math.toRadians(45);
+        double[] best = arrowFly(hi, h);
+        for (int i = 0; i < 24; i++) {
+            double m = (lo + hi) / 2;
+            double[] r = arrowFly(m, h);
+            if (Double.isNaN(r[0]) || r[0] < dy) lo = m; else hi = m;
+            best = r;
+        }
+        double ang = (lo + hi) / 2;
+        double[] r = arrowFly(ang, h);
+        return new double[]{ang, Double.isNaN(r[1]) ? best[1] : r[1], Double.isNaN(r[2]) ? ARROW_SPEED : r[2]};
+    }
+
+    /** {height when it has gone h sideways (NaN if never), ticks, speed}: move, then drag 0.99, then gravity 0.05. */
+    static double[] arrowFly(double ang, double h) {
+        double vx = ARROW_SPEED * Math.cos(ang), vy = ARROW_SPEED * Math.sin(ang), x = 0, y = 0;
+        for (int n = 1; n < 200; n++) {
+            double nx = x + vx, ny = y + vy;
+            if (nx >= h) {
+                double f = (h - x) / Math.max(1e-6, vx);
+                return new double[]{y + vy * f, n - 1 + f, Math.sqrt(vx * vx + vy * vy)};
+            }
+            x = nx; y = ny;
+            vx *= 0.99; vy *= 0.99; vy -= 0.05;
+        }
+        return new double[]{Double.NaN, Double.NaN, Double.NaN};
     }
 
     private boolean hitBy(LivingEntity e, long now) {

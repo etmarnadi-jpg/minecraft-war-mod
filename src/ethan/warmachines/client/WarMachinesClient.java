@@ -72,6 +72,20 @@ public class WarMachinesClient implements ClientModInitializer {
         EntityRendererRegistry.register(ModEntities.VILLAGE_CANNON, SiegeRenderer::new);
         EntityRendererRegistry.register(ModEntities.VILLAGE_CATAPULT, SiegeRenderer::new);
         DefenderRenderer.warmUp();
+        // war spec 08: the Humvees, the troop truck, the howitzer, the ballista, the trebuchet, the cleric; the militia's HUD line
+        EntityRendererRegistry.register(ModEntities.HUMVEE_GUN, TransportRenderer::new);
+        EntityRendererRegistry.register(ModEntities.HUMVEE_TROOP, TransportRenderer::new);
+        EntityRendererRegistry.register(ModEntities.TROOP_TRUCK, TransportRenderer::new);
+        EntityRendererRegistry.register(ModEntities.HOWITZER, EngineRenderer::new);
+        EntityRendererRegistry.register(ModEntities.VILLAGE_BALLISTA, EngineRenderer::new);
+        EntityRendererRegistry.register(ModEntities.VILLAGE_TREBUCHET, EngineRenderer::new);
+        EntityRendererRegistry.register(ModEntities.VILLAGE_CLERIC, ClericRenderer::new);
+        TransportRenderer.warmUp();
+        ClientPlayNetworking.registerGlobalReceiver(ethan.warmachines.MilitiaPayload.TYPE, (payload, context) -> militiaWave = payload.wave());
+        net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents.DISCONNECT.register((h, mc) -> militiaWave = 0);
+        net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry.attachElementAfter(
+                net.fabricmc.fabric.api.client.rendering.v1.hud.VanillaHudElements.HOTBAR,
+                Identifier.fromNamespaceAndPath("warmachines", "militia"), WarMachinesClient::drawMilitia);
         // the pilot helmet's visor, oxygen mask and hose in 3D on every person (players, zombies, later the AI pilots)
         net.fabricmc.fabric.api.client.rendering.v1.LivingEntityRenderLayerRegistrationCallback.EVENT.register((type, renderer, helper, ctx) -> {
             if (renderer.getModel() instanceof net.minecraft.client.model.HumanoidModel<?>) registerGear(renderer, helper);
@@ -90,6 +104,23 @@ public class WarMachinesClient implements ClientModInitializer {
                 Identifier.fromNamespaceAndPath("warmachines", "ammo"), WarMachinesClient::drawAmmo);
     }
 
+    /** War spec 08: the city militia's wave under way (0 = none), and the HUD line last drawn (self-test). */
+    public static volatile int militiaWave;
+    public static volatile String militiaHudText = "";
+
+    /** "City militia: wave N" at the top centre while a war has a militia wave under way. */
+    private static void drawMilitia(net.minecraft.client.gui.GuiGraphicsExtractor g, net.minecraft.client.DeltaTracker delta) {
+        Minecraft mc = Minecraft.getInstance();
+        int w = militiaWave;
+        if (mc.player == null || w <= 0) { militiaHudText = ""; return; }
+        String text = "City militia: wave " + w;
+        var font = mc.font;
+        int x = (g.guiWidth() - font.width(text)) / 2, y = 22;
+        g.fill(x - 4, y - 3, x + font.width(text) + 4, y + font.lineHeight + 1, 0x80000000);
+        g.text(font, text, x, y, 0xFFFFD060, true);
+        militiaHudText = text;
+    }
+
     /** "AK 23/30" bottom right, just above the hotbar line; orange RELOADING while reloading, red when empty. */
     private static void drawAmmo(net.minecraft.client.gui.GuiGraphicsExtractor g, net.minecraft.client.DeltaTracker delta) {
         Minecraft mc = Minecraft.getInstance();
@@ -100,7 +131,7 @@ public class WarMachinesClient implements ClientModInitializer {
         if (hg != null) {
             // at a helicopter's door gun (or the Captain's ramp gun): its belt, whatever is in the hand
             if (!a.item().equals("warmachines:machine_gun")) return;
-            name = hg.isRampSeat(hg.seatOf(mc.player)) ? "Captain's gun" : "Door gun";
+            name = hg.gunName(mc.player);
         } else {
             // only while that gun is really in the hand (the server's note can be a tick behind)
             var heldId = net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(mc.player.getMainHandItem().getItem());
@@ -122,8 +153,8 @@ public class WarMachinesClient implements ClientModInitializer {
     }
 
     /** The helicopter whose gun this player is at (a door gun or the Captain's ramp gun), or null. */
-    public static ethan.warmachines.entity.Helicopter heliGunSeat(Minecraft mc) {
-        return mc != null && mc.player != null && mc.player.getVehicle() instanceof ethan.warmachines.entity.Helicopter h
+    public static ethan.warmachines.entity.GunMount heliGunSeat(Minecraft mc) {
+        return mc != null && mc.player != null && mc.player.getVehicle() instanceof ethan.warmachines.entity.GunMount h
                 && h.isGunSeat(mc.player) ? h : null;
     }
 

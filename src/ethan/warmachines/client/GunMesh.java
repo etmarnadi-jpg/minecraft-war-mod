@@ -31,10 +31,83 @@ public final class GunMesh {
     public static final float MG_AXIS_Y = -0.19f, MG_FRONT_HANDLE_Z = -0.165f, MG_MUZZLE_Z = -0.95f, MG_BARREL_R = 0.05f;
     public static final float PISTOL_MUZZLE_Z = -0.16f;
 
-    public static final JetMesh.Part AK = ak(), MG_BODY = mgBody(), MG_BARRELS = mgBarrels(), PISTOL = pistol(), FLASH = flash();
+    /** The sniper rifle (war spec 08): its muzzle and bore height, the front of its fore-end, the drawn scale. */
+    public static final float SNIPER_MUZZLE_Z = -1.0f, SNIPER_BORE_Y = 0.04f, SNIPER_FORE_Z = -0.36f, SNIPER_SCALE = 0.85f;
+    /** The spade grips on the Humvee's mounted machine gun: the two grips' centres (gun space, +-x). */
+    public static final float SPADE_X = 0.14f, SPADE_Y = MG_AXIS_Y - 0.03f, SPADE_Z = 0.40f;
+
+    public static final JetMesh.Part AK = ak(), MG_BODY = mgBody(), MG_BARRELS = mgBarrels(), PISTOL = pistol(), FLASH = flash(),
+            SNIPER = sniper(), MG_SPADES = mgSpades();
 
     public static int triangles() {
-        return AK.triangles() + MG_BODY.triangles() + MG_BARRELS.triangles() + PISTOL.triangles();
+        return AK.triangles() + MG_BODY.triangles() + MG_BARRELS.triangles() + PISTOL.triangles() + SNIPER.triangles() + MG_SPADES.triangles();
+    }
+
+    // ------------------------------------------------------------------ sniper rifle (war spec 08)
+    /**
+     * A bolt-action sniper rifle: the long olive stock with its thumbhole grip, raised cheek piece and the butt pad, the
+     * action with the bolt handle on the right, a long scope on two rings with its turrets and lens caps, the heavy
+     * free-floating barrel with a muzzle brake, the folding bipod under the fore-end. Origin at the grip's top, as the AK.
+     */
+    static JetMesh.Part sniper() {
+        JetMesh.B b = new JetMesh.B(false);
+        // the stock: butt, the comb with the cheek piece, the grip, the fore-end
+        loftCapped(b, new float[][][]{rect(0.028f, -0.02f, 0.06f, 0.08f), rect(0.03f, -0.06f, 0.075f, 0.25f), rect(0.033f, -0.1f, 0.075f, 0.44f)}, Kit.SNIPER);
+        b.box(v(-0.036f, -0.105f, 0.44f), v(0.036f, 0.08f, 0.47f), patch(Kit.GRIP));                    // the recoil pad
+        b.box(v(-0.024f, 0.075f, 0.22f), v(0.024f, 0.098f, 0.40f), patch(Kit.SNIPER));                  // the cheek piece
+        loftCapped(b, new float[][][]{
+                {v(-0.02f, 0f, 0.03f), v(0.02f, 0f, 0.03f), v(0.02f, 0f, 0.08f), v(-0.02f, 0f, 0.08f)},
+                {v(-0.021f, -0.12f, 0.07f), v(0.021f, -0.12f, 0.07f), v(0.021f, -0.12f, 0.12f), v(-0.021f, -0.12f, 0.12f)}}, Kit.SNIPER);
+        loftCapped(b, new float[][][]{rect(0.03f, -0.03f, 0.03f, 0.08f), rect(0.03f, -0.035f, 0.03f, -0.20f), rect(0.026f, -0.03f, 0.028f, SNIPER_FORE_Z)}, Kit.SNIPER);
+        // the action, the bolt handle, the magazine, the trigger guard
+        b.tube(v(0, 0.045f, 0.09f), v(0, 0.045f, -0.18f), 0.026f, 0.026f, 10, patch(Kit.GUNMETAL), true, true);
+        b.tube(v(0.02f, 0.05f, 0.04f), v(0.08f, 0.02f, 0.06f), 0.008f, 0.008f, 6, patch(Kit.GUNMETAL), false, false);
+        b.ellipsoid(v(0.085f, 0.018f, 0.062f), 0.016f, 0.016f, 0.016f, -90, 90, 0, 360, 4, 8, patch(Kit.GUNMETAL));
+        b.box(v(-0.022f, -0.09f, -0.12f), v(0.022f, -0.03f, -0.04f), patch(Kit.MAG));
+        b.box(v(-0.007f, -0.05f, -0.03f), v(0.007f, -0.04f, 0.04f), patch(Kit.STEEL));
+        // the barrel (heavy, tapering) and its muzzle brake
+        b.tube(v(0, SNIPER_BORE_Y, -0.18f), v(0, SNIPER_BORE_Y, SNIPER_MUZZLE_Z + 0.07f), 0.019f, 0.015f, 10, patch(Kit.GUNMETAL), false, false);
+        b.tube(v(0, SNIPER_BORE_Y, SNIPER_MUZZLE_Z + 0.07f), v(0, SNIPER_BORE_Y, SNIPER_MUZZLE_Z), 0.022f, 0.022f, 10, patch(Kit.PARK), true, true);
+        b.box(v(-0.024f, SNIPER_BORE_Y - 0.006f, SNIPER_MUZZLE_Z + 0.02f), v(0.024f, SNIPER_BORE_Y + 0.006f, SNIPER_MUZZLE_Z + 0.05f), patch(Kit.GUNMETAL));
+        // the scope: the tube, the bell at each end, two rings, the elevation and windage turrets, the lenses
+        float sy = 0.13f;
+        b.tube(v(0, sy, 0.13f), v(0, sy, -0.24f), 0.022f, 0.022f, 12, patch(Kit.SCOPE), false, false);
+        b.tube(v(0, sy, 0.13f), v(0, sy, 0.19f), 0.022f, 0.03f, 12, patch(Kit.SCOPE), false, true);
+        b.tube(v(0, sy, -0.24f), v(0, sy, -0.33f), 0.025f, 0.038f, 12, patch(Kit.SCOPE), false, true);
+        b.tube(v(0, sy, 0.192f), v(0, sy, 0.195f), 0.026f, 0.026f, 12, patch(Kit.SCOPE_LENS), false, true);
+        b.tube(v(0, sy, -0.332f), v(0, sy, -0.335f), 0.034f, 0.034f, 12, patch(Kit.SCOPE_LENS), false, true);
+        for (float z : new float[]{0.04f, -0.15f}) {
+            b.box(v(-0.03f, 0.065f, z - 0.015f), v(0.03f, sy - 0.01f, z + 0.015f), patch(Kit.GUNMETAL));
+            b.tube(v(0, sy, z - 0.016f), v(0, sy, z + 0.016f), 0.028f, 0.028f, 12, patch(Kit.GUNMETAL), true, true);
+        }
+        b.tube(v(0, sy + 0.02f, -0.05f), v(0, sy + 0.045f, -0.05f), 0.016f, 0.016f, 10, patch(Kit.SCOPE), false, true);
+        b.tube(v(0.02f, sy, -0.05f), v(0.045f, sy, -0.05f), 0.016f, 0.016f, 10, patch(Kit.SCOPE), false, true);
+        // the bipod, legs folded forward under the fore-end
+        for (int sx = -1; sx <= 1; sx += 2)
+            b.tube(v(sx * 0.02f, -0.04f, SNIPER_FORE_Z + 0.03f), v(sx * 0.03f, -0.055f, SNIPER_FORE_Z - 0.20f), 0.008f, 0.007f, 6, patch(Kit.PARK), true, true);
+        b.box(v(-0.03f, -0.05f, SNIPER_FORE_Z + 0.01f), v(0.03f, -0.03f, SNIPER_FORE_Z + 0.05f), patch(Kit.PARK));
+        return b.done();
+    }
+
+    // ------------------------------------------------------------------ the mounted gun's spade grips (war spec 08)
+    /** Behind the machine gun's motor: the back plate, two spade grips (one each side) on arms, the butterfly trigger. */
+    static JetMesh.Part mgSpades() {
+        JetMesh.B b = new JetMesh.B(false);
+        float ay = MG_AXIS_Y;
+        b.box(v(-0.17f, ay - 0.07f, 0.29f), v(0.17f, ay + 0.07f, 0.33f), patch(Kit.GUNMETAL));
+        for (int sx = -1; sx <= 1; sx += 2) {
+            float x = sx * SPADE_X;
+            b.tube(v(x, ay, 0.31f), v(x, ay - 0.03f, SPADE_Z - 0.01f), 0.016f, 0.016f, 8, patch(Kit.STEEL), false, false);
+            b.tube(v(x, SPADE_Y - 0.09f, SPADE_Z), v(x, SPADE_Y + 0.09f, SPADE_Z), 0.028f, 0.028f, 10, patch(Kit.GRIP), true, true);
+            b.tube(v(x, SPADE_Y + 0.09f, SPADE_Z), v(x, SPADE_Y + 0.09f, 0.31f), 0.012f, 0.012f, 6, patch(Kit.STEEL), false, false);
+            b.tube(v(x, SPADE_Y - 0.09f, SPADE_Z), v(x, SPADE_Y - 0.09f, 0.31f), 0.012f, 0.012f, 6, patch(Kit.STEEL), false, false);
+        }
+        // the butterfly trigger between the grips
+        b.box(v(-0.06f, SPADE_Y - 0.01f, 0.33f), v(0.06f, SPADE_Y + 0.03f, 0.36f), patch(Kit.STEEL));
+        // the ring sight on top of the receiver
+        b.tube(v(0, -0.05f, -0.06f), v(0, 0.06f, -0.06f), 0.008f, 0.008f, 6, patch(Kit.STEEL), false, false);
+        b.tube(v(0, 0.08f, -0.064f), v(0, 0.08f, -0.056f), 0.04f, 0.04f, 14, patch(Kit.STEEL), true, true);
+        return b.done();
     }
 
     private static float[] v(float x, float y, float z) { return new float[]{x, y, z}; }

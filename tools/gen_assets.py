@@ -599,6 +599,9 @@ gen_city.generate(A)
 # ---------- the helicopters (war phase 7): their paint and the item icon ----------
 import gen_heli
 gen_heli.generate(A)
+# ---------- war phase 8: the Humvees, truck, howitzer, the medic/sniper/engineer gear, archers and clerics ----------
+import gen_more
+gen_more.generate(A)
 
 # ---------- names ----------
 _lang = {
@@ -615,6 +618,7 @@ _lang = {
 _lang.update(gen_soldiers.LANG)
 _lang.update(gen_city.LANG)
 _lang.update(gen_heli.LANG)
+_lang.update(gen_more.LANG)
 json.dump(_lang, open(os.path.join(A, "lang/en_us.json"), "w"), indent=1)
 
 # ---------- recipes (shapeless) ----------
@@ -636,6 +640,12 @@ recipe("big_tank", ["warmachines:tank"] * 4 + ["minecraft:iron_block"] * 3 + ["m
 recipe("car", [I] * 5 + ["minecraft:redstone_block", "minecraft:black_wool", "minecraft:black_wool", "minecraft:glass_pane"], "car")
 recipe("fighter_jet", ["minecraft:iron_block"] * 4 + ["minecraft:glass_pane", "minecraft:redstone_block", "minecraft:blaze_rod", "minecraft:blaze_rod", "minecraft:firework_rocket"], "fighter_jet")
 recipe("helicopter", ["minecraft:iron_block"] * 4 + ["minecraft:glass_pane", "minecraft:redstone_block", "minecraft:blaze_rod", "minecraft:phantom_membrane", "minecraft:phantom_membrane"], "helicopter")
+# war phase 8 (SPEC-08)
+recipe("sniper_rifle", [I, I, I, I, "minecraft:spyglass", "minecraft:stick", G, G], "sniper_rifle")
+recipe("humvee_gun", ["warmachines:car", "minecraft:iron_block", "minecraft:iron_block", "warmachines:machine_gun", "minecraft:black_wool", "minecraft:black_wool", "minecraft:glass_pane"], "humvee_gun")
+recipe("humvee_troop", ["warmachines:car", "minecraft:iron_block", "minecraft:iron_block", "minecraft:white_wool", "minecraft:white_wool", "minecraft:black_wool", "minecraft:black_wool", "minecraft:glass_pane"], "humvee_troop")
+recipe("troop_truck", ["minecraft:iron_block"] * 3 + ["minecraft:redstone_block", "minecraft:green_wool", "minecraft:green_wool", "minecraft:black_wool", "minecraft:black_wool", "minecraft:glass_pane"], "troop_truck")
+recipe("howitzer", ["minecraft:iron_block"] * 4 + ["minecraft:tnt", "minecraft:tnt", "minecraft:black_wool", "minecraft:black_wool", "minecraft:redstone"], "howitzer")
 recipe("mask_of_doom", ["minecraft:nether_star", "minecraft:obsidian", "minecraft:obsidian", "minecraft:emerald_block", "minecraft:wither_skeleton_skull"], "mask_of_doom")
 
 # ---------- doom armour on the player: the vanilla iron armour layers recoloured black-purple with green glow ----------

@@ -25,7 +25,7 @@ import java.util.List;
 public final class Projectiles {
     private Projectiles() {}
 
-    public enum Kind { ROCKET, DOOM_BALL, DOOM_GIANT, MISSILE, BOMB, CANNONBALL, BOULDER }
+    public enum Kind { ROCKET, DOOM_BALL, DOOM_GIANT, MISSILE, BOMB, CANNONBALL, BOULDER, ARTY_SHELL, BOLT }
 
     private static final class P {
         ServerLevel level; LivingEntity owner; Vec3 pos, vel; Kind kind; int life, age;
@@ -34,6 +34,8 @@ public final class Projectiles {
         Vec3 point;            // jet missile without a lock: the crosshair point it steers to
         Entity visual;         // jet missile and bomb: the model the players see (moved here every tick)
         float splash;          // boulder: damage to everyone (not on the shooter's side) within SPLASH_RADIUS of where it lands
+        boolean trebuchet;     // a trebuchet's boulder (counted apart)
+        double grav = -1;      // its own gravity (the trebuchet's long throw), or -1 for the kind's
     }
 
     // ---- the city's old guns (war spec 06): cannonballs and catapult boulders, fired by a cannon or catapult (a Mob) ----
@@ -62,7 +64,81 @@ public final class Projectiles {
 
     /** Gravity of a kind (blocks a tick per tick), applied before the move. */
     public static double gravity(Kind k) {
-        return switch (k) { case BOMB -> BOMB_GRAVITY; case CANNONBALL -> CANNONBALL_GRAVITY; case BOULDER -> BOULDER_GRAVITY; default -> 0.0; };
+        return switch (k) { case BOMB -> BOMB_GRAVITY; case CANNONBALL -> CANNONBALL_GRAVITY; case BOULDER -> BOULDER_GRAVITY;
+            case ARTY_SHELL -> SHELL_GRAVITY; case BOLT -> BOLT_GRAVITY; default -> 0.0; };
+    }
+
+    // ---- war phase 8: the howitzer's shell, the ballista's bolt, the trebuchet's boulder ----
+    /** Howitzer shell: leaves the barrel at 4 blocks a tick on a high arc (gravity 0.036: 440 blocks at most), direct 30, one
+     *  blast of 5 with vanilla block resistance (walls dent, they do not fall). */
+    public static final double SHELL_SPEED = 4.0, SHELL_GRAVITY = 0.036, BOLT_SPEED = 5.0, BOLT_GRAVITY = 0.006, TREBUCHET_SPEED = 3.2, TREBUCHET_GRAVITY = 0.036;
+    public static final float SHELL_DIRECT = 30f, SHELL_POWER = 5f, TREBUCHET_DIRECT = 45f, TREBUCHET_POWER = 7f;
+    /** The ballista bolt's direct hit (war spec 08): helicopters 45, jets 30, other machines 35 (tanks x0.5), anyone else 20. */
+    public static final float BOLT_HELI = 45f, BOLT_JET = 30f, BOLT_MACHINE = 35f, BOLT_OTHER = 20f;
+    /** True while a bolt applies its damage: the machine takes the bolt's own number (Machine). */
+    public static boolean BOLT_HIT;
+    /** Self-test: shells landed (and where), bolts that hit and what they hit, trebuchet boulders landed. */
+    public static int shellsLanded, boltHits, boltsLaunched, trebuchetLanded;
+    public static Vec3 lastShellAt;
+    public static Entity lastBoltVictim;
+    public static final List<Vec3> SHELL_LANDINGS = new ArrayList<>();
+
+    /** A howitzer shell from owner at from with velocity vel (the model rides along). */
+    public static void launchShell(LivingEntity owner, Vec3 from, Vec3 vel, Entity visual) {
+        P p = launch(owner, Kind.ARTY_SHELL, from, from.add(vel), SHELL_DIRECT, SHELL_POWER, 420);
+        p.vel = vel;
+        p.visual = visual;
+        place(p);
+    }
+
+    /** A ballista bolt. */
+    public static void launchBolt(LivingEntity owner, Vec3 from, Vec3 vel, Entity visual) {
+        P p = launch(owner, Kind.BOLT, from, from.add(vel), BOLT_MACHINE, 0f, 60);
+        p.vel = vel;
+        p.visual = visual;
+        boltsLaunched++;
+        place(p);
+    }
+
+    /** A trebuchet boulder: the BOULDER with the trebuchet's numbers (direct 45, blast 7, the boulder's splash). */
+    public static void launchTrebuchet(LivingEntity owner, Vec3 from, Vec3 vel, Entity visual) {
+        P p = launch(owner, Kind.BOULDER, from, from.add(vel), TREBUCHET_DIRECT, TREBUCHET_POWER, 400);
+        p.vel = vel;
+        p.visual = visual;
+        p.splash = BOULDER_SPLASH;
+        p.trebuchet = true;
+        p.grav = TREBUCHET_GRAVITY;
+        place(p);
+    }
+
+    /**
+     * The launch angle (degrees up, high arc between lo and hi) that lands a projectile of this speed and gravity (applied
+     * before each move, as in flight) dy blocks above the launch height at horizontal distance dist; NaN if out of reach.
+     */
+    public static double arcAngle(double speed, double g, double dist, double dy, double lo, double hi) {
+        double dLo = landAt(speed, g, Math.toRadians(lo), dy), dHi = landAt(speed, g, Math.toRadians(hi), dy);
+        if (dist > Math.max(dLo, dHi) || dist < Math.min(dLo, dHi)) return Double.NaN;
+        boolean falling = dLo > dHi;   // the high arc: farther at the lower angle
+        double a = lo, b = hi;
+        for (int i = 0; i < 26; i++) {
+            double m = (a + b) / 2;
+            boolean beyond = landAt(speed, g, Math.toRadians(m), dy) > dist;
+            if (beyond == falling) a = m; else b = m;
+        }
+        return (a + b) / 2;
+    }
+
+    /** Horizontal distance where the falling projectile passes height dy (stepped as in flight). */
+    static double landAt(double speed, double g, double ang, double dy) {
+        double vx = speed * Math.cos(ang), vy = speed * Math.sin(ang), x = 0, y = 0;
+        for (int n = 0; n < 1000; n++) {
+            vy -= g;
+            double ny = y + vy;
+            if (vy < 0 && ny <= dy) return x + vx * ((y - dy) / Math.max(1e-6, y - ny));
+            y = ny;
+            x += vx;
+        }
+        return x;
     }
 
     // ---- the jet's missiles and bomb (SPEC-03 "ADDED 12 Oct", SPEC-00 Jet row) ----
@@ -176,9 +252,9 @@ public final class Projectiles {
         p.pos = from;
         Vec3 dir = to.subtract(from);
         dir = dir.lengthSqr() < 1e-4 ? owner.getLookAngle() : dir.normalize();
-        double speed = switch (kind) { case ROCKET -> ROCKET_SPEED; case DOOM_BALL -> 3.0; case DOOM_GIANT -> 2.2; case MISSILE -> MISSILE_SPEED; case BOMB -> 1.0; case CANNONBALL -> CANNONBALL_SPEED; case BOULDER -> 2.2; };
+        double speed = switch (kind) { case ROCKET -> ROCKET_SPEED; case DOOM_BALL -> 3.0; case DOOM_GIANT -> 2.2; case MISSILE -> MISSILE_SPEED; case BOMB -> 1.0; case CANNONBALL -> CANNONBALL_SPEED; case BOULDER -> 2.2; case ARTY_SHELL -> SHELL_SPEED; case BOLT -> BOLT_SPEED; };
         p.vel = dir.scale(speed);
-        p.life = life > 0 ? life : switch (kind) { case ROCKET -> 75; case DOOM_BALL -> 220; case DOOM_GIANT -> 280; case MISSILE -> MISSILE_LIFE; case BOMB -> BOMB_LIFE; case CANNONBALL -> 160; case BOULDER -> 300; };
+        p.life = life > 0 ? life : switch (kind) { case ROCKET -> 75; case DOOM_BALL -> 220; case DOOM_GIANT -> 280; case MISSILE -> MISSILE_LIFE; case BOMB -> BOMB_LIFE; case CANNONBALL -> 160; case BOULDER -> 300; case ARTY_SHELL -> 420; case BOLT -> 60; };
         synchronized (LIST) { LIST.add(p); }
         launched++;
         return p;
@@ -203,7 +279,9 @@ public final class Projectiles {
         if (--p.life < 0) { expired++; return false; }
         p.age++;
         if (p.kind == Kind.MISSILE) guide(p);
-        if (p.kind == Kind.CANNONBALL || p.kind == Kind.BOULDER) p.vel = p.vel.add(0, -gravity(p.kind), 0);
+        if (p.kind == Kind.CANNONBALL || p.kind == Kind.BOULDER || p.kind == Kind.ARTY_SHELL || p.kind == Kind.BOLT) p.vel = p.vel.add(0, -(p.grav >= 0 ? p.grav : gravity(p.kind)), 0);
+        if (p.kind == Kind.ARTY_SHELL && p.age % 4 == 0 && p.vel.y < 0)   // the whistle on the way down
+            near(p.level, ParticleTypes.SMOKE, p.pos.x, p.pos.y, p.pos.z, 1, 0.02, 0.02, 0.02, 0.0);
         if (p.kind == Kind.BOMB) {
             p.vel = p.vel.add(0, -BOMB_GRAVITY, 0);
             if (p.age % 3 == 0)   // the whistle falls in pitch as it drops
@@ -211,7 +289,7 @@ public final class Projectiles {
                         (float) Math.max(0.5, 2.0 - p.age * 0.035));
         }
         double radius = p.kind == Kind.DOOM_GIANT ? 2.2 : p.kind == Kind.DOOM_BALL ? 0.7 : p.kind == Kind.BOULDER ? 0.6 : 0.5;
-        boolean sided = p.kind == Kind.CANNONBALL || p.kind == Kind.BOULDER;   // flies through its own side
+        boolean sided = p.kind == Kind.CANNONBALL || p.kind == Kind.BOULDER || p.kind == Kind.ARTY_SHELL || p.kind == Kind.BOLT;   // flies through its own side
         int sub = (int) Math.ceil(p.vel.length() / 1.2);
         Vec3 stepV = p.vel.scale(1.0 / sub);
         for (int i = 0; i < sub; i++) {
@@ -300,6 +378,14 @@ public final class Projectiles {
                 near(l, ParticleTypes.FLAME, at.x, at.y, at.z, 2, 0.2, 0.2, 0.2, 0.01);
                 if (p.age % 2 == 0) near(l, ParticleTypes.LARGE_SMOKE, at.x, at.y, at.z, 1, 0.15, 0.15, 0.15, 0.0);
             }
+            case ARTY_SHELL -> {   // a faint grey trail
+                if (p.age % 2 == 0) near(l, ParticleTypes.SMOKE, at.x, at.y, at.z, 1, 0.04, 0.04, 0.04, 0.0);
+            }
+            case BOLT -> {         // the bolt's white streak
+                Vec3 back = p.vel.normalize().scale(-1.2);
+                near(l, ParticleTypes.CLOUD, at.x + back.x, at.y + back.y, at.z + back.z, 1, 0.02, 0.02, 0.02, 0.0);
+                near(l, ParticleTypes.CRIT, at.x, at.y, at.z, 2, 0.05, 0.05, 0.05, 0.0);
+            }
         }
     }
 
@@ -309,9 +395,16 @@ public final class Projectiles {
         farthestTravel = Math.max(farthestTravel, p.owner.position().distanceTo(at));
         ServerLevel l = p.level;
         float direct = p.direct;
-        if (victim != null && (victim instanceof LivingEntity || victim.isAttackable())) {
+        if (p.kind == Kind.BOLT && victim != null && (victim instanceof LivingEntity || victim.isAttackable())) {
             if (victim instanceof LivingEntity le) le.damageCooldownTime = 0;
-            if (p.kind == Kind.ROCKET || p.kind == Kind.MISSILE || p.kind == Kind.BOMB || p.kind == Kind.CANNONBALL || p.kind == Kind.BOULDER) {
+            float d = victim instanceof ethan.warmachines.entity.Helicopter ? BOLT_HELI : victim instanceof ethan.warmachines.entity.FighterJet ? BOLT_JET
+                    : victim instanceof ethan.warmachines.entity.Machine ? BOLT_MACHINE : BOLT_OTHER;
+            BOLT_HIT = true;
+            try { if (victim.hurtServer(l, l.damageSources().mobAttack(p.owner), d)) { boltHits++; lastBoltVictim = victim; } }
+            finally { BOLT_HIT = false; }
+        } else if (victim != null && (victim instanceof LivingEntity || victim.isAttackable())) {
+            if (victim instanceof LivingEntity le) le.damageCooldownTime = 0;
+            if (p.kind == Kind.ARTY_SHELL || p.kind == Kind.ROCKET || p.kind == Kind.MISSILE || p.kind == Kind.BOMB || p.kind == Kind.CANNONBALL || p.kind == Kind.BOULDER) {
                 // a rocket is a warhead, not a bullet: its direct hit counts as an explosion (tanks take x0.5)
                 victim.hurtServer(l, l.damageSources().explosion(p.owner, p.owner), direct);
             } else {
@@ -355,7 +448,21 @@ public final class Projectiles {
                 Shooting.blast(l, p.owner, at, p.power, false);
                 near(l, ParticleTypes.LARGE_SMOKE, at.x, at.y + 0.5, at.z, 14, 0.7, 0.6, 0.7, 0.02);
             }
+            case ARTY_SHELL -> {
+                shellsLanded++;
+                lastShellAt = at;
+                synchronized (SHELL_LANDINGS) { SHELL_LANDINGS.add(at); if (SHELL_LANDINGS.size() > 64) SHELL_LANDINGS.remove(0); }
+                Shooting.blast(l, p.owner, at, p.power, false);
+                near(l, ParticleTypes.EXPLOSION_EMITTER, at.x, at.y + 0.5, at.z, 1, 0.3, 0.3, 0.3, 0.0);
+                near(l, ParticleTypes.LARGE_SMOKE, at.x, at.y + 1, at.z, 30, 1.6, 1.2, 1.6, 0.04);
+                near(l, ParticleTypes.CAMPFIRE_COSY_SMOKE, at.x, at.y + 1, at.z, 8, 1.2, 0.8, 1.2, 0.02);
+            }
+            case BOLT -> {   // splinters and a thud, no blast
+                var wood = new net.minecraft.core.particles.BlockParticleOption(ParticleTypes.BLOCK, net.minecraft.world.level.block.Blocks.SPRUCE_PLANKS.defaultBlockState());
+                near(l, wood, at.x, at.y, at.z, 10, 0.2, 0.2, 0.2, 0.1);
+            }
             case BOULDER -> {
+                if (p.trebuchet) trebuchetLanded++;
                 bouldersLanded++;
                 lastBoulderAt = at;
                 lastBoulderTick = l.getGameTime();
@@ -391,7 +498,8 @@ public final class Projectiles {
                 if (p.owner instanceof ServerPlayer sp) Shockwaves.start(sp, l, at, 30);
             }
         }
-        l.playSound(null, at.x, at.y, at.z, SoundEvents.GENERIC_EXPLODE.value(), SoundSource.PLAYERS, 4f, p.kind == Kind.ROCKET ? 0.8f : 0.55f);
+        if (p.kind == Kind.BOLT) l.playSound(null, at.x, at.y, at.z, SoundEvents.ARROW_HIT, SoundSource.HOSTILE, 2f, 0.5f);
+        else l.playSound(null, at.x, at.y, at.z, SoundEvents.GENERIC_EXPLODE.value(), SoundSource.PLAYERS, 4f, p.kind == Kind.ROCKET ? 0.8f : 0.55f);
     }
 
     /** Particles only for players within 128 blocks of the point (SPEC-12: nothing sent further). */

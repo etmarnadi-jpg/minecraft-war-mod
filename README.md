@@ -52,10 +52,10 @@ Needs Fabric API (installed in mods/). Items are in the Combat creative tab.
 ## WAR phase 1, 12 Oct 2026: balanced guns, magazines, reload, ammo on screen, no rocket launcher
 (Numbers come from `war/SPEC-00-MASTER.md`; this replaces the older gun numbers above.)
 - **Infinite spare ammo, reload needed.** Every gun has a magazine. Hold R (use key) to fire. When the magazine runs empty the gun reloads by itself, even while you keep holding R, and starts firing again on its own when the reload ends. **V** reloads a part-empty magazine (key "Reload gun", category "War Machines" in Controls). Switching to another item cancels the reload. Joining and respawning fill every magazine.
-- Ammo on screen, bottom right above the hotbar line: "AK 23/30"; orange "RELOADING" while reloading; red when empty.
-- Pistol: damage 6 (3 hearts), 6 ticks between shots, magazine 12, reload 30 ticks (1.5 s), no spread, breaks exactly the one block it hits, range 200.
-- AK: damage 5, 3 ticks, magazine 30, reload 45 ticks, spread 1.2 degrees, breaks nothing, range 300.
-- Machine gun: damage 4, 2 ticks, magazine 100, reload 70 ticks, spread 2.4 degrees, breaks nothing, range 300.
+- Ammo on screen, bottom right above the hotbar line: "AK 23/45"; orange "RELOADING" while reloading; red when empty.
+- Pistol: damage 8 (4 hearts; 6 before 13 Oct), 6 ticks between shots, magazine 17 (was 12), reload 30 ticks (1.5 s), no spread, breaks exactly the one block it hits, range 200.
+- AK: damage 8 (was 5), 3 ticks, magazine 45 (was 30), reload 45 ticks, spread 1.2 degrees, breaks nothing, range 300.
+- Machine gun: damage 6 (was 4), 2 ticks, magazine 200 (was 100), reload 70 ticks, spread 2.4 degrees, breaks nothing, range 300.
 - Bullets never explode: where one lands there is a small spark, a puff and a hit sound. Muzzle fire, tracers and the muzzle light are unchanged. The tank cannon still explodes.
 - The rocket launcher is gone for the player: not in the kit, not in the creative tab, no recipe, and any rocket launcher in your bag or ender chest is taken away on join, on respawn and on `/warkit`. The item stays registered so old worlds load. The rocket itself (`Projectiles.Kind.ROCKET`) is kept for the tanks (phase 2).
 - Code: `Weapons.java` (magazines, reload, ammo display), `Shooting.shoot` takes any `LivingEntity` shooter (soldiers and jets later), `ReloadPayload` / `AmmoPayload`, HUD in `client/WarMachinesClient.java` (Fabric HUD API, `HudElementRegistry`).

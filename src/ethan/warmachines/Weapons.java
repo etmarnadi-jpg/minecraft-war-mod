@@ -53,9 +53,9 @@ public final class Weapons {
 
     /** The gun this player fires: the door (or ramp) machine gun in a helicopter gun seat, none for its pilot, else the gun in hand. */
     public static GunItem heldGun(ServerPlayer p) {
-        if (p.getVehicle() instanceof ethan.warmachines.entity.Helicopter h) {
+        if (p.getVehicle() instanceof ethan.warmachines.entity.GunMount h) {
             if (h.isGunSeat(p)) return ModItems.MACHINE_GUN;
-            if (h.seatOf(p) == 0) return null;
+            if (h.isDriverSeat(p)) return null;
         }
         return gunOf(p.getMainHandItem());
     }
@@ -112,12 +112,20 @@ public final class Weapons {
         lastShotAt = now;
         a.inMag--;
         Vec3 look = p.getLookAngle(), from = p.getEyePosition();
-        if (p.getVehicle() instanceof ethan.warmachines.entity.Helicopter h) {
+        float damage = gun.damage;
+        if (p.getVehicle() instanceof ethan.warmachines.entity.GunMount h) {
             Vec3[] g = h.playerGun(p);   // the pintle gun: from its muzzle toward his crosshair, inside its arc
             if (g != null) { from = g[0]; look = g[1]; }
+            if (h.isGunSeat(p)) damage = ModItems.MOUNT_GUN_DAMAGE;
         }
-        Shooting.shoot(p, from, look, gun.range, gun.spreadDeg, gun.damage, gun.blastPower,
-                gun.sound, gun.pitch, 1.4f, gun.flash);
+        boolean sniper = gun == ModItems.SNIPER_RIFLE;   // war spec 08: x2 in the top fifth of the target, a thin white tracer
+        if (sniper) { Shooting.headshotMult = 2f; Shooting.whiteTracer = true; }
+        try {
+            Shooting.shoot(p, from, look, gun.range, gun.spreadDeg, damage, gun.blastPower,
+                    gun.sound, gun.pitch, 1.4f, gun.flash);
+        } finally {
+            Shooting.headshotMult = 1f; Shooting.whiteTracer = false;
+        }
         if (a.inMag <= 0) startReload(p, gun, a);   // empty: reloads by itself, no extra key press
         show(p);
     }

@@ -47,7 +47,7 @@ R24 The Captain helicopter: 5 machine guns, 4 for soldiers and ONE FOR ETHAN tha
 R25 Helicopters look and fly like real helicopters (smooth mesh, spinning rotors, fluid flight), same quality bar as the jet.
 R26 Paratroopers drop from the helicopters with parachutes, land, and fight.
 R27 Each helicopter carries paratroopers (2 each) and the Captain too.
-R28 More of my units: medic, sniper (also a player sniper rifle), engineer, Humvees of two kinds (gun Humvee with a rotating machine gun the gunner aims by the rear handles, and a troop Humvee with a canvas open back and 2+2 seated against the side walls; several of each, SPEC-08 ADDED), troop truck, field artillery (4 howitzers).
+R35 Big tank walk-in (SPEC-04B ADDED 13 Oct): he walks around inside, safe and healing, AI crew fires from stations, vehicle bay lets small tanks drive out. R28 More of my units: medic, sniper (also a player sniper rifle), engineer, Humvees of two kinds (gun Humvee with a rotating machine gun the gunner aims by the rear handles, and a troop Humvee with a canvas open back and 2+2 seated against the side walls; several of each, SPEC-08 ADDED), troop truck, field artillery (4 howitzers).
 R29 The city is FAIR: archers, ballistae (anti-air), trebuchets (counter to artillery), clerics (healers), militia waves, cannon flak. Scripted AI-only wars must not be a stomp for either side (see FAIRNESS).
 R30 Artillery strikes by radio, a radar screen (HUD) and map screen if workable, smoke grenades and flares that matter to the AI, a siren and war sounds, capture the flag on the castle, medals and a scoreboard.
 R31 The Command Radio item has four modes: launch/call off, artillery strike, call the Captain, reinforce.
@@ -58,12 +58,14 @@ R22 The Mask of Doom is not touched. The old tests still build.
 
 ## Numbers (change one only in PROGRESS.md with the reason)
 Guns (damage = half-hearts, 2 = 1 heart; player 20 HP):
-- Pistol: damage 6, 6 ticks between shots, magazine 12, reload 30 ticks, spread 0, breaks exactly one block (keeps the old behaviour), range 200.
-- AK: damage 5, 3 ticks, magazine 30, reload 45 ticks, spread 1.2 deg, no block damage, range 300.
-- Machine gun: damage 4, 2 ticks, magazine 100, reload 70 ticks, spread 2.4 deg, no block damage, range 300.
+- Pistol: damage 8, 6 ticks between shots, magazine 17, reload 30 ticks, spread 0, breaks exactly one block (keeps the old behaviour), range 200.
+- AK: damage 8, 3 ticks, magazine 45, reload 45 ticks, spread 1.2 deg, no block damage, range 300.
+- Machine gun: damage 6, 2 ticks, magazine 200, reload 70 ticks, spread 2.4 deg, no block damage, range 300.
+- Sniper rifle (SPEC-08): damage 20 (x2 in the top fifth of the target), 40 ticks, magazine 8, reload 60 ticks, spread 0, range 400.
+- (13 Oct 2026, Ethan: the guns were nerfed too hard. Raised from pistol 6/12, AK 5/30, machine gun 4/100, sniper rifle 14/5 (damage/magazine). Soldiers kept as they were by lowering their factor from x0.7 to x0.45. The pintle guns (helicopter doors, Humvee roof ring) keep damage 4.)
 - Bullets do not explode. They leave a small spark/puff at the impact and chip nothing (except the pistol's one block).
 - Infinite spare ammo always. Reload cancelled by switching item.
-- Soldier guns use the same table with damage x0.7 and spread +1.5 deg.
+- Soldier guns use the same table with damage x0.45 (x0.7 before 13 Oct) and spread +1.5 deg: a soldier's AK does 3.6, his machine gun 2.7, the sniper 9.
 Vehicles:
 - Car: HP 80, climbs 3 blocks, as it is now otherwise.
 - Tank: HP 600, climbs 7, cannon: power 12 soft blast plus 2 extra blasts of 6 around it, direct damage 60, 24 ticks between shots; F = rocket salvo of 2: each direct damage 25, blast power 5, 50 ticks cooldown. Takes x0.2 from bullets, x0.5 from explosions, golem hits x0.5.
@@ -97,6 +99,8 @@ Counts built: city: 60 villagers, 40 swordsmen, 12 knights, 20+ golems, 12 canno
 6. SPEC-06 city units: swordsmen, knights, cannons, catapults, golem buff.
 7. SPEC-07 helicopters (10 gunships, Captain), paratroopers.
 8. SPEC-08 more units: medic, sniper, engineer, jeep, truck, howitzer; city archers, ballistae, trebuchets, clerics, militia (fairness).
+8B. SPEC-03B jet view fix (clear first-person view, wide FOV, small HUD) and SPEC-07B open helicopters (both sides open, no walls between guns, more space) plus more room and fewer limits in every vehicle (Ethan, 13 Oct).
+8C. SPEC-04B walk-in big tank: much bigger, walk around inside (carried while it drives), AI crew firing from stations, safety and healing, rear ramp and vehicle bay so small tanks drive out (Ethan, 13 Oct).
 9. SPEC-09 war feel: radio modes, artillery strike, radar, smoke and flares, siren and sounds, capture the flag, medals and scoreboard.
 10. SPEC-10 builders: the city and the base (block placement), buttons, spawns, helipads, howitzer pits, ballista towers, flag.
 11. SPEC-11 war manager: launch/stop, AI for every machine and unit, big tank and helicopter crews, paratroop drops, victory, FAIRNESS test, `/war`, scripted war test, install.

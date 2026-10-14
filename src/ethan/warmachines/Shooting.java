@@ -192,6 +192,14 @@ public final class Shooting {
 
     /** Shots fired so far by every shooter (for the self-test). */
     public static int shotsFired;
+    /** War phase 8 sniper rifle: set by the caller around one shoot() call. A hit in the top 20 percent of a living target
+     *  does x headshotMult; whiteTracer draws a thin white line the whole way (instead of the orange one). */
+    public static float headshotMult = 1f;
+    public static boolean whiteTracer;
+    /** Self-test: headshots so far, and the damage the last bullet did after its scaling (the target's armour comes after). */
+    public static int headshots;
+    public static float lastBulletDamage;
+    private static final net.minecraft.core.particles.DustParticleOptions WHITE = new net.minecraft.core.particles.DustParticleOptions(0xF2F2F2, 0.45f);
 
     /**
      * One instant-hit shot. blastPower > 0: an explosion where it lands (nothing uses this now: tanks use shell());
@@ -231,6 +239,8 @@ public final class Shooting {
                 // war spec 05 T-S2 balance: a soldier's rounds do x0.15 to an iron golem (10 soldiers must not kill a 500 HP golem in 60 s)
                 float dmg = shooter instanceof ethan.warmachines.entity.Soldier && target instanceof net.minecraft.world.entity.animal.golem.IronGolem
                         ? damage * ModItems.SOLDIER_VS_GOLEM : damage;
+                if (headshotMult > 1f && target instanceof LivingEntity && impact.y >= target.getY() + target.getBbHeight() * 0.8) { dmg *= headshotMult; headshots++; }
+                lastBulletDamage = dmg;
                 SHOOTING = true;
                 lastHitAt = impact;
                 try { target.hurtServer(level, src, dmg); } finally { SHOOTING = false; lastHitAt = null; }
@@ -242,7 +252,13 @@ public final class Shooting {
         // a soldier's tracer is drawn for its first 48 blocks only (a squad fires 20 rounds a second: a packet per 8 blocks
         // of a 300-block miss was most of a shot's cost)
         double tracer = shooter instanceof ethan.warmachines.entity.Soldier ? Math.min(len, 48) : len;
-        if (flash > 0) {
+        if (whiteTracer) {
+            if (flash > 0) muzzleFlash(level, shooter, muzzle, dir, flash);
+            for (double d = 2.0; d < len; d += d < 100 ? 2.0 : 4.0) {
+                Vec3 p = from.add(dir.scale(d));
+                level.sendParticles(WHITE, true, true, p.x, p.y - 0.08, p.z, 1, 0.0, 0.0, 0.0, 0.0);
+            }
+        } else if (flash > 0) {
             muzzleFlash(level, shooter, muzzle, dir, flash);
             for (double d = 2.0; d < tracer; d += d < 100 ? 8.0 : 20.0) {
                 Vec3 p = from.add(dir.scale(d));

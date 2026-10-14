@@ -51,7 +51,7 @@ public final class GunItemRenderer implements NoDataSpecialModelRenderer {
 
         @Override
         public SpecialModelRenderer<Void> bake(SpecialModelRenderer.BakingContext ctx) {
-            int k = switch (kind) { case "mg" -> SoldierGunLayer.MG; case "pistol" -> SoldierGunLayer.PISTOL; default -> SoldierGunLayer.AK; };
+            int k = switch (kind) { case "mg" -> SoldierGunLayer.MG; case "pistol" -> SoldierGunLayer.PISTOL; case "sniper" -> SoldierGunLayer.SNIPER; default -> SoldierGunLayer.AK; };
             return new GunItemRenderer(k, "first".equals(view));
         }
 
@@ -103,7 +103,7 @@ public final class GunItemRenderer implements NoDataSpecialModelRenderer {
         pose.pushPose();
         pose.translate(0.5f, 0.5f, 0.5f);   // undo the item cube's centring
         if (!first) {
-            float sc = switch (kind) { case SoldierGunLayer.MG -> GunMesh.MG_SCALE; case SoldierGunLayer.PISTOL -> GunMesh.PISTOL_SCALE; default -> GunMesh.AK_SCALE; };
+            float sc = switch (kind) { case SoldierGunLayer.MG -> GunMesh.MG_SCALE; case SoldierGunLayer.PISTOL -> GunMesh.PISTOL_SCALE; case SoldierGunLayer.SNIPER -> GunMesh.SNIPER_SCALE; default -> GunMesh.AK_SCALE; };
             pose.scale(sc, sc, sc);
             SoldierGunLayer.drawGun(pose, out, kind, kind == SoldierGunLayer.MG ? sp : 0f, kind == SoldierGunLayer.MG ? spinSpeed / Soldier.SPIN_FULL : 0f, 0f, light);
             thirdDrawn++;
@@ -131,7 +131,7 @@ public final class GunItemRenderer implements NoDataSpecialModelRenderer {
             }
             default -> {
                 o = new float[]{0.22f, -0.27f, -0.50f + 0.02f * kick};
-                yaw = 3.5f; pitch = 0.5f; sc = GunMesh.AK_SCALE;
+                yaw = 3.5f; pitch = 0.5f; sc = kind == SoldierGunLayer.SNIPER ? GunMesh.SNIPER_SCALE : GunMesh.AK_SCALE;
                 sr = new float[]{0.38f, -0.62f, 0.12f};
                 sl = new float[]{-0.36f, -0.58f, 0.12f};
             }

@@ -1,0 +1,18 @@
+{
+ "type": "minecraft:crafting_shapeless",
+ "category": "equipment",
+ "ingredients": [
+  "warmachines:car",
+  "minecraft:iron_block",
+  "minecraft:iron_block",
+  "minecraft:white_wool",
+  "minecraft:white_wool",
+  "minecraft:black_wool",
+  "minecraft:black_wool",
+  "minecraft:glass_pane"
+ ],
+ "result": {
+  "id": "warmachines:humvee_troop",
+  "count": 1
+ }
+}

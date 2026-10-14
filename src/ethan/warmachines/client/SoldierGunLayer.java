@@ -28,7 +28,7 @@ public class SoldierGunLayer extends RenderLayer<SoldierRenderState, SoldierMode
         pose.translate(s.gunO[0] / 16f, s.gunO[1] / 16f, s.gunO[2] / 16f);
         pose.rotate(s.gunQ);
         pose.scale(s.gunScale, s.gunScale, s.gunScaleZ);
-        int kind = switch (s.kind) { case GUNNER -> MG; case PISTOLEER, PILOT -> PISTOL; default -> AK; };
+        int kind = switch (s.kind) { case GUNNER -> MG; case PISTOLEER, PILOT, MEDIC, ENGINEER -> PISTOL; case SNIPER -> SNIPER; default -> AK; };
         if (kind == MG && !s.doorGunner) sling(pose, out, s, light);
         boolean flash = s.firing && s.recoil > 0.45f && (s.flicker & 1) == 0;
         drawGun(pose, out, kind, s.spin, s.spinSpeed / Soldier.SPIN_FULL, flash ? 0.75f + 0.25f * ((s.flicker >> 1) % 3) / 2f : 0f, light);
@@ -36,7 +36,7 @@ public class SoldierGunLayer extends RenderLayer<SoldierRenderState, SoldierMode
         drawn++;
     }
 
-    public static final int AK = 0, MG = 1, PISTOL = 2;
+    public static final int AK = 0, MG = 1, PISTOL = 2, SNIPER = 3;
 
     /** A unit strap (1 long along +y, 1 wide along x, centred), stretched between two points. */
     static final JetMesh.Part STRAP = strap();
@@ -97,6 +97,10 @@ public class SoldierGunLayer extends RenderLayer<SoldierRenderState, SoldierMode
                 }
                 pose.popPose();
                 if (flash > 0) flashAt(pose, out, 0, GunMesh.MG_AXIS_Y + GunMesh.MG_BARREL_R, GunMesh.MG_MUZZLE_Z, 0.42f * flash);
+            }
+            case SNIPER -> {
+                out.submitCustomGeometry(pose, SOLID, (p, vc) -> JetRenderer.draw(GunMesh.SNIPER, p, vc, light, ov));
+                if (flash > 0) flashAt(pose, out, 0, GunMesh.SNIPER_BORE_Y, GunMesh.SNIPER_MUZZLE_Z, 0.4f * flash);
             }
             case PISTOL -> {
                 out.submitCustomGeometry(pose, SOLID, (p, vc) -> JetRenderer.draw(GunMesh.PISTOL, p, vc, light, ov));

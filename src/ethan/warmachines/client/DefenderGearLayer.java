@@ -27,6 +27,16 @@ public class DefenderGearLayer extends RenderLayer<DefenderRenderState, Humanoid
         if (s.isInvisible) return;
         int overlay = LivingEntityRenderer.getOverlayCoords(s, 0f);
         var m = getParentModel();
+        if (s.archer) {
+            // war spec 08: the green hood (on his own skin), the quiver on his back, the longbow relaxed or drawn
+            var skin = RenderTypes.entityCutout(DefenderRenderer.SKINS[2][Math.floorMod(s.face, ethan.warmachines.entity.VillageDefender.FACES)]);
+            onT(pose, out, m.head, skin, EngineMesh.HOOD, light, overlay);
+            on(pose, out, m.body, EngineMesh.QUIVER, light, overlay);
+            on(pose, out, m.rightArm, s.aiming ? EngineMesh.BOW_DRAWN : EngineMesh.BOW_REST, light, overlay);
+            on(pose, out, m.body, DefenderMesh.BELT, light, overlay);
+            drawn++;
+            return;
+        }
         if (s.knight) {
             on(pose, out, m.head, DefenderMesh.GREAT_HELM, light, overlay);
             on(pose, out, m.head, DefenderMesh.PLUME, light, overlay);
@@ -44,6 +54,14 @@ public class DefenderGearLayer extends RenderLayer<DefenderRenderState, Humanoid
         on(pose, out, m.body, DefenderMesh.BELT, light, overlay);
         on(pose, out, m.body, DefenderMesh.SCABBARD, light, overlay);
         drawn++;
+    }
+
+    private static void onT(PoseStack pose, SubmitNodeCollector out, ModelPart part, RenderType t, JetMesh.Part mesh, int light, int overlay) {
+        if (!part.visible) return;
+        pose.pushPose();
+        part.translateAndRotate(pose);
+        out.submitCustomGeometry(pose, t, (p, vc) -> JetRenderer.draw(mesh, p, vc, light, overlay));
+        pose.popPose();
     }
 
     private static void on(PoseStack pose, SubmitNodeCollector out, ModelPart part, ethan.warmachines.client.JetMesh.Part mesh, int light, int overlay) {

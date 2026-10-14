@@ -24,14 +24,23 @@ public final class ModItems {
     // damage (half-hearts, 2 = 1 heart), ticks between shots, spread deg, blast power (0 none, -1 = breaks one block),
     // range, shots per bullet, recoil deg; then magazine and reload ticks. Numbers: war/SPEC-00-MASTER.md "Numbers".
     public static final GunItem PISTOL = reg("pistol", new GunItem(new Item.Properties().setId(key("pistol")).stacksTo(1),
-            6f, 6, 0.0f, -1f, 200, 1, 2.2f, SoundEvents.FIREWORK_ROCKET_BLAST, 1.9f).withFlash(1).withMagazine(12, 30));
+            8f, 6, 0.0f, -1f, 200, 1, 2.2f, SoundEvents.FIREWORK_ROCKET_BLAST, 1.9f).withFlash(1).withMagazine(17, 30));
     public static final GunItem AK = reg("ak", new GunItem(new Item.Properties().setId(key("ak")).stacksTo(1),
-            5f, 3, 1.2f, 0f, 300, 1, 1.1f, SoundEvents.FIREWORK_ROCKET_BLAST, 1.35f).withFlash(2).withMagazine(30, 45));
+            8f, 3, 1.2f, 0f, 300, 1, 1.1f, SoundEvents.FIREWORK_ROCKET_BLAST, 1.35f).withFlash(2).withMagazine(45, 45));
     public static final GunItem MACHINE_GUN = reg("machine_gun", new GunItem(new Item.Properties().setId(key("machine_gun")).stacksTo(1),
-            4f, 2, 2.4f, 0f, 300, 1, 0.7f, SoundEvents.FIREWORK_ROCKET_BLAST, 1.0f).withFlash(1).withMagazine(100, 70));
+            6f, 2, 2.4f, 0f, 300, 1, 0.7f, SoundEvents.FIREWORK_ROCKET_BLAST, 1.0f).withFlash(1).withMagazine(200, 70));
+    /** War spec 08: the sniper rifle: 20 damage, 40 ticks between shots, no spread, 400 range, 8 rounds, reload 60; x2 in
+     *  the top fifth of the target and a thin white tracer (Weapons), no zoom. The sniper soldier's gun too (x SOLDIER_DAMAGE). */
+    public static final GunItem SNIPER_RIFLE = reg("sniper_rifle", new GunItem(new Item.Properties().setId(key("sniper_rifle")).stacksTo(1),
+            20f, 40, 0.0f, 0f, 400, 1, 4.0f, SoundEvents.FIREWORK_ROCKET_BLAST, 0.75f).withFlash(1).withMagazine(8, 60));
 
-    /** Soldiers (Phase 5) use the same guns with damage x0.7 and spread +1.5 deg. */
-    public static final float SOLDIER_DAMAGE = 0.7f, SOLDIER_EXTRA_SPREAD = 1.5f;
+    /** Soldiers (Phase 5) use the same guns with damage x SOLDIER_DAMAGE and spread +1.5 deg. 0.7 until 13 Oct 2026, then 0.45
+     *  when Ethan raised the player's gun damage (AK 5 -> 8): a soldier's AK still does about 3.6 and his MG 2.7, as before. */
+    public static final float SOLDIER_DAMAGE = 0.45f, SOLDIER_EXTRA_SPREAD = 1.5f;
+    /** The pintle guns (helicopter doors, the Humvee's roof ring) fire the machine gun's profile; their damage stays at the
+     *  machine gun's old 4 when Ethan raised the hand guns (13 Oct 2026): for the player in a gun seat, and for the Humvee's
+     *  braced AI gunner (others in a door seat do 6 x SOLDIER_DAMAGE = 2.7, as before). */
+    public static final float MOUNT_GUN_DAMAGE = 4f;
     /** A soldier's round on an iron golem does this much of its damage (war spec 05 T-S2; a balance lever, see PROGRESS.md). */
     public static final float SOLDIER_VS_GOLEM = 0.15f;
 
@@ -142,6 +151,15 @@ public final class ModItems {
     // ---- the city's old guns (war spec 06): placed from the item they are the player's own (MILITARY) ----
     public static final Item CANNON = reg("cannon", new ethan.warmachines.item.SiegeItem(new Item.Properties().setId(key("cannon")).stacksTo(1), false));
     public static final Item CATAPULT = reg("catapult", new ethan.warmachines.item.SiegeItem(new Item.Properties().setId(key("catapult")).stacksTo(1), true));
+
+    // ---- war spec 08: more machines ----
+    public static final Item HUMVEE_GUN = reg("humvee_gun", new VehicleItem(new Item.Properties().setId(key("humvee_gun")).stacksTo(1),
+            () -> ModEntities.HUMVEE_GUN));
+    public static final Item HUMVEE_TROOP = reg("humvee_troop", new VehicleItem(new Item.Properties().setId(key("humvee_troop")).stacksTo(1),
+            () -> ModEntities.HUMVEE_TROOP));
+    public static final Item TROOP_TRUCK = reg("troop_truck", new VehicleItem(new Item.Properties().setId(key("troop_truck")).stacksTo(1),
+            () -> ModEntities.TROOP_TRUCK));
+    public static final Item HOWITZER = reg("howitzer", new ethan.warmachines.item.SiegeItem(new Item.Properties().setId(key("howitzer")).stacksTo(1), ethan.warmachines.item.SiegeItem.HOWITZER));
 
     public static void init() {}
 }
