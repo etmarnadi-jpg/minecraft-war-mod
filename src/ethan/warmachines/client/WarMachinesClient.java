@@ -49,8 +49,10 @@ public class WarMachinesClient implements ClientModInitializer {
         // the big tank's rider sits inside its box: his own crosshair must pass through it (blocks and targets beyond)
         ethan.warmachines.entity.BigTank.hideFromLocalPick = t -> {
             var mc = Minecraft.getInstance();
-            return mc.player != null && t.hasPassenger(mc.player);
+            return mc.player != null && (t.hasPassenger(mc.player) || InsideTank.tank() == t
+                    || mc.player.getVehicle() != null && mc.player.getVehicle().getVehicle() == t);
         };
+        InsideTank.init();
         EntityRendererRegistry.register(ModEntities.ORDNANCE, OrdnanceRenderer::new);
         // the soldiers (war spec 05) and the guns as 3D items (soldiers' and the player's)
         EntityRendererRegistry.register(ModEntities.SOLDIER, SoldierRenderer::new);
@@ -370,6 +372,9 @@ public class WarMachinesClient implements ClientModInitializer {
                 if (mc.player != null && mc.gui.screen() == null && mc.player.getVehicle() instanceof ethan.warmachines.entity.Machine m && m.seatPointMesh(0) != null) {
                     ClientPlayNetworking.send(ethan.warmachines.SeatSwapPayload.INSTANCE);
                     seatSwapSent++;
+                } else if (mc.player != null && mc.gui.screen() == null && InsideTank.tank() != null) {
+                    // walking inside the big tank: B tells the driver to drive where you look (or to stop)
+                    InsideTank.driveOrder();
                 }
         }
         if (jetCamKey != null) {

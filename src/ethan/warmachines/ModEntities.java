@@ -23,10 +23,10 @@ public final class ModEntities {
                     .sized(3.0f, 1.9f).passengerAttachments(1.35f).clientTrackingRange(10).fireImmune()
                     .build(key("tank")));
 
-    /** The big tank (war phase 4): a 6 x 6 box 4.6 high (the model is 12 long); seats come from BigTank.SEATS. */
+    /** The big tank (war phase 4, walk-in since phase 8C): a 12 x 12 box 8 high (the model is 14 wide and 28.6 long). */
     public static final EntityType<ethan.warmachines.entity.BigTank> BIG_TANK = Registry.register(BuiltInRegistries.ENTITY_TYPE, key("big_tank"),
             EntityType.Builder.<ethan.warmachines.entity.BigTank>of(ethan.warmachines.entity.BigTank::new, MobCategory.MISC)
-                    .sized(6.0f, 4.6f).clientTrackingRange(12).fireImmune()
+                    .sized(12.0f, 8.0f).clientTrackingRange(12).updateInterval(1).fireImmune()
                     .build(key("big_tank")));
 
     public static final EntityType<Car> CAR = Registry.register(BuiltInRegistries.ENTITY_TYPE, key("car"),

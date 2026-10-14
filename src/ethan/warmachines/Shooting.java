@@ -297,6 +297,12 @@ public final class Shooting {
      * as before). A CITY shooter's bullets pass through CITY units.
      */
     static boolean passesThrough(LivingEntity shooter, Entity e) {
+        // SPEC-04B: a player walking inside a big tank shoots out through its glass (and past its docked small tanks)
+        ethan.warmachines.entity.BigTank in = Inside.serverTank(shooter);
+        if (in != null && (e == in || e.getRootVehicle() == in)) return true;
+        // and its crew at the pintle guns shoot out past their own tank and everyone aboard it
+        Entity root = shooter.getRootVehicle();
+        if (root instanceof ethan.warmachines.entity.BigTank && (e == root || e.getRootVehicle() == root)) return true;
         if (shooter instanceof net.minecraft.world.entity.player.Player) return e instanceof ethan.warmachines.entity.Soldier;
         return Side.friendly(shooter, e);
     }

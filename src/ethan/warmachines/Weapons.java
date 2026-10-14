@@ -76,6 +76,15 @@ public final class Weapons {
         TRIGGER.remove(p.getUUID());
     }
 
+    /** True if any of this player's magazines is not full (SPEC-04B: the big tank's ammunition rack fills them). */
+    public static boolean needsAmmo(ServerPlayer p) {
+        Map<Item, Ammo> m = AMMO.get(p.getUUID());
+        if (m == null) return false;
+        for (var e : m.entrySet())
+            if (e.getKey() instanceof GunItem g && (e.getValue().inMag < g.magazine || e.getValue().reloading())) return true;
+        return false;
+    }
+
     /** A fire packet (sent every tick the use key is held). */
     public static void handleFire(ServerPlayer p) {
         if (p.isSpectator() || !p.isAlive()) return;

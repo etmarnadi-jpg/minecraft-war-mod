@@ -43,6 +43,9 @@ public abstract class TestMixin implements ethan.bctest.Acc {
     private static final boolean ONLY_JV = "jetview".equals(System.getenv("BCTEST_ONLY"));
     private static final boolean ONLY_OPEN = "open".equals(System.getenv("BCTEST_ONLY"));
     private static final boolean ONLY_JET = "jet".equals(System.getenv("BCTEST_ONLY"));
+    /** Debug runs only (phase 8C): BCTEST_ONLY=walk runs just the walk-in big tank checks (SPEC-04B); =bigtank runs the
+     *  phase 4 big tank checks and then these. */
+    private static final boolean ONLY_WALK = "walk".equals(System.getenv("BCTEST_ONLY"));
 
     private static void log(String s) { System.out.println("[BCTEST] " + s); }
 
@@ -63,7 +66,7 @@ public abstract class TestMixin implements ethan.bctest.Acc {
                 n--;
                 return;
             }
-            if ((ONLY_BIG || ONLY_SOLDIERS || ONLY_CITY || ONLY_HELI || ONLY_MORE || ONLY_JV || ONLY_OPEN || ONLY_JET) && n >= 40) { if (n == 40) { mc.options.keyShift.setDown(false); log("BCTEST_ONLY=" + System.getenv("BCTEST_ONLY") + ": only those checks run (a quick debug run, not the full suite)"); gTest = 8; vStage = 0; vT = 0; } vehicleTests(mc); return; }
+            if ((ONLY_BIG || ONLY_SOLDIERS || ONLY_CITY || ONLY_HELI || ONLY_MORE || ONLY_JV || ONLY_OPEN || ONLY_JET || ONLY_WALK) && n >= 40) { if (n == 40) { mc.options.keyShift.setDown(false); log("BCTEST_ONLY=" + System.getenv("BCTEST_ONLY") + ": only those checks run (a quick debug run, not the full suite)"); gTest = 8; vStage = 0; vT = 0; } vehicleTests(mc); return; }
             if (n == 0) {
                 var server = mc.getSingleplayerServer();
                 server.execute(() -> {
@@ -1119,7 +1122,7 @@ public abstract class TestMixin implements ethan.bctest.Acc {
             });
             // the jet quick run starts where the full run has already taken the saved player's Mask of Doom off (13 Oct: T-J6 and T-J10a failed with it on)
             if (vT == 2 && ONLY_JET) mc.getSingleplayerServer().execute(() -> { var np = gp(mc); if (ethan.warmachines.Doom.isDoom(np)) { ethan.warmachines.Doom.deactivate(np, false); log("dbg jet quick run: the Mask of Doom was on, taken off"); } });
-            if (vT == 3) { vStage = ONLY_JV ? CLIMB.length + 10 : ONLY_OPEN ? CLIMB.length + 11 : ONLY_JET ? CLIMB.length + 4 : ONLY_MORE ? CLIMB.length + 9 : ONLY_HELI ? CLIMB.length + 8 : ONLY_CITY ? CLIMB.length + 7 : ONLY_SOLDIERS ? CLIMB.length + 6 : ONLY_BIG ? CLIMB.length + 5 : 1; vT = 0; }
+            if (vT == 3) { vStage = ONLY_WALK ? CLIMB.length + 12 : ONLY_JV ? CLIMB.length + 10 : ONLY_OPEN ? CLIMB.length + 11 : ONLY_JET ? CLIMB.length + 4 : ONLY_MORE ? CLIMB.length + 9 : ONLY_HELI ? CLIMB.length + 8 : ONLY_CITY ? CLIMB.length + 7 : ONLY_SOLDIERS ? CLIMB.length + 6 : ONLY_BIG ? CLIMB.length + 5 : 1; vT = 0; }
             return;
         }
         if (va == null) return;
@@ -1129,14 +1132,15 @@ public abstract class TestMixin implements ethan.bctest.Acc {
         if (vStage == CLIMB.length + 3) { damageTest(mc); return; }
         if (vStage == CLIMB.length + 4) { jetTests(mc); return; }
         if (ONLY_JET && vStage == CLIMB.length + 5) { vStage = CLIMB.length + 10; vT = 0; }   // the jet checks, then phase 8B
-        if (vStage == CLIMB.length + 5) { bigTankTests(mc); return; }
+        if (vStage == CLIMB.length + 5) { bigTankTests(mc); if (ONLY_BIG && vStage == CLIMB.length + 6) { vStage = CLIMB.length + 12; vT = 0; } return; }
         if (vStage == CLIMB.length + 6) { soldierTests(mc); return; }
         if (vStage == CLIMB.length + 7) { cityTests(mc); return; }
         if (vStage == CLIMB.length + 8) { heliTests(mc); return; }
         if (vStage == CLIMB.length + 9) { moreTests(mc); return; }
-        if (vStage == CLIMB.length + 10) { if (ethan.bctest.JetViewTests.tick(mc, va)) { nextStage(mc); if (ONLY_JV) vStage = CLIMB.length + 12; } return; }
+        if (vStage == CLIMB.length + 10) { if (ethan.bctest.JetViewTests.tick(mc, va)) { nextStage(mc); if (ONLY_JV) vStage = CLIMB.length + 13; } return; }
         if (vStage == CLIMB.length + 11) { if (ethan.bctest.OpenTests.tick(mc, va)) nextStage(mc); return; }
-        if (vStage == CLIMB.length + 12) { log("DONE"); n = -2; }
+        if (vStage == CLIMB.length + 12) { if (ethan.bctest.BigTankWalkTests.tick(mc, va)) nextStage(mc); return; }
+        if (vStage == CLIMB.length + 13) { log("DONE"); n = -2; }
     }
 
     private void nextStage(Minecraft mc) {
@@ -2153,10 +2157,14 @@ public abstract class TestMixin implements ethan.bctest.Acc {
                 if (bT == 4) server.execute(() -> {
                     var np = gp(mc);
                     var r = np.interactOn(bv, InteractionHand.MAIN_HAND, Vec3.ZERO);
+                    // war phase 8C (SPEC-04B): the right-click from outside puts him inside, walking; he then takes the driver's seat
+                    boolean walkedIn = ethan.warmachines.Inside.serverTank(np) == bv;
+                    bv.takeSeat(np, ethan.warmachines.entity.BigTank.DRIVER);
+                    log((walkedIn ? "PASS" : "FAIL") + " T-B1a (8C): the right-click from outside put him inside the big tank, walking (" + walkedIn + ")");
                     var ps = bv.getPassengers();
                     int s1 = bCrew.size() > 0 ? bv.seatOf(bCrew.get(0)) : -1, s2 = bCrew.size() > 1 ? bv.seatOf(bCrew.get(1)) : -1;
-                    boolean ok = ps.size() == 3 && ps.get(0) == np && bv.seatOf(np) == 0 && bv.getControllingPassenger() == np && s1 >= 1 && s2 >= 1 && s1 != s2;
-                    log((ok ? "PASS" : "FAIL") + " T-B1a: right-click boards the big tank (" + r + "): the player is seat " + bv.seatOf(np) + " and the driver (" + (bv.getControllingPassenger() == np)
+                    boolean ok = ps.size() == 3 && ps.contains(np) && bv.seatOf(np) == 0 && bv.getControllingPassenger() == np && s1 >= 1 && s2 >= 1 && s1 != s2;
+                    log((ok ? "PASS" : "FAIL") + " T-B1a: in the big tank (" + r + "), he sits down at the controls: the player is seat " + bv.seatOf(np) + " and the driver (" + (bv.getControllingPassenger() == np)
                             + "), the 2 crew already aboard sit in seats " + s1 + " and " + s2 + " (" + ps.size() + " aboard)");
                     double hp = bv.hp();
                     log((Math.abs(hp - 3000) < 0.5 && bv.maxClimb() == 9 ? "PASS" : "FAIL") + " T-B1 numbers: HP " + String.format("%.0f", hp) + " of " + String.format("%.0f", ethan.warmachines.entity.BigTank.MAX_HP)
@@ -2390,11 +2398,11 @@ public abstract class TestMixin implements ethan.bctest.Acc {
                 if (bT == 8) server.execute(() -> {
                     var np = gp(mc);
                     var l = np.level();
-                    var shooter = crewman(l, va.getX() + 11.5, va.getY(), va.getZ() - 6.5);
+                    var shooter = crewman(l, va.getX() + 11.5, va.getY(), va.getZ() - 16.5);
                     var ak = ethan.warmachines.ModItems.AK;
                     float h0 = bv.getHealth(), p0 = np.getHealth();
                     int stopped0 = ethan.warmachines.entity.BigTank.bulletsStopped, sparks0 = ethan.warmachines.entity.BigTank.sparks, shielded0 = ethan.warmachines.WarMachines.shieldedInBigTank;
-                    Vec3 win = bv.meshToWorld(new Vec3(-2.25, 3.97, -0.95));   // the left front side window
+                    Vec3 win = bv.meshToWorld(new Vec3(-ethan.warmachines.entity.BigTank.GLASS_X, 5.2, -1.0));   // the left glass wall (8C)
                     int hits = 0;
                     Vec3 eye = shooter.getEyePosition();
                     for (int i = 0; i < 500; i++) {
@@ -2421,7 +2429,7 @@ public abstract class TestMixin implements ethan.bctest.Acc {
                     // a power-4 blast one block off the tank's left side
                     bv.setInvulnerableTime(0);
                     float b0 = bv.getHealth();
-                    l.explode(null, bv.getX() + 0.5, bv.getY() + 1.0, bv.getZ() - 4.0, 4f, net.minecraft.world.level.Level.ExplosionInteraction.NONE);
+                    l.explode(null, bv.getX() + 0.5, bv.getY() + 1.0, bv.getZ() - 7.5, 4f, net.minecraft.world.level.Level.ExplosionInteraction.NONE);   // 0.5 off the 8C hull's left side
                     float b1 = bv.getHealth();
                     boolean ok3 = b1 < b0 && b1 > 0 && np.getHealth() == p0 && np.getVehicle() == bv;
                     log((ok3 ? "PASS" : "FAIL") + " T-B3c: a power-4 blast beside it took " + String.format("%.2f", (b0 - b1) * ethan.warmachines.entity.BigTank.HP_SCALE) + " HP from the tank (x0.25; " + b0 + " -> " + b1
@@ -2446,9 +2454,7 @@ public abstract class TestMixin implements ethan.bctest.Acc {
                     var t = bigAt(np, va.getX() + 1.5, va.getY(), va.getZ() + 0.5, true);
                     int took = 0;
                     for (int i = 0; i < 4; i++) if (crewman(l, t.getX(), t.getY(), t.getZ()).startRiding(t)) took++;
-                    var extra = crewman(l, t.getX(), t.getY(), t.getZ() + 5);
-                    boolean refused = !extra.startRiding(t);
-                    extra.discard(); bCrew.remove(extra);
+                    boolean refused = false;   // 8C: 12 seats, so no refusal to check
                     java.util.Set<Integer> seats = new java.util.TreeSet<>();
                     for (var p : t.getPassengers()) seats.add(t.seatOf(p));
                     bNote = "took " + took + " of 4 crew, a 6th refused=" + refused + ", seats " + seats;
@@ -2477,7 +2483,7 @@ public abstract class TestMixin implements ethan.bctest.Acc {
                         int now = bv.getPassengers().size();
                         bMinRiders = Math.min(bMinRiders, now);
                         boolean allIn = bMinRiders == 5 && now == 5 && bv.getControllingPassenger() == gp(mc);
-                        log((allIn && bNote.contains("took 4 of 4") && bNote.contains("refused=true") && bNote.contains("[0, 1, 2, 3, 4]") ? "PASS" : "FAIL") + " T-B4: the player and 4 crew stayed seated " + g
+                        log((allIn && bNote.contains("took 4 of 4") && bNote.contains("seats [0, ") && !bNote.contains("-1") ? "PASS" : "FAIL") + " T-B4: the player and 4 crew stayed seated " + g
                                 + " server ticks (fewest aboard " + bMinRiders + ", want 5 all the time; " + bNote + ")");
                     });
                     log("PASS T-B5a: pictures from the driver's seat taken (bigtank_driver, bigtank_console, bigtank_cabin, bigtank_window): the builder looks at each one");
@@ -2494,8 +2500,9 @@ public abstract class TestMixin implements ethan.bctest.Acc {
                 if (bT < 4 || bv == null) return;
                 Vec3 T0 = bv.position();
                 String[] names = {"bigtank_front34.png", "bigtank_side.png", "bigtank_top.png", "bigtank_rear34.png", "bigtank_glass.png", "bigtank_treads.png", "bigtank_front.png"};
-                Vec3[] eye = {T0.add(12, 6.5, 9), T0.add(0, 4.5, 19), T0.add(0.05, 24, 0), T0.add(-12, 7, -9), T0.add(0.95, 4.1, 5.2), T0.add(3.5, 1.6, 6.8), T0.add(16, 3.4, 3.0)};
-                Vec3[] look = {T0.add(0, 2.4, 0), T0.add(-0.5, 2.6, 0), T0, T0.add(0, 2.5, 0), T0.add(0.95, 3.95, 0), T0.add(1.0, 0.9, 3.0), T0.add(0, 2.8, 0)};
+                // the 8C hull is 28 long (x here) and 14 wide (z): the cameras stand well clear of it
+                Vec3[] eye = {T0.add(30, 10, 20), T0.add(0, 6, 30), T0.add(0.05, 45, 0), T0.add(-30, 11, -20), T0.add(-8.3, 5.6, 10.6), T0.add(6, 1.8, 11), T0.add(36, 5, 4)};
+                Vec3[] look = {T0.add(0, 4, 0), T0.add(-0.5, 4, 0), T0, T0.add(0, 4, 0), T0.add(-8.3, 4.4, 5.5), T0.add(6, 1.0, 6.5), T0.add(0, 4, 0)};
                 int k = (bT - 4) / 40, r = (bT - 4) % 40;
                 if (k < names.length) {
                     final int kk = k;
@@ -2548,8 +2555,10 @@ public abstract class TestMixin implements ethan.bctest.Acc {
                     np.setShiftKeyDown(false);
                     var items = l.getEntitiesOfClass(net.minecraft.world.entity.item.ItemEntity.class, bv.getBoundingBox().inflate(4),
                             e -> e.getItem().is(ethan.warmachines.ModItems.BIG_TANK));
-                    boolean packed = bv.isRemoved() && items.size() == 1;
-                    log((packed ? "PASS" : "FAIL") + " T-B6b: Shift+right-click on the empty big tank packed it into the item (" + res + ", tank gone " + bv.isRemoved() + ", items " + items.size() + ")");
+                    // phase 8C: the packed tank goes into his inventory (on the ground only if it is full)
+                    int inBag = count(np, ethan.warmachines.ModItems.BIG_TANK);
+                    boolean packed = bv.isRemoved() && items.size() + inBag == 1;
+                    log((packed ? "PASS" : "FAIL") + " T-B6b: Shift+right-click on the empty big tank packed it into the item (" + res + ", tank gone " + bv.isRemoved() + ", items on the ground " + items.size() + ", in his inventory " + inBag + ")");
                     items.forEach(net.minecraft.world.entity.Entity::discard);
                     bv = null; tv = null;
                 });
@@ -2650,8 +2659,9 @@ public abstract class TestMixin implements ethan.bctest.Acc {
             sSeatTank = bigAt(np, c.x, c.y, c.z, false);   // facing +x: seat 1 looks out to -z, seat 2 to +z
             sCrew.clear();
             for (int i = 0; i < 2; i++) {
-                var s0 = sSoldier(l, 40, 0, ethan.warmachines.entity.Soldier.Kind.RIFLEMAN, 0, i, -90f);
-                boolean on = s0.startRiding(sSeatTank);
+                var s0 = sSoldier(l, 40, 0, ethan.warmachines.entity.Soldier.Kind.GUNNER, 0, i, -90f);
+                // 8C: the machine-gun seats at the glass, the left front one and the right front one
+                boolean on = sSeatTank.takeSeat(s0, i == 0 ? ethan.warmachines.entity.BigTank.MG_FIRST : ethan.warmachines.entity.BigTank.MG_FIRST + 1);
                 log("dbg T-S8 soldier " + i + " boarded " + on + " seat " + sSeatTank.getPassengers().indexOf(s0));
                 sCrew.add(s0);
             }

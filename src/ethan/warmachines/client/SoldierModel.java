@@ -55,6 +55,12 @@ public class SoldierModel extends HumanoidModel<SoldierRenderState> {
         leftArm.visible = !twoL;
         lUpper.visible = lFore.visible = twoL;
         if (!posed) return;
+        if (s.tankRole == TankCrewPose.DRIVER) {
+            // feet forward and down on the two pedals
+            rightLeg.xRot = leftLeg.xRot = -1.05f;
+            rightLeg.yRot = leftLeg.yRot = 0f;
+            rightLeg.zRot = leftLeg.zRot = 0f;
+        }
         reach(rUpper, rFore, -5, 2, 0, s.handR, s.poleR, -1);
         if (s.leftFree) {
             float swing = Mth.cos(s.walkAnimationPos * 0.6662f) * 2.0f * s.walkAnimationSpeed * 0.5f;

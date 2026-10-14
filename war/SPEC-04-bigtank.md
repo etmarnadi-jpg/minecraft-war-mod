@@ -2,6 +2,7 @@
 
 READ FIRST: 1. war/SPEC-00-MASTER.md (R8, R9, numbers) 2. this file 3. PICK-UP.md 4. war/PROGRESS.md 5. entity/{Machine,Tank}.java, client/{MachineModel,MachineRenderer}.java, ModEntities.java, ModItems.java
 
+## (13 Oct) SUPERSEDED in part by SPEC-04B: Ethan wants to walk around inside and a bay for small tanks; that is done in phase 8B with a carry method. This phase stays as built.
 ## Honest design note (put it in the report in one line)
 A player cannot walk around inside a moving entity in Minecraft. So: the player SITS inside a modelled cabin, seen from inside with real inside walls, floor, seats, a console and glass windows, and the soldiers sit inside too. If Ethan wants a walk-around interior, that is a block building, a different design.
 

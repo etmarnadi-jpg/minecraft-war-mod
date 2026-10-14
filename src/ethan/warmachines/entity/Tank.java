@@ -146,6 +146,8 @@ public class Tank extends Machine {
     public double rocketRange() { return 300.0; }
     /** Height of the gun above the machine's bottom. */
     protected double gunHeight() { return 1.9; }
+    /** Where the cannon turns (the big tank's turret is ahead of its middle and tilts with it). */
+    protected Vec3 cannonBase() { return new Vec3(getX(), getY() + gunHeight(), getZ()); }
 
     /** Fires the cannon where the driver is looking (the use key). */
     public void fireCannon(ServerPlayer p) {
@@ -161,7 +163,7 @@ public class Tank extends Machine {
         nextShot = now + cannonCooldown();
         shots++;
         lastShotAt = now;
-        Vec3 base = new Vec3(getX(), getY() + gunHeight(), getZ());
+        Vec3 base = cannonBase();
         Vec3 look = aimPoint.subtract(base);
         look = look.lengthSqr() < 1e-4 ? shooter.getLookAngle() : look.normalize();
         Vec3 muzzle = muzzleAt(base, look);
@@ -323,9 +325,104 @@ public class Tank extends Machine {
     private long rocketHeldUntil = -1;
     private ServerPlayer rocketHeldBy;
 
+    // ---- SPEC-04B: the small tank in the big tank's vehicle bay (between the side galleries) and on its ramp ----
+    /** The big tank whose bay this small tank drives in (each side finds it itself), -1 = none. */
+    private int bayId = -1, lastBigId = -1, stillTicks, dockedTill;
+    private double bayLastX, bayLastZ;
+    public static int bayEntries, bayExits, dockedCount;
+
+    /** The big tank whose bay this tank is in, or null. */
+    public BigTank bayTank() {
+        if (bayId < 0) return null;
+        return level().getEntity(bayId) instanceof BigTank t && t.isAlive() ? t : null;
+    }
+
+    public void enterBay(BigTank t) {
+        if (bayId != t.getId()) bayEntries++;
+        bayId = t.getId();
+        lastBigId = -1;
+    }
+
+    public void leaveBay() {
+        if (bayId >= 0) bayExits++;
+        bayId = -1;
+        noPhysics = false;
+    }
+
+    /** A docked small tank: a player in it gets up onto the bay floor beside it and walks inside the big tank. */
+    @Override
+    public Vec3 getDismountLocationForPassenger(LivingEntity passenger) {
+        if (own() && getVehicle() instanceof BigTank bt && bt.isAlive() && passenger instanceof ServerPlayer sp) {
+            Vec3 m = bt.worldToMesh(position());
+            for (double x : new double[]{2.15, -2.15}) {
+                double f = BigTank.floorAt(x, m.z, bt.rampDown());
+                if (Double.isNaN(f)) continue;
+                ethan.warmachines.Inside.enter(sp, bt, x, f, m.z);
+                return bt.meshToWorld(x, f, m.z);
+            }
+        }
+        return super.getDismountLocationForPassenger(passenger);
+    }
+
+    /** Keeps a small tank in the bay on the bay floor or the ramp and inside the pit; docks it when it stops on a free slot. */
+    private void bayTick() {
+        if (getVehicle() instanceof BigTank big) { lastBigId = big.getId(); bayId = -1; dockedTill = tickCount; return; }
+        if (getVehicle() != null) return;
+        boolean auth = isLocalInstanceAuthoritative();
+        BigTank t = bayTank();
+        if (t == null && bayId >= 0) leaveBay();
+        if (t == null) {
+            // just undocked (the bay keeps it), or driving up the lowered ramp from outside
+            if (lastBigId >= 0 && level().getEntity(lastBigId) instanceof BigTank lb && lb.isAlive()) { enterBay(lb); t = lb; }
+            else if ((tickCount + getId()) % 5 == 0) {
+                for (BigTank b : level().getEntitiesOfClass(BigTank.class, getBoundingBox().inflate(24))) {
+                    if (!b.rampDown()) continue;
+                    Vec3 m = b.worldToMesh(position());
+                    if (Math.abs(m.x) < BigTank.BAY_X && m.z > BigTank.STAIR_Z1 && m.z < BigTank.RAMP_END_Z + 1.0 && m.y > -1.5 && m.y < 2.5) {
+                        enterBay(b); t = b; break;
+                    }
+                }
+            }
+            lastBigId = -1;
+            if (t == null) return;
+        }
+        Vec3 m = t.worldToMesh(position());
+        boolean ramp = t.rampDown();
+        if (ramp && m.z > BigTank.RAMP_END_Z - 0.2) {
+            // rolled off the end of the ramp: on the ground again
+            leaveBay();
+            return;
+        }
+        if (auth) {
+            double half = BigTank.BAY_X - 1.55;
+            double x = net.minecraft.util.Mth.clamp(m.x, -half, half);
+            double z = net.minecraft.util.Mth.clamp(m.z, BigTank.STAIR_Z1 + 2.8, ramp ? BigTank.RAMP_END_Z : BigTank.HINGE_Z - 2.8);
+            double y = z <= BigTank.HINGE_Z ? BigTank.BAY_Y : BigTank.rampY(z);
+            if (Double.isNaN(y)) y = BigTank.BAY_Y;
+            Vec3 w = t.meshToWorld(x, y, z);
+            setPos(w.x, w.y, w.z);
+            Vec3 v = getDeltaMovement();
+            setDeltaMovement(v.x, 0, v.z);
+            setOnGround(true);
+            resetFallDistance();
+            noPhysics = true;
+        }
+        // dock (server): stopped on a free slot for half a second, not just after leaving it
+        if (!level().isClientSide()) {
+            double moved = Math.abs(m.x - bayLastX) + Math.abs(m.z - bayLastZ);
+            bayLastX = m.x; bayLastZ = m.z;
+            stillTicks = moved < 0.02 ? stillTicks + 1 : 0;
+            if (stillTicks >= 10 && tickCount - dockedTill > 80 && t.tryDock(this)) dockedCount++;
+        }
+    }
+
+    /** In a bay right now (self-test). */
+    public boolean inBay() { return bayId >= 0; }
+
     @Override
     public void tick() {
         super.tick();
+        if (own()) bayTick();
         if (rocketHeldBy != null && level() instanceof ServerLevel sl) {
             long now = sl.getGameTime();
             if (now > rocketHeldUntil || !rocketHeldBy.isAlive() || getControllingPassenger() != rocketHeldBy) rocketHeldBy = null;
@@ -341,7 +438,7 @@ public class Tank extends Machine {
         nextSalvo = now + rocketCooldown();
         salvos++;
         lastSalvoAt = now;
-        Vec3 base = new Vec3(getX(), getY() + gunHeight(), getZ());
+        Vec3 base = cannonBase();
         Vec3 dir = aimPoint.subtract(base);
         dir = dir.lengthSqr() < 1e-4 ? shooter.getLookAngle() : dir.normalize();
         Vec3 right = dir.cross(new Vec3(0, 1, 0));

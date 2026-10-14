@@ -33,4 +33,9 @@ public class SoldierRenderState extends HumanoidRenderState {
     public boolean doorGunner, heliPilot, aircrew, chute, noGun;
     /** War spec 08: standing in a gun Humvee's hatch at the roof gun (the Humvee draws the gun), sitting on a bench facing in. */
     public boolean humveeGunner, benchSit;
+    /** SPEC-04B: the big tank's crew (TankCrewPose: 0 none, 1 driver, 2 gunner, 3 loader, 4 commander, 5 medic, 6 co-driver),
+     *  what is in his hands (binoculars, a shell, a bandage), his hand targets (model px), lean and head tilt. */
+    public int tankRole, tankHeld;
+    public final float[] crewR = new float[3], crewL = new float[3];
+    public float crewLean, crewHead;
 }

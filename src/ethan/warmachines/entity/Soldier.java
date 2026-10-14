@@ -42,7 +42,7 @@ import java.util.List;
  * in war), ADVANCE (march to {@link #advanceTarget}, stop to fire at anything of the city's within 40 blocks, march on),
  * RETREAT (go home, fight only when hit), HOLD (stand facing {@link #holdYaw}, e.g. in a parade row; still fights).
  * In a big tank seat: never moves, fires at the nearest city unit within 50 blocks out of its window
- * ({@link BigTank#crewFire}).
+ * (the big tank's machine gunners at their pintle guns, BigTank as a GunMount).
  * <p>Guns: the player's table with damage x0.7 and spread +1.5 deg, own magazine, real reloads (it stands still, crouched),
  * bursts (rifle 3..5, gunner 10..20 then 20 ticks off, pistol one shot every 15). Only fights in war ({@link War#active()}),
  * only the CITY side, never its own side; vanilla mobs are not its business.
@@ -376,13 +376,15 @@ public class Soldier extends PathfinderMob implements Side.Sided {
         boolean gunSeat = veh instanceof GunMount gm && gm.isGunSeat(this);
         boolean seated = veh != null;
         if (kind() == Kind.PARATROOPER && veh == null && jumpedAt >= 0 && landedAt < 0) freeFall(level, now);
-        double range = heli ? HELI_RANGE : gunSeat ? Humvee.GUN_RANGE : seated ? SEAT_RANGE : kind() == Kind.SNIPER ? SNIPER_RANGE
+        // the big tank's machine gunners (SPEC-04B) fight monsters at any time and the city in a war
+        boolean tankGun = gunSeat && veh instanceof BigTank;
+        double range = heli ? HELI_RANGE : tankGun ? BigTank.MG_RANGE : gunSeat ? Humvee.GUN_RANGE : seated ? SEAT_RANGE : kind() == Kind.SNIPER ? SNIPER_RANGE
                 : mode() == Mode.ADVANCE ? ADVANCE_RANGE : GUARD_RANGE;
-        boolean mayFight = War.active() || hitByCityRecently(now) || forced != null;
+        boolean mayFight = War.active() || hitByCityRecently(now) || forced != null || tankGun;
         // in a helicopter only a door gunner fights (the pilot flies, the cabin waits for the jump); a pilot never fires; nor does anyone under a canopy;
         // in any other machine only the man at a mounted gun and the big tank's crew at their windows
         if (kind() == Kind.PILOT || veh instanceof Parachute || heli && !(kind() == Kind.GUNNER && gunSeat)) mayFight = false;
-        if (veh != null && !(veh instanceof BigTank) && !gunSeat) mayFight = false;
+        if (veh != null && !gunSeat) mayFight = false;
         if (veh == null && jumpedAt >= 0 && landedAt < 0 && !onGround()) mayFight = false;
         if (mode() == Mode.RETREAT && !hitByCityRecently(now)) mayFight = false;
         // the medic fights only when he is shot at (SPEC-08)
@@ -391,9 +393,9 @@ public class Soldier extends PathfinderMob implements Side.Sided {
         // the target: searched every 10 ticks (staggered), sight checked one candidate a tick, the target itself every 5
         if (!mayFight) { target = null; candidates.clear(); }
         else {
-            if (target != null && (!target.isAlive() || target.isRemoved() || distanceToSqr(target) > range * range || (target != forced && !Side.enemies(this, target)))) { target = null; targetVisible = false; }
+            if (target != null && (!target.isAlive() || target.isRemoved() || distanceToSqr(target) > range * range || (target != forced && !Side.enemies(this, target) && !(tankGun && target instanceof net.minecraft.world.entity.monster.Enemy)))) { target = null; targetVisible = false; }
             if (forced != null && target != forced && distanceToSqr(forced) <= range * range) { target = forced; targetVisible = true; burstLeft = 0; }
-            if (forced == null && (now + getId()) % (kind() == Kind.SNIPER ? 20 : 10) == 0) scan(level, range);
+            if (forced == null && (now + getId()) % (kind() == Kind.SNIPER ? 20 : 10) == 0) { if (tankGun) tankScan(level, range); else scan(level, range); }
             if (target != null && (now + getId()) % 5 == 0 && now >= nextShotAt) {
                 targetVisible = sees(target);
                 if (!targetVisible) { candidates.add(0, target); target = null; }   // lost sight: look at the others first
@@ -462,15 +464,23 @@ public class Soldier extends PathfinderMob implements Side.Sided {
         if (h != null && h != target && Side.of(h) == Side.Team.CITY && h.isAlive() && distanceToSqr(h) <= range * range) { candidates.remove(h); candidates.add(0, h); }
     }
 
+    /** The big tank's machine gunner: monsters (any time) and, in a war, the city's units, nearest first. */
+    private void tankScan(ServerLevel level, double range) {
+        candidates.clear();
+        boolean war = War.active();
+        AABB box = getBoundingBox().inflate(range, range * 0.5, range);
+        List<Entity> found = level.getEntities(this, box, e -> e.isAlive() && !e.isSpectator() && distanceToSqr(e) <= range * range
+                && (e instanceof net.minecraft.world.entity.monster.Enemy && e instanceof LivingEntity
+                    || war && Side.of(e) == Side.Team.CITY && !(e instanceof net.minecraft.world.entity.npc.villager.AbstractVillager)));
+        found.sort(java.util.Comparator.comparingDouble(this::distanceToSqr));
+        for (int i = 0; i < Math.min(6, found.size()); i++) if (found.get(i) != target) candidates.add(found.get(i));
+    }
+
     /** One ray: can I see it (from the window when seated)? */
     private boolean sees(Entity e) {
         raysThisTick++;
         Vec3 from = getEyePosition();
-        if (getVehicle() instanceof BigTank bt) {
-            Vec3 w = bt.crewFire(this, e.getBoundingBox().getCenter());
-            if (w == null) return false;   // not out of my side's windows
-            from = w;
-        } else if (getVehicle() instanceof GunMount h && h.isGunSeat(this)) {
+        if (getVehicle() instanceof GunMount h && h.isGunSeat(this)) {
             Vec3 w = h.doorGunFire(this, e.getBoundingBox().getCenter(), false);
             if (w == null) return false;   // not in my gun's arc
             from = w;
@@ -510,15 +520,11 @@ public class Soldier extends PathfinderMob implements Side.Sided {
         }
         Vec3 from = getEyePosition().add(0, -0.25, 0);
         double range = Math.min(gun.range, RANGE);
-        if (seated && getVehicle() instanceof BigTank bt) {
-            Vec3 w = bt.crewFire(this, aimAt);
-            if (w == null) return;
-            from = w;
-        } else if (seated && getVehicle() instanceof GunMount h && h.isGunSeat(this)) {
+        if (seated && getVehicle() instanceof GunMount h && h.isGunSeat(this)) {
             Vec3 w = h.doorGunFire(this, aimAt, true);
             if (w == null) return;
             from = w;
-            range = h instanceof Helicopter ? HELI_SHOT : Humvee.GUN_SHOT;
+            range = h instanceof Helicopter ? HELI_SHOT : h instanceof BigTank ? BigTank.MG_SHOT : Humvee.GUN_SHOT;
         }
         boolean sniper = kind() == Kind.SNIPER && gun == ModItems.SNIPER_RIFLE;
         if (sniper) range = SNIPER_SHOT;

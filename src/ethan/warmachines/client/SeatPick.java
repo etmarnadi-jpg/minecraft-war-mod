@@ -43,6 +43,12 @@ public final class SeatPick {
             // the server takes a right-click within reach + 3 of the box: stay inside that
             if (t >= 0 && t <= bestT && Math.sqrt(m.getBoundingBox().distanceToSqr(eye)) <= reach + 2.9) { bestT = t; best = m; }
         }
+        // walking inside a big tank (it is hidden from his crosshair there): its seats still answer the crosshair
+        Machine in = InsideTank.tank();
+        if (in != null && mine == null) {
+            double t = in.pickAlong(eye, dir, Math.min(bestT, 4.5));
+            if (t >= 0 && t <= bestT) { bestT = t; best = in; }
+        }
         if (best != null) {
             mc.hitResult = new EntityHitResult(best, eye.add(dir.scale(bestT)));
             mc.crosshairPickEntity = best;

@@ -46,13 +46,15 @@ public class SoldierRenderer extends HumanoidMobRenderer<Soldier, SoldierRenderS
         SoldierRenderState s = new SoldierRenderState();
         for (Soldier.Kind k : Soldier.Kind.values())
             for (float a = 0f; a <= 1f; a += 0.25f) {
-                for (int m = 0; m < 6; m++) {
+                for (int m = 0; m < 13; m++) {
                     s.doorGunner = m == 1; s.heliPilot = m == 2; s.chute = m == 3; s.humveeGunner = m == 4; s.benchSit = m == 5;
+                    s.tankRole = m >= 6 ? m - 6 : 0;
                     s.kind = k; s.aim = a; s.reload = 0f; s.recoil = a; SoldierPose.compute(s);
                     s.reload = a; SoldierPose.compute(s);
                 }
             }
         s.doorGunner = s.heliPilot = s.chute = s.humveeGunner = s.benchSit = false;
+        s.tankRole = 0;
         System.out.println("[warmachines] soldier meshes and poses ready: " + tri + " triangles in " + (System.nanoTime() - t0) / 1_000_000 + " ms");
     }
 
@@ -85,6 +87,8 @@ public class SoldierRenderer extends HumanoidMobRenderer<Soldier, SoldierRenderS
         s.isCrouching = false;
         // war phase 7: in a helicopter (at a door gun, flying it, in the cabin) or under a parachute
         s.doorGunner = s.heliPilot = s.aircrew = s.chute = s.humveeGunner = s.benchSit = false;
+        s.tankRole = 0;
+        s.tankHeld = 0;
         net.minecraft.world.entity.Entity v = e.getVehicle();
         if (v instanceof ethan.warmachines.entity.Humvee hv && hv.isGunSeat(e)) {
             // war spec 08: standing in the hatch behind the roof gun, turned with it, both hands on its spade grips
@@ -105,6 +109,21 @@ public class SoldierRenderer extends HumanoidMobRenderer<Soldier, SoldierRenderS
                 // vanilla turns a passenger's body with the vehicle; a door gunner turns with his gun on the pintle
                 s.bodyRot = Mth.rotLerp(partial, e.yBodyRotO, e.yBodyRot);
                 s.yRot = Mth.wrapDegrees(Mth.rotLerp(partial, e.yHeadRotO, e.yHeadRot) - s.bodyRot);
+            }
+        } else if (v instanceof ethan.warmachines.entity.BigTank bt) {
+            // SPEC-04B: the machine gunners at their pintle guns like door gunners; the rest of the crew at their work
+            int seat = bt.seatOf(e);
+            if (seat >= ethan.warmachines.entity.BigTank.MG_FIRST && seat <= ethan.warmachines.entity.BigTank.MG_LAST) {
+                if (s.kind == Soldier.Kind.GUNNER) {
+                    s.doorGunner = true;
+                    s.bodyRot = Mth.rotLerp(partial, e.yBodyRotO, e.yBodyRot);
+                    s.yRot = Mth.wrapDegrees(Mth.rotLerp(partial, e.yHeadRotO, e.yHeadRot) - s.bodyRot);
+                }
+            } else if (seat >= 0) {
+                // vanilla turns a passenger's body with the vehicle: the crew face the way their station faces
+                s.bodyRot = bt.seatYaw(seat);
+                s.yRot = Mth.wrapDegrees(Mth.rotLerp(partial, e.yHeadRotO, e.yHeadRot) - s.bodyRot);
+                TankCrewPose.extract(bt, seat, e, s, partial);
             }
         } else if (v instanceof ethan.warmachines.entity.Parachute) {
             s.chute = true;

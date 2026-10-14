@@ -1,17 +1,17 @@
 #!/usr/bin/env python3
-"""Paints the big tank's texture (512 x 512), war phase 4. The layout must match client/BigTankMesh.java:
+"""Paints the big tank's texture (1024 x 1024), war phase 8C (SPEC-04B, the walk-in tank). The layout must match
+client/BigTankMesh.java:
 
-  outside, planar views at 20 px a block:
-    top    u 0..128   v 0..272  (x -3.2..3.2 -> u, z -6.8..6.8 -> v, front at the top)
-    right  u 128..400 v 0..108  (u = (6.8 - z) * 20: front at the right; v = (5.4 - y) * 20)
-    left   u 128..400 v 108..216 (u = (z + 6.8) * 20: front at the left)
-    front  u 128..256 v 216..324 (u = (3.2 - x) * 20)
-    back   u 256..384 v 216..324 (u = (x + 3.2) * 20)
-  inside, planar at 22 px a block:
-    side walls u 0..126 v 280..320 (u = (z + 3.25) * 22, v = (4.45 - y) * 22)
-    front/back u 0..96 v 324..364 (u = (x + 2.15) * 22)
-    floor   u 400..496 v 0..126, ceiling u 400..496 v 130..256 (u = (x + 2.15) * 22, v = (z + 3.25) * 22)
-  wheel faces, track link, screens at u 384..512 v 280..440; 16 x 16 colour patches in rows v 448.. (row 0) and 464.. (row 1).
+  outside, planar views at 16 px a block:
+    top    u 0..232   v 0..480  (u = (x + 7.25) * 16, v = (z + 14.5) * 16, front at the top)
+    right  u 240..720 v 0..176  (u = 240 + (15.5 - z) * 16: front at the right; v = (11 - y) * 16)
+    left   u 240..720 v 180..356 (u = 240 + (z + 14.5) * 16: front at the left)
+    front  u 240..472 v 360..536 (u = 240 + (7.25 - x) * 16)
+    back   u 480..712 v 360..536 (u = 480 + (x + 7.25) * 16)
+  tiles: grating u 736..800 v 0..64, wall panel 800..864, hazard 864..928; road wheel 736..864 v 64..192, idler
+  864..992 v 64..192, sprocket 736..864 v 192..320, track link 864..992 v 192..256, screens 864..992 v 256..320,
+  736..864 v 320..384, 864..992 v 320..384, map 736..864 v 384..512, red cross 864..928 v 384..448;
+  16 x 16 colour patches in the bottom 64 rows (row 0 at v 960). The glass patch is nearly clear (alpha 12).
 """
 import math
 import random
@@ -19,7 +19,7 @@ import random
 import numpy as np
 from PIL import Image
 
-W = H = 512
+W = H = 1024
 GREEN, BROWN, BLACKC = np.array([78, 88, 52.]), np.array([96, 78, 52.]), np.array([40, 40, 34.])
 MUD = np.array([92, 80, 60.])
 WHITE = np.array([226, 226, 214.])
@@ -162,182 +162,160 @@ def chevron_box(u0, v0, sz, col):
 
 
 def paint_texture(path):
-    # ---------------------------------------------------------------- the outside views
-    put(0, 0, camo(272, 128, 11))           # top
-    put(128, 0, camo(108, 272, 12))         # right
-    put(128, 108, camo(108, 272, 13))       # left
-    put(128, 216, camo(108, 128, 14))       # front
-    put(256, 216, camo(108, 128, 15))       # back
-
-    def side_uv(z, y, right):
-        return (128 + ((6.8 - z) if right else (z + 6.8)) * 20, (5.4 - y) * 20 + (0 if right else 108))
+    PXB = 16.0
 
     def top_uv(x, z):
-        return ((x + 3.2) * 20, (z + 6.8) * 20)
+        return ((x + 7.25) * PXB, (z + 14.5) * PXB)
+
+    def side_uv(z, y, right):
+        return (240 + ((15.5 - z) if right else (z + 14.5)) * PXB, (11 - y) * PXB + (0 if right else 180))
 
     def front_uv(x, y):
-        return (128 + (3.2 - x) * 20, 216 + (5.4 - y) * 20)
+        return (240 + (7.25 - x) * PXB, 360 + (11 - y) * PXB)
 
     def back_uv(x, y):
-        return (256 + (x + 3.2) * 20, 216 + (5.4 - y) * 20)
+        return (480 + (x + 7.25) * PXB, 360 + (11 - y) * PXB)
 
-    # mud and dust low on the sides, front and back
-    for v in range(108):
-        y = 5.4 - (v + 0.5) / 20
-        t = min(1.0, max(0.0, (1.7 - y) / 1.2)) * 0.75
-        for base in (0, 108):
-            row = img[base + v, 128:400, :3]
+    # ---------------------------------------------------------------- the outside views: camouflage
+    put(0, 0, camo(480, 232, 11))
+    put(240, 0, camo(176, 480, 12))
+    put(240, 180, camo(176, 480, 13))
+    put(240, 360, camo(176, 232, 14))
+    put(480, 360, camo(176, 232, 15))
+
+    # mud and dust low on the sides, the front and the back
+    for v in range(176):
+        y = 11 - (v + 0.5) / PXB
+        t = min(1.0, max(0.0, (2.2 - y) / 1.6)) * 0.75
+        if t <= 0:
+            continue
+        for base in (0, 180):
+            row = img[base + v, 240:720, :3]
             row[...] = row * (1 - t) + MUD * t
-        for u0 in (128, 256):
-            row = img[216 + v, u0:u0 + 128, :3]
+        for u0 in (240, 480):
+            row = img[360 + v, u0:u0 + 232, :3]
             row[...] = row * (1 - t) + MUD * t
 
     for right in (True, False):
-        # deck line and the skirt top rail, shading under the sponson lip
-        u0, v0 = side_uv(6.8, 2.6, right)
-        u1, _ = side_uv(-6.8, 2.6, right)
-        lo, hi = min(u0, u1), max(u0, u1)
-        darken(lo, v0, hi, v0 + 1, 34)
-        darken(lo, v0 + 1, hi, v0 + 4, 14)
-        _, vs = side_uv(0, 2.12, right)
-        darken(lo, vs, hi, vs + 1, 30)
-        # skirt panel seams and bolt rows
-        for z in (-3.3, -1.2, 0.9, 3.0):
-            uu, va = side_uv(z, 2.12, right)
-            _, vb = side_uv(z, 1.0, right)
+        def hline(z0, z1, y, amt, h=1):
+            ua, vv = side_uv(z0, y, right)
+            ub, _ = side_uv(z1, y, right)
+            darken(min(ua, ub), vv, max(ua, ub), vv + h, amt)
+        # the sill (y 2.9..3.5): a seam on top, a bolt row; the sponson lip; the skirt rail
+        hline(-13.6, 14.6, 3.5, 40)
+        hline(-13.6, 14.6, 2.9, 30)
+        hline(-13.6, 14.6, 2.75, 14, 3)
+        for z10 in range(-134, 146, 8):
+            uu, vv = side_uv(z10 / 10, 3.2, right)
+            rivet(uu, vv)
+        # skirt panel seams (between the 9 panels) and two bolt rows
+        for z in (-9.575, -6.525, -3.475, -0.425, 2.625, 5.675, 8.725, 11.775):
+            uu, va = side_uv(z, 2.9, right)
+            _, vb = side_uv(z, 1.55, right)
             darken(uu - 1, va, uu + 1, vb, 40)
             img[int(va):int(vb), int(uu) + 1, :3] += 14
-        for z10 in range(-52, 54, 7):
-            z = z10 / 10
-            for y in (2.02, 1.1):
-                uu, vv = side_uv(z, y, right)
+        for z10 in range(-124, 136, 6):
+            for y in (2.78, 1.66):
+                uu, vv = side_uv(z10 / 10, y, right)
                 rivet(uu, vv)
-        # cabin: bottom rivet row, a vertical seam behind the windows, AO at the deck
-        for z10 in range(-32, 25, 4):
-            uu, vv = side_uv(z10 / 10, 2.7, right)
-            rivet(uu, vv)
-        for z in (-2.1, 2.0):
-            uu, va = side_uv(z, 4.4, right)
-            _, vb = side_uv(z, 2.6, right)
-            darken(uu, va, uu + 1, vb, 26)
-        # turret band: a seam and its bolts
-        _, vt = side_uv(0, 4.86, right)
-        u2, _ = side_uv(-2.2, 0, right)
-        u3, _ = side_uv(2.2, 0, right)
-        darken(min(u2, u3), vt, max(u2, u3), vt + 1, 24)
-        # number on the middle skirt panel, unit marking on the front panel, flag on the cabin, number on the turret
-        uA, _ = side_uv(0.88 if right else -1.18, 0, right)
-        _, vN = side_uv(0, 1.98, right)
-        text(uA + 3, vN + 1, "217", WHITE, 2)
-        uC, _ = side_uv(-3.9 if right else -4.6, 0, right)
-        _, vC = side_uv(0, 2.0, right)
-        chevron_box(uC + 1, vC + 1, 15, WHITE)
-        uF, _ = side_uv(1.75 if right else 0.3, 0, right)
-        _, vF = side_uv(0, 3.45, right)
-        flag(uF, vF, 28, 14, canton_left=not right)
-        uT, _ = side_uv(1.9 if right else 0.6, 0, right)
-        _, vT = side_uv(0, 5.22, right)
-        text(uT + 1, vT, "217", WHITE, 1, stencil=False)
+        # the number on the middle skirt panel, a unit marking on the front one, the flag on the sill at the back
+        uA, _ = side_uv(1.6 if right else -1.6, 0, right)
+        _, vN = side_uv(0, 2.75, right)
+        text(uA - 18, vN + 1, "217", WHITE, 2)
+        uC, _ = side_uv(-10.0 if right else -11.4, 0, right)
+        _, vC = side_uv(0, 2.75, right)
+        chevron_box(uC, vC + 1, 15, WHITE)
+        uF, _ = side_uv(11.4 if right else 9.4, 0, right)
+        _, vF = side_uv(0, 2.75, right)
+        flag(uF, vF + 1, 28, 15, canton_left=not right)
+        # the turret flank: a number and a seam (turret sides span y 8.2..9.95)
+        uT, _ = side_uv(-3.0 if right else -5.0, 0, right)
+        _, vT = side_uv(0, 9.75, right)
+        text(uT, vT, "217", WHITE, 2)
+        hline(-7.6, -0.4, 9.3, 26)
+        # the rocket pods: stencil and a hazard band
+        uP, _ = side_uv(-4.5 if right else -3.1, 0, right)
+        _, vP = side_uv(0, 9.55, right)
+        text(uP, vP, "RKT", (230, 200, 60), 1, stencil=False)
 
     # ---------------------------------------------------------------- top view
-    # deck seams, engine deck lines, the turret air-recognition chevron, a big number on the front deck
-    for z in (-4.6, -3.4, 2.6, 6.0):
-        u0, v = top_uv(-3.2, z)
-        darken(0, v, 128, v + 1, 34)
-    for x in (-1.55, 1.55):
-        u, v0 = top_uv(x, -4.6)
-        _, v1 = top_uv(x, 6.0)
-        darken(u, v0, u + 1, v1, 22)
-    for x10 in range(-28, 29, 4):
-        for z in (-4.5, 5.9):
+    # sponson seams, deck plates, the turret chevron, a big number on the front deck, the roof frame shadows
+    for x in (-4.65, 4.65):
+        u, v0 = top_uv(x, -13.6)
+        _, v1 = top_uv(x, 14.4)
+        darken(u, v0, u + 1, v1, 30)
+    for z in (-12.5, -9.0, -5.0, 0.0, 5.0, 10.0):
+        _, v = top_uv(0, z)
+        darken(0, v, 232, v + 1, 24)
+    for x10 in range(-68, 69, 8):
+        for z in (-13.3, 14.2):
             u, v = top_uv(x10 / 10, z)
             rivet(u, v)
-    u, v = top_uv(-0.0, -1.55)
-    for k in range(26):
-        for w in range(4):
+    u, v = top_uv(0.0, -7.6)
+    for k in range(40):
+        for w in range(5):
             a = u - k * 1.0 - w * 0.5
             b = u + k * 1.0 + w * 0.5
-            vv = v + k * 1.4 + w
+            vv = v + k * 1.3 + w
             rect(a - 1.2, vv, a + 1.2, vv + 1.2, WHITE, 0.9)
             rect(b - 1.2, vv, b + 1.2, vv + 1.2, WHITE, 0.9)
-    u, v = top_uv(-1.0, -4.45)
-    text(u + 2, v + 1, "217", WHITE, 2)
+    u, v = top_uv(-1.6, -13.4)
+    text(u, v, "217", WHITE, 2)
 
     # ---------------------------------------------------------------- front and back
-    for x in (-1.55, 1.55):
-        u, v0 = front_uv(x, 2.6)
-        _, v1 = front_uv(x, 0.5)
-        darken(u, v0, u + 1, v1, 26)
-    u, v = front_uv(1.25, 2.3)
+    u, v = front_uv(5.6, 3.4)
     text(u, v, "217", WHITE, 2)
-    u, v = front_uv(-0.95, 2.4)
+    u, v = front_uv(-4.6, 3.45)
     chevron_box(u, v, 15, WHITE)
-    u0, v0 = front_uv(1.0, 1.25)
-    rect(u0, v0, u0 + 40, v0 + 6, (36, 36, 30))
-    text(u0 + 2, v0 + 1, "TOW", (230, 200, 60), 1, stencil=False)
-    # cabin front below the windscreen: louvres
-    for i in range(6):
-        u, v = front_uv(-1.6 + i * 0.6, 3.45)
-        rect(u - 10, v, u - 2, v + 1, (30, 30, 26))
-        rect(u - 10, v + 3, u - 2, v + 4, (30, 30, 26))
-    # back: door outline with hinges and handle round the rear window, number on the back plate
-    ua, va = back_uv(-0.95, 4.35)
-    ub, vb = back_uv(0.95, 2.65)
-    darken(ua, va, ub, va + 1, 40)
-    darken(ua, vb - 1, ub, vb, 40)
-    darken(ua, va, ua + 1, vb, 40)
-    darken(ub - 1, va, ub, vb, 40)
-    for y in (4.0, 3.0):
-        u, v = back_uv(-0.98, y)
-        rect(u - 1, v - 3, u + 2, v + 3, (34, 34, 30))
-    u, v = back_uv(0.75, 3.3)
-    rect(u - 3, v - 1, u + 1, v + 1, (150, 150, 140))
-    u, v = back_uv(-1.0, 2.2)
+    for x in (-4.65, 4.65):
+        u, v0 = front_uv(x, 3.0)
+        _, v1 = front_uv(x, 0.75)
+        darken(u, v0, u + 1, v1, 26)
+    u0, v0 = front_uv(1.2, 1.5)
+    rect(u0, v0, u0 + 40, v0 + 7, (36, 36, 30))
+    text(u0 + 3, v0 + 1, "TOW", (230, 200, 60), 1, stencil=False)
+    # back: hazard stripes along the ramp opening's sides, the number, a "KEEP CLEAR" plate on the ramp
+    for x in (-3.0, 2.85):
+        ua, va = back_uv(x, 4.6)
+        _, vb = back_uv(x, 0.9)
+        for vv in range(int(va), int(vb)):
+            for uu in range(int(ua), int(ua) + 3):
+                img[vv, uu, :3] = (230, 190, 30) if ((vv // 4) % 2 == 0) else (24, 24, 20)
+    u, v = back_uv(-5.8, 3.4)
     text(u, v, "217", WHITE, 2)
+    u0, v0 = back_uv(-1.5, 2.6)
+    rect(u0, v0, u0 + 48, v0 + 9, (36, 36, 30))
+    text(u0 + 2, v0 + 1, "KEEP CLEAR", (230, 200, 60), 1, stencil=False)
 
-    # ---------------------------------------------------------------- inside
     rng = np.random.default_rng(5)
-    def interior(u0, v0, w, h, base, seam_every, kick_y=None):
-        a = np.ones((h, w, 3), np.float32) * np.array(base, np.float32) + rng.normal(0, 3, (h, w, 1))
-        put(u0, v0, a)
-        for k in range(0, w, seam_every):
-            darken(u0 + k, v0, u0 + k + 1, v0 + h, 30)
-            img[v0:v0 + h, u0 + k + 1, :3] += 12
-            for vv in range(v0 + 3, v0 + h - 2, 6):
-                rivet(u0 + k + 3, vv)
-        if kick_y is not None:
-            kv = int(v0 + (4.45 - kick_y) * 22)
-            rect(u0, kv, u0 + w, v0 + h, (96, 102, 90))
-            darken(u0, kv, u0 + w, kv + 1, 30)
-        # labels
-        for _ in range(w // 30):
-            lu, lv = u0 + int(rng.integers(4, max(5, w - 14))), v0 + int(rng.integers(4, max(5, h - 10)))
-            rect(lu, lv, lu + 10, lv + 4, (200, 196, 160))
-            rect(lu + 1, lv + 1, lu + 9, lv + 2, (60, 60, 50))
-    interior(0, 280, 126, 40, (152, 160, 142), 22, kick_y=3.05)
-    interior(0, 324, 96, 40, (152, 160, 142), 22, kick_y=3.05)
-    # floor: anti-slip grating
-    fl = np.ones((126, 96, 3), np.float32) * np.array([82, 84, 78], np.float32)
-    put(400, 0, fl)
-    for v in range(0, 126):
-        for u in range(0, 96):
-            if (u % 5 in (1, 2, 3)) and (v % 5 in (1, 2, 3)):
-                img[v, 400 + u, :3] = (34, 35, 32)
-            elif u % 5 == 0 or v % 5 == 0:
-                img[v, 400 + u, :3] += 18
-    darken(400, 60, 496, 62, 20)
-    # ceiling: light panels with seams and rivets
-    ce = np.ones((126, 96, 3), np.float32) * np.array([176, 182, 168], np.float32) + rng.normal(0, 2.5, (126, 96, 1))
-    put(400, 130, ce)
-    for k in range(0, 126, 22):
-        darken(400, 130 + k, 496, 131 + k, 26)
-    for k in range(0, 96, 24):
-        darken(400 + k, 130, 401 + k, 256, 22)
-    for v in range(132, 256, 6):
-        for u in range(404, 496, 24):
-            rivet(u, v)
 
-    # ---------------------------------------------------------------- discs, link, screens
+    # ---------------------------------------------------------------- tiles: grating, wall panel, hazard
+    g = np.ones((64, 64, 3), np.float32) * np.array([86, 88, 82], np.float32) + rng.normal(0, 3, (64, 64, 1))
+    for vv in range(64):
+        for uu in range(64):
+            if (uu % 8 in (2, 3, 4, 5)) and (vv % 8 in (2, 3, 4, 5)):
+                g[vv, uu] = (34, 35, 32)
+            elif uu % 8 == 0 or vv % 8 == 0:
+                g[vv, uu] += 22
+    g[0, :] -= 26; g[:, 0] -= 26; g[63, :] -= 16; g[:, 63] -= 16
+    put(736, 0, g)
+    wp = np.ones((64, 64, 3), np.float32) * np.array([150, 158, 140], np.float32) + rng.normal(0, 3, (64, 64, 1))
+    wp[0:2, :] -= 34; wp[:, 0:2] -= 34; wp[62:, :] += 10
+    for k in (6, 58):
+        for j in range(6, 60, 13):
+            wp[k, j] += 26; wp[k + 1, j + 1] -= 24
+            wp[j, k] += 26; wp[j + 1, k + 1] -= 24
+    wp[24:34, 10:30] = (200, 196, 160)
+    wp[26:28, 12:28] = (60, 60, 50)
+    wp[30:31, 12:22] = (60, 60, 50)
+    put(800, 0, wp)
+    hz = np.zeros((64, 64, 3), np.float32)
+    for vv in range(64):
+        for uu in range(64):
+            hz[vv, uu] = (230, 190, 30) if ((uu + vv) // 8) % 2 == 0 else (24, 24, 20)
+    put(864, 0, hz)
+
+    # ---------------------------------------------------------------- discs, link, screens, map, red cross
     def disc_img(size, painter):
         a = np.zeros((size, size, 3), np.float32)
         for y in range(size):
@@ -347,91 +325,118 @@ def paint_texture(path):
         return a
 
     def road(r, th):
-        if r > 0.84: return (30, 30, 30)
-        if r > 0.8: return (52, 54, 50)
-        holes = 8
-        a = (th / (2 * math.pi) * holes) % 1.0
+        if r > 0.86: return (30, 30, 30)
+        if r > 0.82: return (52, 54, 50)
+        a = (th / (2 * math.pi) * 8) % 1.0
         if 0.48 < r < 0.68 and abs(a - 0.5) < 0.16: return (26, 26, 24)
         if r < 0.2: return (110, 112, 104) if r > 0.15 else (66, 72, 48)
-        if abs(r - 0.28) < 0.04 and (th / (2 * math.pi) * 8) % 1.0 < 0.3: return (140, 140, 130)
+        if abs(r - 0.28) < 0.03 and (th / (2 * math.pi) * 8) % 1.0 < 0.3: return (140, 140, 130)
         shade = 1 - 0.25 * r
         return (int(74 * shade), int(84 * shade), int(50 * shade))
-    put(384, 280, disc_img(64, road))
+    put(736, 64, disc_img(128, road))
 
     def idl(r, th):
-        if r > 0.86: return (96, 98, 92)
+        if r > 0.88: return (96, 98, 92)
         a = (th / (2 * math.pi) * 10) % 1.0
         if 0.42 < r < 0.7 and abs(a - 0.5) < 0.18: return (26, 26, 24)
         if r < 0.24: return (60, 66, 44)
         return (70, 80, 48)
-    put(448, 280, disc_img(64, idl))
+    put(864, 64, disc_img(128, idl))
 
     def spr(r, th):
-        if r > 0.9: return (100, 100, 94)
+        if r > 0.92: return (100, 100, 94)
         a = (th / (2 * math.pi) * 6) % 1.0
         if 0.4 < r < 0.65 and abs(a - 0.5) < 0.2: return (26, 26, 24)
-        if abs(r - 0.3) < 0.04 and (th / (2 * math.pi) * 10) % 1.0 < 0.35: return (150, 148, 136)
+        if abs(r - 0.3) < 0.03 and (th / (2 * math.pi) * 10) % 1.0 < 0.35: return (150, 148, 136)
         return (64, 72, 44)
-    put(384, 344, disc_img(64, spr))
+    put(736, 192, disc_img(128, spr))
 
-    link = np.ones((32, 64, 3), np.float32) * np.array([66, 64, 60], np.float32) + rng.normal(0, 4, (32, 64, 1))
-    link[6:26, 8:56] = (28, 28, 27)
-    link[0:2, :] += 30
-    link[30:32, :] -= 20
-    link[:, 30:34] = (88, 86, 80)
-    put(448, 344, link)
+    link = np.ones((64, 128, 3), np.float32) * np.array([66, 64, 60], np.float32) + rng.normal(0, 4, (64, 128, 1))
+    link[12:52, 16:112] = (28, 28, 27)
+    link[0:3, :] += 30
+    link[61:, :] -= 20
+    link[:, 60:68] = (88, 86, 80)
+    put(864, 192, link)
 
-    def screen(u0, v0, kind):
-        a = np.ones((32, 64, 3), np.float32) * np.array([4, 18, 16], np.float32)
+    def screen(u0, v0, w, h, kind):
+        a = np.ones((h, w, 3), np.float32) * np.array([4, 18, 16], np.float32)
         cy = np.array([60, 230, 240], np.float32)
         gr = np.array([60, 240, 110], np.float32)
         am = np.array([255, 176, 40], np.float32)
-        if kind == 0:   # map / radar
-            for k in range(0, 64, 8): a[:, k] = a[:, k] * 0.5 + cy * 0.25
-            for k in range(0, 32, 8): a[k, :] = a[k, :] * 0.5 + cy * 0.25
-            for t in range(0, 60):
-                ang = t / 60 * 2 * math.pi
-                a[int(16 + 12 * math.sin(ang)) % 32, int(32 + 12 * math.cos(ang)) % 64] = cy
-            for t in range(13):
-                a[16 - int(t * 0.6), 32 + t] = gr
-            a[9:11, 40:42] = am
-            a[20:22, 22:24] = am
-        elif kind == 1:   # gun camera: horizon, range marks, crosshair
-            a[18:, :] = (8, 30, 22)
-            a[18, :] = cy * 0.7
-            a[15:17, 31:33] = cy
-            a[16, 22:30] = cy
-            a[16, 34:42] = cy
-            a[6:14, 32] = cy
-            a[18:26, 32] = cy
-            for k in range(4): a[3, 4 + k * 3] = gr
-            a[27:29, 4:20] = gr
-        else:   # status bars
-            for i, (ln, col) in enumerate([(50, gr), (34, gr), (20, am), (44, cy), (12, (240, 60, 50))]):
-                a[3 + i * 6:6 + i * 6, 4:4 + ln] = col
+        if kind == 0:   # radar
+            for k in range(0, w, 12): a[:, k] = a[:, k] * 0.5 + cy * 0.25
+            for k in range(0, h, 12): a[k, :] = a[k, :] * 0.5 + cy * 0.25
+            for rr in (10, 20, 28):
+                for t in range(0, 160):
+                    ang = t / 160 * 2 * math.pi
+                    yy, xx = int(h / 2 + rr * math.sin(ang)), int(w / 2 + rr * math.cos(ang))
+                    if 0 <= yy < h and 0 <= xx < w: a[yy, xx] = cy * 0.8
+            for t in range(28):
+                a[int(h / 2 - t * 0.6), int(w / 2 + t)] = gr
+            a[18:21, 80:83] = am
+            a[40:43, 44:47] = am
+            a[12:15, 30:33] = (240, 60, 50)
+        elif kind == 1:   # driver camera: horizon, road lines, range marks, crosshair
+            a[h // 2:, :] = (8, 30, 22)
+            a[h // 2, :] = cy * 0.7
+            for t in range(h // 2):
+                xa = int(w / 2 - 6 - t * 1.4); xb = int(w / 2 + 6 + t * 1.4)
+                if 0 <= xa < w: a[h // 2 + t, xa] = gr
+                if 0 <= xb < w: a[h // 2 + t, xb] = gr
+            a[h // 2 - 12:h // 2 - 4, w // 2] = cy
+            a[h // 2 - 8, w // 2 - 8:w // 2 + 8] = cy
+            for k in range(6): a[5, 6 + k * 5] = gr
+        else:   # status bars and a speed dial
+            for i, (ln, col) in enumerate([(70, gr), (52, gr), (30, am), (64, cy), (16, (240, 60, 50))]):
+                a[6 + i * 11:12 + i * 11, 8:8 + ln] = col
+            for t in range(90):
+                ang = math.pi * (0.75 + t / 90 * 1.5)
+                yy, xx = int(32 + 20 * math.sin(ang)), int(102 + 20 * math.cos(ang))
+                if 0 <= yy < h and 0 <= xx < w: a[yy, xx] = am
         a[0, :] = a[-1, :] = (30, 34, 32)
         a[:, 0] = a[:, -1] = (30, 34, 32)
         put(u0, v0, a)
-    screen(448, 376, 0)
-    screen(384, 408, 1)
-    screen(448, 408, 2)
+    screen(864, 256, 128, 64, 0)
+    screen(736, 320, 128, 64, 1)
+    screen(864, 320, 128, 64, 2)
 
-    # ---------------------------------------------------------------- 16 x 16 colour patches
+    # the map on the map table: land, a river, roads, grid squares, red and blue marks
+    mp = np.ones((128, 128, 3), np.float32) * np.array([196, 190, 150], np.float32) + rng.normal(0, 4, (128, 128, 1))
+    hills = smooth_noise(128, 128, 16, rng)
+    mp[hills > 0.62] = (150, 170, 110)
+    mp[hills > 0.75] = (120, 140, 90)
+    for t in range(128):
+        yy = int(64 + 26 * math.sin(t / 18.0))
+        mp[max(0, yy - 2):yy + 2, t] = (90, 130, 190)
+    for k in range(0, 128, 16):
+        mp[:, k] -= 30
+        mp[k, :] -= 30
+    for t in range(128):
+        mp[t, int(30 + t * 0.5) % 128] = (40, 40, 40)
+    mp[20:30, 90:100] = (200, 40, 30)
+    mp[90:98, 30:40] = (40, 60, 180)
+    mp[0:2, :] = mp[-2:, :] = mp[:, 0:2] = mp[:, -2:] = (70, 60, 40)
+    put(736, 384, mp)
+    cr = np.ones((64, 64, 3), np.float32) * np.array([236, 236, 230], np.float32)
+    cr[8:56, 24:40] = (200, 30, 30)
+    cr[24:40, 8:56] = (200, 30, 30)
+    put(864, 384, cr)
+
+    # ---------------------------------------------------------------- 16 x 16 colour patches (bottom 64 rows)
     def patch(col, row, base, noise=3, fn=None):
         a = np.ones((16, 16, 3), np.float32) * np.array(base, np.float32) + rng.normal(0, noise, (16, 16, 1))
         if fn: fn(a)
-        put(col * 16, 448 + row * 16, a)
+        put(col * 16, 960 + row * 16, a)
 
-    def glass_fn(a): pass
-    patch(0, 0, (176, 214, 226), 2)
-    patch(1, 0, (40, 42, 38))
-    patch(2, 0, (112, 114, 108), 6)
-    patch(3, 0, (30, 30, 30), 2)
+    patch(0, 0, (244, 248, 250), 0)        # glass: white, nearly clear (alpha set below)
+    patch(1, 0, (40, 42, 38))              # frame
+    patch(2, 0, (112, 114, 108), 6)        # steel
+    patch(3, 0, (30, 30, 30), 2)           # rubber
     def seat_fn(a):
         a[::4, :] -= 14
         a[:, ::4] -= 10
     patch(4, 0, (64, 70, 46), 3, seat_fn)
-    patch(5, 0, (255, 250, 226), 1)
+    patch(5, 0, (255, 250, 226), 1)        # light
     def brass_fn(a):
         a[:, 5:8] += 40
         a[:, 12:] -= 30
@@ -490,7 +495,7 @@ def paint_texture(path):
     def ext_fn(a):
         a[6:10, :] = (230, 230, 220)
     patch(31, 0, (196, 30, 28), 3, ext_fn)
-    # row 1: panel with switches, console top, padded seat back, radio, black vent
+    # row 1
     def panel_fn(a):
         a[...] = (88, 94, 86)
         for i in range(2, 14, 4):
@@ -518,10 +523,26 @@ def paint_texture(path):
         a[...] = (20, 20, 20)
         a[::3, :] = (60, 60, 56)
     patch(4, 1, (0, 0, 0), 0, vent_fn)
+    def mattress_fn(a):
+        a[::5, :] -= 16
+    patch(5, 1, (178, 176, 160), 3, mattress_fn)
+    def blanket_fn(a):
+        a[:, ::6] -= 18
+        a[::6, :] -= 12
+    patch(6, 1, (82, 96, 60), 3, blanket_fn)
+    def mat_fn(a):
+        a[::2, :] -= 12
+    patch(7, 1, (40, 40, 38), 2, mat_fn)
+    def ammo_fn(a):
+        a[2:5, 3:13] = (210, 190, 60)
+        a[0, :] += 20
+        a[:, 0] += 12
+    patch(8, 1, (70, 80, 46), 3, ammo_fn)
+    patch(9, 1, (60, 110, 200), 3)
 
     out = np.clip(img, 0, 255).astype(np.uint8)
-    # the glass patch is see-through (about 35% opaque)
-    out[448:464, 0:16, 3] = 90
+    # the glass patch: almost clear (5%); the renderer draws it with no depth write
+    out[960:976, 0:16, 3] = 12
     Image.fromarray(out, "RGBA").save(path)
 
 

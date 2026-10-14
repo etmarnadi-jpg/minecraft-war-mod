@@ -23,6 +23,7 @@ public class SoldierGunLayer extends RenderLayer<SoldierRenderState, SoldierMode
 
     @Override
     public void submit(PoseStack pose, SubmitNodeCollector out, int light, SoldierRenderState s, float yRot, float xRot) {
+        if (s.posed && !s.isInvisible && s.tankHeld != 0) TankCrewPose.drawHeld(pose, out, s, light);
         if (!s.posed || s.isInvisible || s.noGun) return;
         pose.pushPose();
         pose.translate(s.gunO[0] / 16f, s.gunO[1] / 16f, s.gunO[2] / 16f);

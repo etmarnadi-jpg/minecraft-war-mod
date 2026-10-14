@@ -50,6 +50,13 @@ final class SeatTable {
         if (s >= 0) { ids[s] = e.getId(); sync(); }
     }
 
+    /** Server: a rider just added goes in seat s (the big tank chooses by kind). */
+    void put(Entity e, int s) {
+        for (int i = 0; i < ids.length; i++) if (ids[i] == e.getId()) ids[i] = -1;
+        ids[s] = e.getId();
+        sync();
+    }
+
     /** Server: a rider left. */
     void removed(Entity e) {
         int s = of(e);

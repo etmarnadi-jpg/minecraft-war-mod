@@ -493,7 +493,7 @@ public abstract class Machine extends Mob implements ethan.warmachines.Side.Side
             if (dmg > 0f) {
                 AABB box = getBoundingBox().inflate(0.35, 0.1, 0.35);
                 List<LivingEntity> hit = sl.getEntitiesOfClass(LivingEntity.class, box,
-                        e -> e != this && !hasPassenger(e) && !(e instanceof Machine) && e.isAlive());
+                        e -> e != this && !hasPassenger(e) && !(e instanceof Machine) && e.isAlive() && crushes(e));
                 for (LivingEntity e : hit) {
                     e.hurtServer(sl, sl.damageSources().generic(), dmg);
                     e.push(v.x * 0.8, 0.4, v.z * 0.8);
@@ -502,12 +502,18 @@ public abstract class Machine extends Mob implements ethan.warmachines.Side.Side
         }
     }
 
+    /** The most nose-up tilt while climbing (degrees); the 28-block big tank tilts less. */
+    protected float maxTilt() { return MAX_TILT; }
+
+    /** True if this creature in the way gets crushed (the big tank never crushes people walking inside it). */
+    protected boolean crushes(LivingEntity e) { return true; }
+
     /** Nose up while climbing, smoothly. The side that moves the machine knows; the server tells everyone else. */
     private void updateTilt() {
         tiltO = tilt;
         float target;
         if (isLocalInstanceAuthoritative()) {
-            target = climbing ? MAX_TILT : 0f;
+            target = climbing ? maxTilt() : 0f;
         } else if (!level().isClientSide()) {
             // a player drives it from their own game: the server sees it go up fast while hardly moving forward (a
             // climb), not the one-block step of normal driving. Moves can arrive two in one tick, so look 4 ticks back.
@@ -516,13 +522,13 @@ public abstract class Machine extends Mob implements ethan.warmachines.Side.Side
             seen[seenAt++ % seen.length] = now;
             double rise = old == null ? 0 : now.y - old.y;
             double flat = old == null ? 0 : Math.hypot(now.x - old.x, now.z - old.z);
-            target = rise > 0.8 && flat < rise ? MAX_TILT : 0f;
+            target = rise > 0.8 && flat < rise ? maxTilt() : 0f;
         } else {
             target = entityData.get(DATA_PITCH);
         }
         tilt += (target - tilt) * 0.25f;
         if (Math.abs(tilt - target) < 0.05f) tilt = target;
-        tilt = Mth.clamp(tilt, 0f, MAX_TILT);
+        tilt = Mth.clamp(tilt, 0f, maxTilt());
         if (!level().isClientSide()) entityData.set(DATA_PITCH, tilt);
     }
 

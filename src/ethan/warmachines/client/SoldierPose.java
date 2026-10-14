@@ -276,6 +276,18 @@ public final class SoldierPose {
         P base = new P(), aim = new P(), rel = new P();
         float scale;
         s.noGun = false;
+        if (s.tankRole != 0) {
+            // the big tank's crew at their work (TankCrewPose): no gun in the hands
+            s.posed = true;
+            s.noGun = true;
+            s.stance = 0f; s.lean = s.crewLean; s.headPitch = s.crewHead; s.headRoll = 0f; s.leftFree = false;
+            System.arraycopy(s.crewR, 0, s.handR, 0, 3);
+            System.arraycopy(s.crewL, 0, s.handL, 0, 3);
+            boolean out = s.tankRole == TankCrewPose.DRIVER || s.tankRole == TankCrewPose.GUNNER;
+            set(s.poleR, -0.6f, out ? 0.5f : 1f, out ? 0.6f : 0.2f);
+            set(s.poleL, 0.6f, out ? 0.5f : 1f, out ? 0.6f : 0.2f);
+            return;
+        }
         if (s.chute || s.heliPilot || s.kind == Soldier.Kind.PILOT) {
             // no gun: the pilot never carries one (SPEC-07); a paratrooper's rifle is slung while he hangs under the canopy
             if (!s.chute && !s.heliPilot) { s.posed = false; s.noGun = true; return; }

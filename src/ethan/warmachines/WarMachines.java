@@ -231,6 +231,12 @@ public class WarMachines implements ModInitializer {
             if (v instanceof ethan.warmachines.entity.Helicopter h) { if (h.lowOrLanded()) context.player().stopRiding(); }
             else if (v instanceof ethan.warmachines.entity.Machine) context.player().stopRiding();
         });
+        // war spec 04B: walking inside the big tank (who is inside, carried; the bay, the ramp, orders to the driver)
+        PayloadTypeRegistry.clientboundPlay().register(InsideTankPayload.TYPE, InsideTankPayload.CODEC);
+        PayloadTypeRegistry.serverboundPlay().register(TankBayPayload.TYPE, TankBayPayload.CODEC);
+        ServerPlayNetworking.registerGlobalReceiver(TankBayPayload.TYPE, (payload, context) -> Inside.handle(context.player(), payload));
+        net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents.END_SERVER_TICK.register(Inside::tick);
+        net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents.DISCONNECT.register((handler, server) -> Inside.forget(handler.getPlayer().getUUID()));
         PayloadTypeRegistry.serverboundPlay().register(DoomPayload.TYPE, DoomPayload.CODEC);
         ServerPlayNetworking.registerGlobalReceiver(DoomPayload.TYPE, (payload, context) -> Doom.handle(context.player(), payload.action()));
         net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents.END_SERVER_TICK.register(Doom::tick);
@@ -278,7 +284,11 @@ public class WarMachines implements ModInitializer {
         net.fabricmc.fabric.api.entity.event.v1.ServerLivingEntityEvents.ALLOW_DAMAGE.register((entity, source, amount) -> {
             if (entity instanceof net.minecraft.world.entity.animal.golem.IronGolem && source.getEntity() instanceof net.minecraft.server.level.ServerPlayer sp) Village.provoke(sp);
             // inside the big tank: armoured, nothing aimed at the tank (bullets, arrows, blasts, blows from outside) gets through
-            if (entity.getVehicle() instanceof ethan.warmachines.entity.BigTank bt && bt.shields(entity, source)) { shieldedInBigTank++; return false; }
+            if (entity.getRootVehicle() instanceof ethan.warmachines.entity.BigTank bt && bt != entity && bt.shields(entity, source)) { shieldedInBigTank++; return false; }
+            // just put out of a wrecked big tank: its blast does not reach him
+            if (source.is(net.minecraft.tags.DamageTypeTags.IS_EXPLOSION) && Inside.sheltered(entity)) { Inside.damageBlocked++; return false; }
+            // war spec 04B: walking inside the big tank: nothing hurts (bullets, arrows, blows, blasts, falls, fire)
+            if (Inside.serverTank(entity) != null && !source.is(net.minecraft.tags.DamageTypeTags.BYPASSES_INVULNERABILITY)) { Inside.damageBlocked++; return false; }
             // in a helicopter: the crew and riders are safe until it is below 25% health
             if (entity.getVehicle() instanceof ethan.warmachines.entity.Helicopter h && h.shields(entity, source)) return false;
             if (entity.getVehicle() instanceof ethan.warmachines.entity.Parachute && source.is(net.minecraft.tags.DamageTypeTags.IS_FALL)) return false;
