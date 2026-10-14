@@ -1,0 +1,1643 @@
+package ethan.warmachines;
+
+import ethan.warmachines.entity.BigTank;
+import ethan.warmachines.entity.FighterJet;
+import ethan.warmachines.entity.Helicopter;
+import ethan.warmachines.entity.Howitzer;
+import ethan.warmachines.entity.Humvee;
+import ethan.warmachines.entity.Machine;
+import ethan.warmachines.entity.SiegeEngine;
+import ethan.warmachines.entity.Soldier;
+import ethan.warmachines.entity.Tank;
+import ethan.warmachines.entity.Transport;
+import ethan.warmachines.entity.TroopTruck;
+import net.minecraft.core.BlockPos;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.TicketType;
+import net.minecraft.util.Mth;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.levelgen.Heightmap;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.Vec3;
+
+import java.util.*;
+
+/**
+ * War phase 11 (SPEC-11): the war manager. When the war is launched (the red button, the radio, /war launch: any of
+ * them, it watches {@link War#active()}) it takes the army of Fort Iron and sends it at Stonehaven:
+ * <ul>
+ * <li>the big tank leads with its crew, drives out of its hangar and down the road, stops 60 from the gate and sends its
+ *     two small tanks down the ramp; the 4 tanks of the tank yard follow in a column and spread out 22 apart 55 from the
+ *     gate, turn their hulls and fire: the city's engines first, then golems, then fighters, then the closed gate until it
+ *     is breached, then they drive through it; stuck for 4 s: back up 8 and turn 30 degrees;</li>
+ * <li>the soldiers board the troop Humvees and trucks (the gun Humvees get gunners), are carried to 45 from the gate and
+ *     form a 30-wide line 32 from the wall; after the breach they press on through the gate, go for any fighter within 40
+ *     and otherwise into the keep's hall under the flag (the hall counts as the flag: {@link Flag#HALL}); a fighter they
+ *     stand next to for 30 s without killing (up a wall, inside a block) is left to the tanks and jets; snipers take high ground 70 out; medics follow the line; engineers follow the tanks (and blow the gate with a
+ *     charge if the tanks have not breached it after 4 minutes, or after 90 s with no tank left); the 12 tower gunners stay at their posts;</li>
+ * <li>the 10 jets take off from the runway one every 3 s, climb to 70 above the city and make strafing runs (dive at about
+ *     10 degrees from 45 up, 40 rounds at most, pull up at 25 above the ground), a missile at engines and golems;</li>
+ * <li>the 10 gunships scramble one a second, fly to 80 from the city and circle points of it (radius 40, 30-45 up) where
+ *     the fewest ballistae are; once the gate is breached and 7 minutes have passed, one gunship a minute drops its 2
+ *     paratroopers on the keep's flag; below 40% health a gunship goes home, is patched up there and comes back.</li>
+ * </ul>
+ * The war ends in VICTORY when no city fighter is left within 250 of the centre (or the flag is taken: {@link Flag}),
+ * in DEFEAT when every ground unit of the attack is dead and no player is fighting near the city. After the end or a call
+ * off, everyone goes home: soldiers walk back to their posts, vehicles drive back to their places, jets line up and land
+ * (or circle the base and, after 5 minutes, are written off), gunships fly home and land. Every unit carries the tag
+ * {@code war_unit} and its home ({@code warhome:x,y,z,yaw,mode}) so a restart in the middle sends them home too.
+ * <p>Never stuck for good: the road from the base gate to the city is cleared once a war (15 wide, 10 high, lamp posts
+ * moved out to the edge) so the big tank fits; a ground machine with no progress for 30 s hops to the first free spot
+ * ahead ({@code hop}); a soldier with no progress for 45 s steps 4 or 8 blocks on, up to 7 up (out of a crater or a
+ * cave); soldiers swim. While the war runs, explosions near the city do not dig below the city's floor minus 5 inside the
+ * walls, or more than 4 below the ground as first seen outside them ({@link #keepBelow}).
+ * <p>R33: one pass a tick over the units it runs (cheap steering), the thinking staggered over 10 ticks, the city's
+ * fighters counted once every 40 ticks into a list everyone picks targets from, chunk tickets (ender pearl, 2 s) where the
+ * units are. Cost logged as "warmanager".
+ */
+public final class WarManager {
+    private WarManager() {}
+
+    enum Role { TANK, BAY_TANK, BIG_TANK, TRANSPORT, GUN_HUMVEE, JET, HELI, TROOP, SNIPER, POST, HOWITZER, PILOT }
+
+    static final class Unit {
+        final UUID id;
+        Entity e;
+        final Role role;
+        int idx;
+        Vec3 home;
+        float homeYaw;
+        String homeMode = "";
+        int stage;
+        long stageAt, departAt;
+        final List<Vec3> route = new ArrayList<>();
+        int wp;
+        // stuck detection (ground vehicles)
+        Vec3 checkPos;
+        long checkAt, backUntil, stuckSince = -1, progAt;
+        Vec3 progTarget;
+        double progBest;
+        float backYaw;
+        int maxStuckTicks;
+        long blockedSince = -1;
+        // fighting
+        Vec3 slot, sendTo, lastOrder;
+        Entity target;
+        long nextShot;
+        // jets
+        int passes, rounds, attempts;
+        long holdSince = -1;
+        // helicopters
+        boolean retired, dropped;
+        Vec3 orbitCentre;
+        // soldiers
+        int line;
+        boolean done, lostLogged;
+        LivingEntity chase;
+        long nearAt;
+        String why = "";
+        final java.util.Set<Integer> skip = new java.util.HashSet<>();
+
+        Unit(Entity e, Role role) { this.e = e; this.id = e.getUUID(); this.role = role; }
+        boolean alive() { return e != null && e.isAlive() && !e.isRemoved(); }
+    }
+
+    // ------------------------------------------------------------------ state
+    static final List<Unit> UNITS = new ArrayList<>();
+    private static final Map<UUID, Unit> BY_ID = new HashMap<>();
+    private static boolean running;
+    private static long t0;
+    /** City fighters near the city (refreshed every 40 ticks). */
+    private static final List<LivingEntity> CITY = new ArrayList<>();
+    private static long cityAt = -1, musterAt = -1;
+    private static int lineNext, slowLogs;
+
+    // what the self-test and the report read
+    public static volatile boolean breached;
+    public static volatile long breachAt = -1;
+    public static volatile String breachedBy = "";
+    /** Seconds into the war before the first paratrooper drop on the keep. */
+    public static final int DROP_FROM = 420;
+    private static long lastDrop;
+    public static int jetPasses, maxJetPasses, tanksInside, landed, writtenOff, chargesBlown, unloads, baysLaunched, paraDrops, retiredHelis, repairedHelis;
+    public static volatile int cityFighters = -1, citySeenMax, attackers, militaryAlive;
+    public static volatile int bigTankMaxStuck, maxStuckTicks;
+    public static volatile long lastWarSecs;
+    public static final List<String> minutes = Collections.synchronizedList(new ArrayList<>());
+    public static volatile String lastLine = "";
+    /** Fairness tests: a seed for the small random choices (target ties, orbit points), -1 = the game's own random. */
+    public static long seed = -1;
+    private static Random rnd = new Random();
+    /** Sanity for the test: the war manager's own errors (caught so one bad unit never stops the war). */
+    public static int errors;
+    public static String lastError = "";
+
+    public static boolean running() { return running; }
+    public static List<Unit> units() { return UNITS; }
+
+    // ------------------------------------------------------------------ the frames
+    static Vec3 city(double lx, double ly, double lz) { return WarBuild.world(false, lx + 0.5, ly, lz + 0.5); }
+    static Vec3 base(double lx, double ly, double lz) { return WarBuild.world(true, lx + 0.5, ly, lz + 0.5); }
+
+    /** World point to the frame's (lx, lz) (city or base). */
+    static double[] local(boolean ofBase, Vec3 w) {
+        BlockPos c = ofBase ? WarBuild.baseCentre : WarBuild.cityCentre;
+        double ox = c.getX(), oz = c.getZ(), x = w.x, z = w.z;
+        return switch (((WarBuild.cityRot % 4) + 4) % 4) {
+            case 1 -> new double[]{z - oz - 0.5, ox + 1 - x - 0.5};
+            case 2 -> new double[]{ox + 1 - x - 0.5, oz + 1 - z - 0.5};
+            case 3 -> new double[]{oz + 1 - z - 0.5, x - ox - 0.5};
+            default -> new double[]{x - ox - 0.5, z - oz - 0.5};
+        };
+    }
+
+    static float yawTo(Vec3 d) { return (float) (Mth.atan2(d.z, d.x) * Mth.RAD_TO_DEG) - 90f; }
+    static Vec3 flat(Vec3 v) { return new Vec3(v.x, 0, v.z); }
+    static double hdist(Vec3 a, Vec3 b) { double dx = a.x - b.x, dz = a.z - b.z; return Math.sqrt(dx * dx + dz * dz); }
+
+    static double ground(ServerLevel l, double x, double z) {
+        BlockPos p = BlockPos.containing(x, 0, z);
+        if (!l.hasChunkAt(p)) return Double.NaN;
+        return l.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, p.getX(), p.getZ());
+    }
+
+    private static boolean ready() { return WarBuild.cityCentre != null && WarBuild.baseCentre != null; }
+
+    // ------------------------------------------------------------------ tick
+    public static void tick(MinecraftServer server) {
+        ServerLevel l = server.overworld();
+        long now = l.getGameTime();
+        boolean war = War.active();
+        if (war && !running) {
+            // muster: the base's chunks are loaded first (the war can be launched from anywhere: the radio, /war launch)
+            if (!ready()) return;
+            Vec3 bc = Vec3.atCenterOf(WarBuild.baseCentre);
+            if (musterAt < 0) musterAt = now;
+            if (now % 20 == (musterAt % 20)) l.getChunkSource().addTicketWithRadius(TicketType.ENDER_PEARL, new ChunkPos(Mth.floor(bc.x) >> 4, Mth.floor(bc.z) >> 4), 9);
+            boolean loaded = l.areEntitiesLoaded(ChunkPos.pack(Mth.floor(bc.x) >> 4, Mth.floor(bc.z) >> 4)) && l.isPositionEntityTicking(BlockPos.containing(bc));
+            if (!(loaded && now - musterAt >= 30 || now - musterAt > 200)) return;
+            musterAt = -1;
+            start(l, now);
+        }
+        if (!war) musterAt = -1;
+        if (!war && running) end(l, now);
+        if (UNITS.isEmpty()) return;
+        long t = System.nanoTime();
+        try {
+            Set<Long> tickets = (now % 20 == 0) ? new HashSet<>() : null;
+            if (running) {
+                if (now % 40 == 3) refreshCity(l, now);
+                if (now % 40 == 23) checkEnd(server, l, now);
+                if (now % 40 == 13) checkBreach(l, now);
+                if ((now - t0) % 1200 == 0 && now > t0) minuteLine(l, now);
+                if (tickets != null) cityTickets(l, tickets);
+                if (!roadDone) roadworks(l);
+            }
+            if (tickets != null) { Vec3 bc = Vec3.atCenterOf(WarBuild.baseCentre); ticket(l, bc.x, bc.z, 9, tickets); }
+            for (int i = 0; i < UNITS.size(); i++) {
+                Unit u = UNITS.get(i);
+                if (u.done) continue;
+                if (!u.alive()) {
+                    if (!u.lostLogged && u.e != null) {
+                        u.lostLogged = true;
+                        System.out.println("[war] lost: a " + u.role.name().toLowerCase(Locale.ROOT) + " (" + (u.e.isRemoved() ? "removed: " + u.e.getRemovalReason() : "dead") + ") at "
+                                + u.e.blockPosition().toShortString() + (u.e instanceof LivingEntity le && le.getLastDamageSource() != null ? ", last hit " + le.getLastDamageSource().getMsgId()
+                                + (le.getLastDamageSource().getEntity() != null ? " by " + le.getLastDamageSource().getEntity().getType().toShortString() : "") : ""));
+                    }
+                    if (!refind(l, u, now)) continue;
+                    u.lostLogged = false;
+                }
+                long ut = System.nanoTime(), sh0 = Shooting.shellNanos;
+                try {
+                    if (running) warStep(l, u, i, now);
+                    else homeStep(l, u, i, now);
+                } catch (RuntimeException ex) {
+                    errors++;
+                    lastError = u.role + ": " + ex;
+                    if (errors < 20) { System.out.println("[war] manager error (" + u.role + "): " + ex); ex.printStackTrace(); }
+                }
+                long took = System.nanoTime() - ut;
+                if (took > 15_000_000L && slowLogs++ < 30) System.out.println("[war] slow step: " + u.role + " stage " + u.stage + " took " + took / 1_000_000 + " ms"
+                        + (Shooting.shellNanos > sh0 ? " (a shell: " + (Shooting.shellNanos - sh0) / 1_000_000 + " ms, its ray " + Math.round(Shooting.lastShellRange) + " blocks)" : ""));
+                if (tickets != null && u.alive() && !u.done) unitTicket(l, u, tickets);
+                // a jet outruns a 2-second ticket: its own every 5 ticks, where it is and 40 and 80 ahead
+                if (u.role == Role.JET && u.alive() && !u.done && u.stage != J_WAIT && u.e.getVehicle() == null && (now + i) % 5 == 0) {
+                    Vec3 f = flat(((FighterJet) u.e).noseDir());
+                    f = f.lengthSqr() < 1e-4 ? Vec3.ZERO : f.normalize();
+                    for (int k = 0; k <= 2; k++) {
+                        Vec3 a = u.e.position().add(f.scale(40 * k));
+                        l.getChunkSource().addTicketWithRadius(TicketType.ENDER_PEARL, new ChunkPos(Mth.floor(a.x) >> 4, Mth.floor(a.z) >> 4), 3);
+                    }
+                }
+            }
+            if (!running && now % 100 == 0) {
+                boolean any = false;
+                for (Unit u : UNITS) if (!u.done && u.alive()) { any = true; break; }
+                if (!any) { System.out.println("[war] everyone is home"); UNITS.clear(); BY_ID.clear(); }
+            }
+        } finally {
+            PerfStats.SERVER.add("warmanager", t);
+        }
+    }
+
+    /** A unit whose entity was unloaded and loaded again (a new object): find it by its id now and then. */
+    private static boolean refind(ServerLevel l, Unit u, long now) {
+        if (u.e != null && u.e.isRemoved() && u.e.getRemovalReason() != null && u.e.getRemovalReason().shouldDestroy()) { u.done = true; return false; }
+        if (u.e != null && !u.e.isRemoved() && !u.e.isAlive()) { u.done = true; return false; }   // dead (dying)
+        if ((now + u.idx) % 40 != 0) return false;
+        Entity e = l.getEntity(u.id);
+        if (e != null && e.isAlive()) { u.e = e; return true; }
+        return false;
+    }
+
+    // ------------------------------------------------------------------ launch: the roster and the orders
+    private static void start(ServerLevel l, long now) {
+        running = true;
+        t0 = now;
+        warLevel = l;
+        COL_TOP.clear();
+        Shooting.keepBlock = WarManager::keepBelow;
+        rnd = seed >= 0 ? new Random(seed) : new Random();
+        breached = false; breachAt = -1; breachedBy = "";
+        jetPasses = 0; maxJetPasses = 0; tanksInside = 0; chargesBlown = 0; unloads = 0; baysLaunched = 0; paraDrops = 0; retiredHelis = 0; repairedHelis = 0; lastDrop = -100000;
+        cityFighters = -1; citySeenMax = 0; bigTankMaxStuck = 0; maxStuckTicks = 0;
+        errors = 0; lastError = ""; hops = 0;
+        minutes.clear();
+        KILLS.clear();
+        CITY.clear(); cityAt = -1;
+        // whoever was still on the way home from the last war joins again (they keep their homes)
+        List<Unit> old = new ArrayList<>(UNITS);
+        UNITS.clear(); BY_ID.clear();
+        Set<Entity> seen = new HashSet<>();
+        for (Unit u : old) if (u.alive()) seen.add(u.e);
+        AABB box = new AABB(Vec3.atCenterOf(WarBuild.baseCentre), Vec3.atCenterOf(WarBuild.baseCentre)).inflate(120, 70, 130);
+        List<Entity> found = new ArrayList<>(l.getEntities((Entity) null, box, e -> e.isAlive() && isOurs(e)));
+        for (Entity e : seen) if (!found.contains(e)) found.add(e);
+        for (Entity e : l.getAllEntities()) if (e.isAlive() && e.entityTags().contains("war_unit") && !found.contains(e) && isOurs(e)) found.add(e);
+        // a player's machine (he rides it, or drives a docked tank) is his: the AI never takes it
+        found.removeIf(e -> e.getRootVehicle() != e && !(e instanceof Soldier) || hasPlayer(e) || e instanceof Helicopter h && h.isCaptain());
+        // sort: the order things leave in
+        List<Unit> tanks = new ArrayList<>(), pool = new ArrayList<>(), jets = new ArrayList<>(), helis = new ArrayList<>(), foot = new ArrayList<>();
+        Unit big = null;
+        int baseFloor = WarBuild.baseCentre.getY();
+        for (Entity e : found) {
+            Unit u;
+            if (e instanceof BigTank) { u = add(e, Role.BIG_TANK); big = u; }
+            else if (e instanceof Tank) { u = add(e, Role.TANK); tanks.add(u); }
+            else if (e instanceof Humvee hv) { u = add(e, hv.getType() == ModEntities.HUMVEE_GUN ? Role.GUN_HUMVEE : Role.TRANSPORT); pool.add(u); }
+            else if (e instanceof TroopTruck) { u = add(e, Role.TRANSPORT); pool.add(u); }
+            else if (e instanceof FighterJet) { u = add(e, Role.JET); jets.add(u); }
+            else if (e instanceof Helicopter) { u = add(e, Role.HELI); helis.add(u); }
+            else if (e instanceof Howitzer) { u = add(e, Role.HOWITZER); }
+            else if (e instanceof Soldier s) {
+                // crews stay with their machines (soldiers still aboard a troop carrier from the last war ride along as troops)
+                if (s.getVehicle() != null && !(s.getVehicle() instanceof Transport && !(s.getVehicle() instanceof Humvee hv0 && hv0.seatOf(s) == Humvee.GUNNER))) continue;
+                Role r = s.kind() == Soldier.Kind.PILOT ? Role.PILOT
+                        : s.kind() == Soldier.Kind.SNIPER ? Role.SNIPER
+                        : s.kind() == Soldier.Kind.GUNNER && s.getY() >= baseFloor + 6 ? Role.POST : Role.TROOP;
+                u = add(e, r);
+                if (r == Role.TROOP || r == Role.SNIPER) foot.add(u);
+            }
+        }
+        // departure times
+        long t = now + 20;
+        if (big != null) { big.departAt = t; crewBigTank(l, (BigTank) big.e); }
+        for (int i = 0; i < helis.size(); i++) { Unit h = helis.get(i); h.departAt = now + 40 + i * 20L; }
+        tanks.sort(Comparator.comparingDouble(u -> local(true, u.e.position())[0] * -1));   // east-most first (nearest the street)
+        for (int i = 0; i < tanks.size(); i++) tanks.get(i).departAt = now + 60 + i * 60L;
+        for (int i = 0; i < jets.size(); i++) { Unit j = jets.get(i); j.departAt = now + 100 + i * 60L; pilotFor(l, (FighterJet) j.e); }
+        // the motor pool: the front row first, east-most first in each row
+        pool.sort(Comparator.comparingDouble((Unit u) -> Math.round(local(true, u.e.position())[1] / 5.0) * 1000.0 - local(true, u.e.position())[0]));
+        for (int i = 0; i < pool.size(); i++) pool.get(i).departAt = now + 300 + i * 50L;
+        // boarding: gunners to the gun Humvees, everyone else of the attack into the troop Humvees and trucks
+        List<Soldier> riders = new ArrayList<>();
+        for (Unit u : foot) if (u.e.getVehicle() == null) riders.add((Soldier) u.e);
+        riders.sort(Comparator.comparingInt((Soldier s) -> s.kind() == Soldier.Kind.GUNNER ? 0 : 1));
+        for (Unit u : pool) if (u.role == Role.GUN_HUMVEE) {
+            Humvee hv = (Humvee) u.e;
+            if (hv.occupant(Humvee.GUNNER) != null || riders.isEmpty()) continue;
+            Soldier g = riders.remove(0);
+            if (!hv.board(g, Humvee.GUNNER)) riders.add(g);
+        }
+        // medics and engineers last (the last trucks), snipers with the first
+        riders.sort(Comparator.comparingInt((Soldier s) -> s.kind() == Soldier.Kind.SNIPER ? 0 : s.kind() == Soldier.Kind.MEDIC || s.kind() == Soldier.Kind.ENGINEER ? 2 : 1));
+        for (Unit u : pool) if (u.role == Role.TRANSPORT) {
+            Transport tr = (Transport) u.e;
+            List<Soldier> take = new ArrayList<>();
+            int free = 0;
+            for (int s = 1; s < 12; s++) if (tr.free(s)) free++;
+            while (free-- > 0 && !riders.isEmpty()) take.add(riders.remove(0));
+            int n = tr.load(take);
+            for (Soldier s : take) if (s.getVehicle() == null) riders.add(s);
+            if (n > 0) System.out.println("[war] " + n + " soldiers board a " + (tr instanceof TroopTruck ? "troop truck" : "troop Humvee"));
+        }
+        // anyone left over walks (they leave with the motor pool)
+        int k = 0;
+        lineNext = 0;
+        for (Soldier s : riders) { Unit u = BY_ID.get(s.getUUID()); if (u != null) { u.departAt = now + 300 + (k++) * 10L; u.line = lineNext++; } }
+        // routes for the ground machines
+        for (Unit u : UNITS) if (isGround(u)) planRoute(u);
+        int[] n = new int[Role.values().length];
+        for (Unit u : UNITS) n[u.role.ordinal()]++;
+        StringBuilder sb = new StringBuilder("[war] the army moves out:");
+        for (Role r : Role.values()) if (n[r.ordinal()] > 0) sb.append(' ').append(r.name().toLowerCase(Locale.ROOT)).append(' ').append(n[r.ordinal()]);
+        System.out.println(sb);
+        lastLine = sb.toString();
+    }
+
+    private static Unit add(Entity e, Role r) {
+        Unit u = new Unit(e, r);
+        u.idx = UNITS.size();
+        String h = null;
+        for (String tag : e.entityTags()) if (tag.startsWith("warhome:")) h = tag;
+        if (h != null) {
+            try {
+                String[] w = h.substring(8).split(",");
+                u.home = new Vec3(Double.parseDouble(w[0]), Double.parseDouble(w[1]), Double.parseDouble(w[2]));
+                u.homeYaw = Float.parseFloat(w[3]);
+                u.homeMode = w.length > 4 ? w[4] : "";
+            } catch (RuntimeException ex) { h = null; }
+        }
+        if (h == null) {
+            u.home = e.position();
+            u.homeYaw = e.getYRot();
+            u.homeMode = e instanceof Soldier s ? s.mode().name() + ":" + s.getYRot() : "";
+            e.addTag("war_unit");
+            e.addTag(String.format(Locale.ROOT, "warhome:%.2f,%.2f,%.2f,%.1f,%s", u.home.x, u.home.y, u.home.z, u.homeYaw, u.homeMode.replace(',', ';')));
+        }
+        u.homeMode = u.homeMode.replace(';', ',');
+        UNITS.add(u);
+        BY_ID.put(u.id, u);
+        return u;
+    }
+
+    static boolean isOurs(Entity e) {
+        return e instanceof Tank || e instanceof Humvee || e instanceof TroopTruck || e instanceof FighterJet || e instanceof Helicopter
+                || e instanceof Howitzer || e instanceof Soldier;
+    }
+
+    static boolean hasPlayer(Entity e) {
+        for (Entity p : e.getIndirectPassengers()) if (p instanceof Player) return true;
+        if (e instanceof BigTank bt && bt.playersAboard() > 0) return true;
+        return false;
+    }
+
+    private static boolean isGround(Unit u) {
+        return u.role == Role.TANK || u.role == Role.BIG_TANK || u.role == Role.TRANSPORT || u.role == Role.GUN_HUMVEE;
+    }
+
+    /** The big tank's crew: a driver, a gunner and 2 more at least (2 riflemen, 2 gunners) if seats are empty. */
+    private static void crewBigTank(ServerLevel l, BigTank bt) {
+        int[] seats = {BigTank.DRIVER, BigTank.GUNNER, BigTank.COMMANDER, BigTank.LOADER};
+        Soldier.Kind[] kinds = {Soldier.Kind.RIFLEMAN, Soldier.Kind.GUNNER, Soldier.Kind.RIFLEMAN, Soldier.Kind.GUNNER};
+        int n = 0;
+        for (int i = 0; i < seats.length; i++) {
+            if (!bt.seatIsFree(seats[i])) continue;
+            Soldier s = Soldier.spawn(l, bt.position().add(0, BigTank.DECK_Y, 0), kinds[i], bt.blockPosition());
+            if (s == null) continue;
+            if (bt.takeSeat(s, seats[i])) n++; else s.discard();
+        }
+        if (n > 0) System.out.println("[war] the big tank's crew filled: " + n + " soldiers");
+    }
+
+    /** A jet gets a pilot in its seat (once: he stays with it). */
+    private static void pilotFor(ServerLevel l, FighterJet j) {
+        if (!j.getPassengers().isEmpty()) return;
+        Soldier p = Soldier.spawn(l, j.position(), Soldier.Kind.PILOT, j.blockPosition(), Soldier.CAMO);
+        if (p == null) return;
+        p.aircrewHelmet();
+        if (!p.startRiding(j)) p.discard();
+    }
+
+    // ------------------------------------------------------------------ the crater floor
+    /**
+     * Shells, trebuchet stones and bombs hitting the same spot again and again dug pits 40 deep at the city's gate and at
+     * the tanks' places (tanks and soldiers fell in and never came out). While the war runs, no blast breaks a block more
+     * than 5 under the city's floor inside its walls and ditch, or more than 4 under the column's top as the war first
+     * found it outside (Humvees and trucks climb 4: 6-deep craters on the road held gun Humvees for minutes).
+     */
+    private static final Map<Long, Integer> COL_TOP = new HashMap<>();
+    private static ServerLevel warLevel;
+    static boolean keepBelow(BlockPos pos) {
+        if (!running || warLevel == null || WarBuild.cityCentre == null) return false;
+        BlockPos c = WarBuild.cityCentre;
+        double dx = pos.getX() - c.getX(), dz = pos.getZ() - c.getZ();
+        if (dx * dx + dz * dz > 330 * 330) return false;
+        int floor = c.getY();
+        if (Math.abs(dx) <= 116 && Math.abs(dz) <= 116) return pos.getY() < floor - 5;
+        long key = BlockPos.asLong(pos.getX(), 0, pos.getZ());
+        Integer top = COL_TOP.get(key);
+        if (top == null) {
+            if (COL_TOP.size() > 200_000) COL_TOP.clear();
+            top = warLevel.getHeight(Heightmap.Types.OCEAN_FLOOR, pos.getX(), pos.getZ()) - 1;
+            COL_TOP.put(key, top);
+        }
+        return pos.getY() < Math.min(top, floor + 30) - 4;
+    }
+
+    // ------------------------------------------------------------------ roadworks
+    /**
+     * Worlds built before phase 11 have a road cleared 11 wide and 8 high, with lamp posts 5 from its middle: the big
+     * tank (12 wide, 8 high) stopped at the first lamp post out of the base's gate, then at a wooded hill and a birch's
+     * leaves hanging over the road at the lake. Once per server run, while the war is on, the road is cleared 15 wide
+     * and 10 high above its gravel (the posts within 7 of its middle move out to 8, only where the ground there is near
+     * the road's height; elsewhere the post just goes). A few rows a tick from the base's end, holding its own chunk.
+     */
+    private static boolean roadDone;
+    private static int roadRow;
+    public static int lampsMoved, roadBlocksCleared;
+    private static void roadworks(ServerLevel l) {
+        double zBase = local(false, base(-40, 1, -101))[1];
+        int last = (int) Math.floor(zBase), first = 118;
+        BlockPos.MutableBlockPos mp = new BlockPos.MutableBlockPos();
+        var air = net.minecraft.world.level.block.Blocks.AIR.defaultBlockState();
+        for (int n = 0; n < 6; n++) {
+            int lz = last - roadRow;
+            if (lz < first) {
+                roadDone = true;
+                System.out.println("[war] roadworks: the road is clear for the big tank (" + roadBlocksCleared + " blocks cleared, " + lampsMoved + " lamp posts moved)");
+                return;
+            }
+            Vec3 c = city(0, 0, lz);
+            BlockPos cp = BlockPos.containing(c.x, 0, c.z);
+            boolean loaded = true;
+            for (int lx = -8; lx <= 8 && loaded; lx += 16) { Vec3 w = city(lx, 0, lz); loaded = l.hasChunkAt(BlockPos.containing(w.x, 0, w.z)); }
+            if (!loaded || !l.hasChunkAt(cp)) {
+                l.getChunkSource().addTicketWithRadius(TicketType.ENDER_PEARL, new ChunkPos(cp.getX() >> 4, cp.getZ() >> 4), 2);
+                return;
+            }
+            // the road's height: the highest of its 7 gravel columns (a crater in one never lowers it)
+            int roadY = Integer.MIN_VALUE;
+            for (int lx = -3; lx <= 3; lx++) { Vec3 w = city(lx, 0, lz); roadY = Math.max(roadY, l.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, Mth.floor(w.x), Mth.floor(w.z)) - 1); }
+            for (int side = -1; side <= 1; side += 2) for (int lx = 4; lx <= 7; lx++) {
+                Vec3 w = city(side * lx, 0, lz);
+                boolean post = false;
+                for (int y = roadY + 1; y <= roadY + 7; y++) {
+                    var b = l.getBlockState(mp.set(Mth.floor(w.x), y, Mth.floor(w.z))).getBlock();
+                    if (b == net.minecraft.world.level.block.Blocks.COBBLESTONE_WALL || b == net.minecraft.world.level.block.Blocks.DARK_OAK_FENCE
+                            || b == net.minecraft.world.level.block.Blocks.LANTERN) { l.setBlock(mp, air, 3); post = true; }
+                }
+                if (!post) continue;
+                lampsMoved++;
+                Vec3 o = city(side * 8, 0, lz);
+                BlockPos op = BlockPos.containing(o.x, 0, o.z);
+                int gy = l.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, op.getX(), op.getZ());
+                if (Math.abs(gy - (roadY + 1)) > 2) continue;
+                l.setBlock(op.atY(gy), net.minecraft.world.level.block.Blocks.COBBLESTONE_WALL.defaultBlockState(), 3);
+                for (int k = 1; k <= 3; k++) l.setBlock(op.atY(gy + k), net.minecraft.world.level.block.Blocks.DARK_OAK_FENCE.defaultBlockState(), 3);
+                l.setBlock(op.atY(gy + 4), net.minecraft.world.level.block.Blocks.LANTERN.defaultBlockState(), 3);
+            }
+            // 15 wide and 10 high clear above the gravel (hillsides, trees and leaves over the road)
+            for (int lx = -7; lx <= 7; lx++) {
+                Vec3 w = city(lx, 0, lz);
+                for (int y = roadY + 1; y <= roadY + 10; y++) {
+                    var st = l.getBlockState(mp.set(Mth.floor(w.x), y, Mth.floor(w.z)));
+                    if (st.isAir() || !st.getFluidState().isEmpty()) continue;
+                    l.setBlock(mp, air, 2);
+                    roadBlocksCleared++;
+                }
+            }
+            roadRow++;
+        }
+    }
+
+    // ------------------------------------------------------------------ places
+    /** The road's points from the base's gate to the staging point 61 out from the city's gate. */
+    private static List<Vec3> road() {
+        Vec3 a = base(-40, 1, -114), b = city(0, 1, 165);
+        List<Vec3> out = new ArrayList<>();
+        double d = hdist(a, b);
+        int n = Math.max(1, (int) (d / 40));
+        for (int i = 1; i <= n; i++) out.add(a.lerp(b, i / (double) n));
+        return out;
+    }
+
+    /** Inside the base: from a machine's place to the main gate and out (local base points). */
+    private static List<Vec3> baseExit(Vec3 home, boolean big) {
+        double[] h = local(true, home);
+        List<Vec3> out = new ArrayList<>();
+        if (big) { out.add(base(h[0], 1, -96)); out.add(base(-40, 1, -114)); return out; }
+        if (h[1] >= -43 && h[1] <= -4 && h[0] < -24) { out.add(base(h[0], 1, -44.5)); out.add(base(-22.5, 1, -44.5)); }   // the tank yard
+        else if (h[1] >= 32 && h[1] <= 80 && h[0] < -24) { out.add(base(h[0], 1, 30)); out.add(base(-22.5, 1, 30)); }    // the motor pool
+        else if (h[0] < -26 || h[0] > -19) out.add(base(-22.5, 1, h[1]));
+        out.add(base(-22.5, 1, -93.5));
+        out.add(base(-40, 1, -93.5));
+        out.add(base(-40, 1, -114));
+        return out;
+    }
+
+    private static void planRoute(Unit u) {
+        u.route.clear();
+        u.route.addAll(baseExit(u.home, u.role == Role.BIG_TANK));
+        u.route.addAll(road());
+        u.wp = 0;
+    }
+
+    /** The city's gate: outside the ditch, and just inside the doors (city frame). */
+    static Vec3 gateOut() { return city(0, 1, 118); }
+    static Vec3 gateIn() { return city(0, 1, 88); }
+    static Vec3 portcullis() { return city(0, 3.5, 105); }
+    /** The keep's hall floor under the flag (the flag is on a tower on the roof, 33 up; the hall counts as the flag: {@link Flag#HALL}). */
+    static Vec3 keepHall() {
+        BlockPos f = War.flag();
+        if (f == null) return WarBuild.world(false, 0.5, 1, 0.5);
+        return new Vec3(f.getX() + 0.5, WarBuild.cityCentre.getY() + 1, f.getZ() + 0.5);
+    }
+
+    private static Vec3 tankSlot(int k) { return city(-55 + 22 * (k % 6), 1, 159 + 8 * (k / 6)); }
+    private static Vec3 lineSpot(int k) { return city(-15 + 3.3 * (k % 10), 1, 140 + 3 * (k / 10)); }
+
+    // ------------------------------------------------------------------ the war, one unit
+    private static void warStep(ServerLevel l, Unit u, int i, long now) {
+        if (now < u.departAt) return;
+        boolean think = (now + i) % 10 == 0;
+        switch (u.role) {
+            case BIG_TANK -> bigTank(l, u, (BigTank) u.e, now, think);
+            case TANK, BAY_TANK -> tank(l, u, (Tank) u.e, now, think);
+            case TRANSPORT -> transport(l, u, (Transport) u.e, now, think);
+            case GUN_HUMVEE -> gunHumvee(l, u, (Humvee) u.e, now, think);
+            case JET -> jet(l, u, (FighterJet) u.e, now);
+            case HELI -> { if (think) heli(l, u, (Helicopter) u.e, now); }
+            case TROOP, SNIPER -> { if ((now + i) % 20 == 0) soldier(l, u, (Soldier) u.e, now); }
+            case PILOT -> { if ((now + i) % 40 == 0) walkHome(u, (Soldier) u.e); }
+            case POST, HOWITZER -> {}
+        }
+    }
+
+    // ---- driving
+    /** Steers a ground machine along its route and to a point; true when there. Backs up 8 and turns 30 when stuck for 4 s. */
+    private static boolean driveTo(Unit u, Machine m, Vec3 p, double tol, float thr, long now) {
+        if (hasPlayer(m)) return false;
+        Vec3 d = p.subtract(m.position());
+        double dist = d.horizontalDistance();
+        if (dist < tol) { m.autopilot(m.getYRot(), 0f); u.stuckSince = -1; return true; }
+        if (now < u.backUntil) { m.autopilot(u.backYaw, -1f); return false; }
+        // progress toward this point (the honest "stuck" clock: waiting behind others and backing up count as no progress)
+        if (u.progTarget == null || u.progTarget.distanceToSqr(p) > 1) { u.progTarget = p; u.progBest = dist; u.progAt = now; }
+        else if (dist < u.progBest - 1) { u.progBest = dist; u.progAt = now; }
+        int noProg = (int) (now - u.progAt);
+        if (noProg > u.maxStuckTicks) {
+            u.maxStuckTicks = noProg;
+            maxStuckTicks = Math.max(maxStuckTicks, noProg);
+            if (u.role == Role.BIG_TANK) bigTankMaxStuck = Math.max(bigTankMaxStuck, noProg);
+        }
+        if (noProg >= 200 && noProg % 200 == 0)
+            System.out.println("[war] stuck: " + u.role + " at " + m.blockPosition().toShortString() + " for " + noProg / 20 + " s, going to " + BlockPos.containing(p).toShortString()
+                    + " (" + (int) dist + " away, route point " + u.wp + "/" + u.route.size() + "), blocked " + (u.blockedSince >= 0) + ", stage " + u.stage);
+        float yaw = yawTo(d);
+        // the last resort (no unit sits stuck forever): 30 s without getting closer, it hops a few blocks on toward the
+        // point, to the first free spot with ground under it (then 10 s more before the next hop)
+        if (noProg >= 600 && noProg % 100 == 0 && m.getVehicle() == null && hop((ServerLevel) m.level(), u, m, d, dist, noProg)) { u.progAt = now - 400; return false; }
+        float t = dist < 12 ? Math.min(thr, 0.45f) : thr;
+        boolean blocked = blockedAhead(u, m, now);
+        if (blocked) t = 0f;
+        m.autopilot(yaw, t);
+        // progress check every 20 ticks: under 1 block in 4 s while trying to drive = stuck
+        if (now - u.checkAt >= 20) {
+            if (u.checkPos != null && t > 0) {
+                if (u.checkPos.distanceTo(m.position()) > 1.0) { u.stuckSince = -1; u.checkPos = m.position(); }
+                else {
+                    if (u.stuckSince < 0) u.stuckSince = now - 20;
+                    int s = (int) (now - u.stuckSince);
+                    if (s >= 80) {
+                        double back = m instanceof BigTank ? 0.15 : m instanceof Tank ? 0.21 : 0.4;
+                        u.backUntil = now + (long) Math.min(80, 8 / back);
+                        u.backYaw = m.getYRot() + (rnd.nextBoolean() ? 30f : -30f);
+                        u.stuckSince = now;
+                        u.checkPos = m.position();
+                    }
+                }
+            } else { u.checkPos = m.position(); u.stuckSince = -1; }
+            u.checkAt = now;
+        }
+        return false;
+    }
+
+    public static int hops;
+    private static boolean hop(ServerLevel l, Unit u, Machine m, Vec3 d, double dist, int noProg) {
+        Vec3 f = new Vec3(d.x, 0, d.z).normalize(), side = new Vec3(-f.z, 0, f.x);
+        double step = Math.min(dist - 1, m instanceof BigTank ? 9 : 5);
+        if (step < 1) return false;
+        AABB box = m.getBoundingBox();
+        for (double[] c : new double[][]{{step, 0}, {step, 3}, {step, -3}, {step / 2, 0}, {step, 6}, {step, -6}, {step + 5, 0}}) {
+            Vec3 a = m.position().add(f.scale(c[0])).add(side.scale(c[1]));
+            for (int dy = 7; dy >= -5; dy--) {   // up to 7 up: out of a crater
+                Vec3 to = new Vec3(a.x, Math.floor(m.getY()) + dy, a.z);
+                AABB b = box.move(to.subtract(m.position()));
+                if (!l.hasChunkAt(BlockPos.containing(to)) || !l.noCollision(m, b) || l.noCollision(m, b.move(0, -0.25, 0))) continue;
+                if (!l.getFluidState(BlockPos.containing(to)).isEmpty()) continue;
+                System.out.println("[war] hop: " + u.role + " stuck " + (noProg / 20) + " s at " + m.blockPosition().toShortString() + ", moved to " + BlockPos.containing(to).toShortString());
+                m.snapTo(to.x, to.y, to.z, yawTo(d), 0f);
+                m.setDeltaMovement(Vec3.ZERO);
+                hops++;
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Another machine of ours close ahead: wait (but not for more than 6 s: then push on, the stuck rule sorts it out). */
+    private static boolean blockedAhead(Unit u, Machine m, long now) {
+        if ((now + u.idx) % 4 != 0) return u.blockedSince >= 0 && now - u.blockedSince < 120;
+        Vec3 f = Vec3.directionFromRotation(0, m.getYRot());
+        double reach = m instanceof BigTank ? 22 : 11;
+        boolean b = false;
+        for (Unit o : UNITS) {
+            if (o == u || !o.alive() || !(o.e instanceof Machine om) || o.e.getVehicle() != null || o.role == Role.JET || o.role == Role.HELI || o.role == Role.HOWITZER) continue;
+            Vec3 d = om.position().subtract(m.position());
+            double hd = d.horizontalDistance();
+            double r = reach + (om instanceof BigTank ? 8 : 0);
+            if (hd > r || Math.abs(d.y) > 6 || hd < 0.1) continue;
+            if ((d.x * f.x + d.z * f.z) / hd > 0.82) { b = true; break; }
+        }
+        if (b) { if (u.blockedSince < 0) u.blockedSince = now; }
+        else u.blockedSince = -1;
+        return b && now - u.blockedSince < 120;
+    }
+
+    /** Along the route; true when its end is reached. */
+    private static boolean followRoute(Unit u, Machine m, float thr, long now) {
+        while (u.wp < u.route.size()) {
+            Vec3 p = u.route.get(u.wp);
+            double tol = u.wp == u.route.size() - 1 ? 4 : m instanceof BigTank ? 6 : 4;
+            if (hdist(m.position(), p) < tol) { u.wp++; continue; }
+            driveTo(u, m, p, tol, thr, now);
+            return false;
+        }
+        return true;
+    }
+
+    // ---- tanks
+    private static void bigTank(ServerLevel l, Unit u, BigTank bt, long now, boolean think) {
+        if (bt.aiDriver() == null || hasPlayer(bt)) return;   // no driver left (or a player has it): it stands; the crew fights
+        if (u.stage == 0) {
+            if (now % 2 == 0 && followRoute(u, bt, 1f, now)) { u.stage = 1; u.slot = city(0, 1, 168); }
+            if (think && hdist(bt.position(), gateOut()) < 140) launchBay(l, u, bt);
+            return;
+        }
+        if (now % 2 == 0) {
+            boolean there = driveTo(u, bt, u.slot, 5, 0.7f, now);
+            if (there) {
+                // face the gate; its own gunner picks the targets (city units within 80)
+                Vec3 d = gateOut().subtract(bt.position());
+                bt.autopilot(yawTo(d), 0f);
+            }
+        }
+        if (think) launchBay(l, u, bt);
+    }
+
+    private static void launchBay(ServerLevel l, Unit u, BigTank bt) {
+        for (int i = 0; i < 2; i++) {
+            Tank t = bt.docked(i);
+            if (t == null || hasPlayer(t)) continue;
+            if (bt.getDeltaMovement().horizontalDistance() > 0.05) { bt.autopilot(bt.getYRot(), 0f); return; }   // stop first: the ramp needs it
+            if (bt.launchTank(t)) {
+                baysLaunched++;
+                Unit tu = BY_ID.get(t.getUUID());
+                if (tu == null) tu = add(t, Role.BAY_TANK);
+                tu.departAt = l.getGameTime() + 160;
+                tu.route.clear();
+                tu.wp = 0;
+                tu.stage = 1;   // straight to its fighting place
+                System.out.println("[war] the big tank launches a small tank from its bay");
+                return;
+            }
+        }
+    }
+
+    private static int tankIndex(Unit u) {
+        int k = 0;
+        for (Unit o : UNITS) { if (o == u) return k; if (o.role == Role.TANK || o.role == Role.BAY_TANK) k++; }
+        return k;
+    }
+
+    private static void tank(ServerLevel l, Unit u, Tank t, long now, boolean think) {
+        if (t.getVehicle() != null || hasPlayer(t)) return;   // docked, or a player drives it
+        switch (u.stage) {
+            case 0 -> { if (now % 2 == 0 && followRoute(u, t, 1f, now)) { u.stage = 1; } }
+            case 1 -> {
+                if (u.slot == null) u.slot = tankSlot(tankIndex(u));
+                if (breached) { u.stage = 3; u.route.clear(); u.route.add(gateOut()); u.route.add(gateIn()); u.wp = 0; break; }
+                if (now % 2 == 0 && driveTo(u, t, u.slot, 3, 1f, now)) u.stage = 2;
+                if (think) tankShoot(l, u, t, now, 70, false);
+            }
+            case 2 -> {   // at its place: shoot (engines, golems, fighters, then the gate)
+                if (breached && now - breachAt > 100) { u.stage = 3; u.route.clear(); u.route.add(gateOut()); u.route.add(gateIn()); u.wp = 0; break; }
+                tankAim(l, u, t, now, think, 110, true);
+            }
+            case 3 -> {   // through the breach
+                if (now % 2 == 0 && followRoute(u, t, 0.8f, now)) { u.stage = 4; tanksInside++; System.out.println("[war] a tank is through the gate"); }
+                if (think) tankShoot(l, u, t, now, 60, false);
+            }
+            default -> {  // inside: hunt near the gate (never deeper than 50 from the centre line of the gate street)
+                if (think) {
+                    LivingEntity tg = pickCityTarget(t.position(), 90, true);
+                    u.target = tg;
+                }
+                if (u.target != null && u.target.isAlive()) {
+                    Vec3 tp = u.target.position();
+                    double[] lc = local(false, tp);
+                    Vec3 go = lc[1] < 50 ? city(Mth.clamp(lc[0], -40, 40), 1, 55) : tp;
+                    double d = hdist(t.position(), tp);
+                    if (d > 24 && now % 2 == 0) driveTo(u, t, go, 4, 0.7f, now);
+                    else tankAim(l, u, t, now, think, 90, false);
+                } else if (now % 2 == 0) driveTo(u, t, gateIn(), 6, 0.5f, now);
+            }
+        }
+    }
+
+    /** Turn the hull to the target and fire when it points there. */
+    private static void tankAim(ServerLevel l, Unit u, Tank t, long now, boolean think, double range, boolean gate) {
+        if (think || u.target == null || !targetOk(u.target)) {
+            if (think) {
+                LivingEntity tg = pickCityTarget(t.position(), range, true);
+                u.target = tg;
+                u.slot = u.slot == null ? t.position() : u.slot;
+            }
+        }
+        Vec3 aim;
+        if (u.target != null && targetOk(u.target)) aim = u.target.position().add(0, u.target.getBbHeight() * 0.5, 0);
+        else if (gate && !breached) aim = portcullis();
+        else { if (now % 2 == 0) t.autopilot(t.getYRot(), 0f); return; }
+        Vec3 d = aim.subtract(t.position());
+        float want = yawTo(d);
+        if (now % 2 == 0) t.autopilot(want, 0f);
+        float off = Math.abs(Mth.wrapDegrees(want - t.getYRot()));
+        if (off < 5f && now >= u.nextShot && now - lastAiShell >= 3) {
+            lastAiShell = now;
+            Vec3 jitter = new Vec3(rnd.nextGaussian(), rnd.nextGaussian() * 0.5, rnd.nextGaussian()).scale(d.length() * 0.012);
+            if (t.fireCannonAt(t, aim.add(jitter))) {
+                u.nextShot = now + t.cannonCooldown() + 6 + rnd.nextInt(12);
+                // rockets on a group (3+ fighters within 8 of the target)
+                if (u.target != null && countNear(u.target.position(), 8) >= 3) t.fireRocketsAt(t, aim);
+            }
+        }
+    }
+
+    /** On the move: fire at what is in front (no turning). */
+    private static void tankShoot(ServerLevel l, Unit u, Tank t, long now, double range, boolean gate) {
+        LivingEntity tg = pickCityTarget(t.position(), range, true);
+        if (tg == null || now < u.nextShot) return;
+        Vec3 aim = tg.position().add(0, tg.getBbHeight() * 0.5, 0);
+        float off = Math.abs(Mth.wrapDegrees(yawTo(aim.subtract(t.position())) - t.getYRot()));
+        if (off < 12f && now - lastAiShell >= 3 && t.fireCannonAt(t, aim)) { u.nextShot = now + t.cannonCooldown() + 10; lastAiShell = now; }
+    }
+    /** One AI tank shell every 3 ticks at most, all tanks together: a shell's blast and crater cost 15-35 ms, two in one tick doubled it. */
+    private static long lastAiShell;
+
+    private static boolean targetOk(Entity e) { return e != null && e.isAlive() && !e.isRemoved(); }
+
+    // ---- motor pool
+    private static void transport(ServerLevel l, Unit u, Transport tr, long now, boolean think) {
+        if (hasPlayer(tr)) return;
+        switch (u.stage) {
+            case 0 -> {
+                if (now % 2 == 0 && followRoute(u, tr, tr instanceof TroopTruck ? 0.55f : 0.42f, now)) {
+                    u.stage = 1;
+                    int k = transportIndex(u);
+                    u.slot = city(-24 + 12 * (k % 5), 1, 153 + 7 * (k / 5));
+                }
+            }
+            case 1 -> {
+                if (now % 2 == 0 && driveTo(u, tr, u.slot, 3, 0.4f, now)) {
+                    tr.autopilot(tr.getYRot(), 0f);
+                    if (tr.getDeltaMovement().horizontalDistance() < 0.08) {
+                        for (Soldier s : tr.soldiersAboard()) {
+                            Unit su = BY_ID.get(s.getUUID());
+                            if (su == null) su = add(s, s.kind() == Soldier.Kind.SNIPER ? Role.SNIPER : Role.TROOP);
+                            su.line = lineNext++;
+                        }
+                        int got = tr.unload(null);
+                        unloads += got;
+                        for (Unit su : UNITS) if ((su.role == Role.TROOP || su.role == Role.SNIPER) && su.e.getVehicle() == null && su.lastOrder == null) soldier(l, su, (Soldier) su.e, now);
+                        System.out.println("[war] a transport unloads " + got + " soldiers 45 from the gate");
+                        // and goes back for nothing more: home
+                        u.stage = 2;
+                        homeRoute(u);
+                    }
+                }
+            }
+            default -> { if (now % 2 == 0 && followRoute(u, tr, 0.6f, now)) { tr.autopilot(u.homeYaw, 0f); u.stage = 9; } }
+        }
+    }
+
+    private static int transportIndex(Unit u) {
+        int k = 0;
+        for (Unit o : UNITS) { if (o == u) return k; if (o.role == Role.TRANSPORT) k++; }
+        return k;
+    }
+
+    private static void gunHumvee(ServerLevel l, Unit u, Humvee hv, long now, boolean think) {
+        if (hasPlayer(hv)) return;
+        if (u.stage == 0) {
+            if (now % 2 == 0 && followRoute(u, hv, 0.42f, now)) {
+                u.stage = 1;
+                int k = 0;
+                for (Unit o : UNITS) { if (o == u) break; if (o.role == Role.GUN_HUMVEE) k++; }
+                u.slot = city((k % 2 == 0 ? -1 : 1) * (66 + 9 * (k / 2)), 1, 170);
+            }
+            return;
+        }
+        // escort: its place on the flank of the tanks; its gunner fires by himself. The flanks can be a steep wooded hill
+        // or a marsh: 20 s without getting closer and it takes its place where it is.
+        if (u.progTarget != null && u.progTarget.distanceToSqr(u.slot) < 1 && now - u.progAt > 400 && hv.onGround()) {
+            u.slot = hv.position();
+            u.progTarget = null;
+        }
+        if (now % 2 == 0 && driveTo(u, hv, u.slot, 3, 0.5f, now)) {
+            Vec3 d = gateOut().subtract(hv.position());
+            hv.autopilot(yawTo(d), 0f);
+        }
+    }
+
+    // ---- soldiers
+    private static void soldier(ServerLevel l, Unit u, Soldier s, long now) {
+        if (s.getVehicle() != null) return;
+        if (s.kind() == Soldier.Kind.PILOT) { walkHome(u, s); return; }
+        Vec3 want;
+        if (s.kind() == Soldier.Kind.PARATROOPER && War.flag() != null && hdist(s.position(), Vec3.atCenterOf(War.flag())) < 120) {
+            // landed up on the keep: to the flag itself; landed below: into the hall under it
+            want = s.getY() > War.flag().getY() - 12 ? Vec3.atBottomCenterOf(War.flag()) : keepHall(); u.why = "flag";
+        } else if (u.role == Role.SNIPER) {
+            if (u.slot == null) u.slot = perch(l, u.line);
+            want = u.slot; u.why = "perch";
+        } else if (s.kind() == Soldier.Kind.ENGINEER && !breached) {
+            want = engineerSpot(l, u, s, now); u.why = "engineer";
+        } else if (!breached) {
+            u.why = "line";
+            Vec3 ls = lineSpot(u.line);
+            want = s.kind() == Soldier.Kind.MEDIC ? ls.add(city(0, 0, 8).subtract(city(0, 0, 0))) : ls;
+            // at the line for 2.5 minutes with nothing breached: walk on to the gate anyway
+            if (u.stageAt == 0 && hdist(s.position(), ls) < 4) u.stageAt = now;
+            if (u.stageAt > 0 && now - u.stageAt > 3000) want = gateOut();
+        } else {
+            // through the gate, then the nearest fighter, then the flag
+            double[] lc = local(false, s.position());
+            boolean outside = Math.abs(lc[0]) > 99 || Math.abs(lc[1]) > 99;
+            if (outside && !(Math.abs(lc[0]) < 6 && lc[1] > 88 && lc[1] < 124)) { want = gateOut(); u.why = "gateOut"; }
+            else if (outside) { want = gateIn(); u.why = "gateIn"; }
+            else {
+                LivingEntity tg = pickCityTarget(s.position(), 150, false, u.skip);
+                // stood next to it for 30 s and it is still alive (up on a wall, inside a block, behind a wall he cannot
+                // see through): leave it to the tanks and jets and go for the next one, in the end the flag
+                if (tg != u.chase) { u.chase = tg; u.nearAt = 0; }
+                if (tg != null && hdist(s.position(), tg.position()) < 6) {
+                    if (u.nearAt == 0) u.nearAt = now;
+                    else if (now - u.nearAt > 600) {
+                        u.skip.add(tg.getId());
+                        System.out.println("[war] a soldier gives up on a " + net.minecraft.core.registries.BuiltInRegistries.ENTITY_TYPE.getKey(tg.getType()).getPath()
+                                + " he cannot reach at " + tg.blockPosition().toShortString() + " (he is at " + s.blockPosition().toShortString() + ")");
+                        tg = pickCityTarget(s.position(), 150, false, u.skip);
+                        u.chase = tg; u.nearAt = 0;
+                    }
+                } else u.nearAt = 0;
+                if (s.kind() == Soldier.Kind.MEDIC) {
+                    // with the nearest soldier on foot; with nobody left to follow, on into the keep (never stands for good)
+                    Soldier near = nearestSoldier(s);
+                    boolean follow = near != null && near.distanceTo(s) < 60;
+                    want = follow ? near.position() : keepHall(); u.why = follow ? "medic" : "keep";
+                } else {
+                    // a fighter within 40: go for him (he is shot at on the way anyway); else on into the keep's hall, under the flag
+                    boolean hunt = tg != null && hdist(s.position(), tg.position()) < 40;
+                    want = hunt ? tg.position() : keepHall();
+                    u.why = hunt ? net.minecraft.core.registries.BuiltInRegistries.ENTITY_TYPE.getKey(tg.getType()).getPath() : "keep";
+                }
+            }
+        }
+        if (want != null && u.role == Role.TROOP) unstickWalker(u, s, want, now);
+        order(u, s, want);
+    }
+
+    private static void order(Unit u, Soldier s, Vec3 want) {
+        if (want == null) return;
+        boolean idle = s.mode() != Soldier.Mode.ADVANCE || s.advanceTarget() == null || hdist(s.position(), s.advanceTarget()) < 2.2;
+        if (u.lastOrder == null || hdist(u.lastOrder, want) > 3 || idle && hdist(s.position(), want) > 3) {
+            s.advance(want);
+            u.lastOrder = want;
+        }
+    }
+
+    private static Soldier nearestSoldier(Soldier me) {
+        Soldier best = null;
+        double bd = 1e18;
+        for (Unit o : UNITS) if (o.role == Role.TROOP && o.alive() && o.e != me && ((Soldier) o.e).kind() != Soldier.Kind.MEDIC && o.e.getVehicle() == null) {
+            double d = o.e.distanceToSqr(me);
+            if (d < bd) { bd = d; best = (Soldier) o.e; }
+        }
+        return best;
+    }
+
+    /** The highest open ground within 12 of a spot 70 out from the wall (left or right of the gate). */
+    private static Vec3 perch(ServerLevel l, int k) {
+        double lx = (k % 2 == 0 ? -1 : 1) * (28 + 8 * (k / 2)), lz = 174;
+        Vec3 c = city(lx, 1, lz);
+        Vec3 best = c;
+        double by = -1e9;
+        for (int dx = -12; dx <= 12; dx += 3) for (int dz = -12; dz <= 12; dz += 3) {
+            double g = ground(l, c.x + dx, c.z + dz);
+            if (Double.isNaN(g)) continue;
+            if (g > by && g - c.y < 16) { by = g; best = new Vec3(c.x + dx, g, c.z + dz); }
+        }
+        return best;
+    }
+
+    /** Engineers: behind the nearest tank; after 4 minutes of the tanks failing (90 s with no tank left), to the gate with a charge. */
+    private static Vec3 engineerSpot(ServerLevel l, Unit u, Soldier s, long now) {
+        boolean tanksAlive = false;
+        for (Unit o : UNITS) if ((o.role == Role.TANK || o.role == Role.BAY_TANK || o.role == Role.BIG_TANK) && o.alive()) { tanksAlive = true; break; }
+        boolean charge = now - t0 > 20 * 60 * 4 || !tanksAlive && now - t0 > 20 * 90;
+        if (charge) {
+            Vec3 g = city(0, 1, 107);
+            if (hdist(s.position(), g) < 4) {
+                if (u.stageAt == 0) { u.stageAt = now; System.out.println("[war] an engineer plants a charge at the gate"); }
+                if (now - u.stageAt > 80 && !breached) {
+                    Shooting.blast(l, s, portcullis(), 7f);
+                    Shooting.blast(l, s, city(0, 3.5, 99), 6f);
+                    chargesBlown++;
+                    u.stageAt = 0;
+                }
+            }
+            return g;
+        }
+        Unit best = null;
+        double bd = 1e18;
+        for (Unit o : UNITS) if ((o.role == Role.TANK || o.role == Role.BAY_TANK) && o.alive() && o.e.getVehicle() == null) {
+            double d = o.e.distanceToSqr(s);
+            if (d < bd) { bd = d; best = o; }
+        }
+        if (best == null) return lineSpot(u.line).add(city(0, 0, 10).subtract(city(0, 0, 0)));
+        Vec3 behind = flat(gateOut().subtract(best.e.position()));
+        behind = behind.lengthSqr() < 1e-3 ? Vec3.ZERO : behind.normalize().scale(-8);
+        return best.e.position().add(behind);
+    }
+
+    private static void walkHome(Unit u, Soldier s) {
+        if (s.getVehicle() != null || u.home == null) return;
+        if (hdist(s.position(), u.home) < 3) { restoreMode(u, s); u.done = !running; return; }
+        // far from home (the city, the road): the way the machines go, out of the gate and up the road (a straight line
+        // home ends at the foot of the base's cliff)
+        if (u.route.isEmpty() && hdist(s.position(), u.home) > 40) homeRoute(u);
+        Vec3 want = u.home;
+        if (!u.route.isEmpty()) {
+            while (u.wp < u.route.size() - 1 && hdist(s.position(), u.route.get(u.wp)) < 5) u.wp++;
+            want = u.route.get(Math.min(u.wp, u.route.size() - 1));
+        }
+        unstickWalker(u, s, want, s.level().getGameTime());
+        order(u, s, want);
+    }
+
+    /**
+     * A soldier on his way somewhere who has not got closer for 45 s (a crater, a cave a shell opened under the ground,
+     * a corner): a few steps on, to free ground; up to 7 up, else onto the ground's top there (out of a cave).
+     */
+    private static void unstickWalker(Unit u, Soldier s, Vec3 want, long now) {
+        double dist = hdist(s.position(), want);
+        if (u.progTarget == null || u.progTarget.distanceToSqr(want) > 1) { u.progTarget = want; u.progBest = dist; u.progAt = now; return; }
+        if (dist < u.progBest - 1 || dist < 6) { u.progBest = Math.min(u.progBest, dist); u.progAt = now; return; }
+        if (now - u.progAt <= 900) return;
+        u.progAt = now;
+        u.lastOrder = null;
+        Vec3 d = flat(want.subtract(s.position()));
+        if (d.lengthSqr() < 1e-4) return;
+        d = d.normalize();
+        ServerLevel l = (ServerLevel) s.level();
+        for (int step : new int[]{4, 8}) {
+            Vec3 to = s.position().add(d.scale(step));
+            List<Integer> ys = new ArrayList<>();
+            for (int dy = 0; dy <= 7; dy++) ys.add((int) Math.floor(s.getY()) + dy);
+            BlockPos col = BlockPos.containing(to);
+            if (l.hasChunkAt(col)) { int top = l.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, col.getX(), col.getZ()); if (top - s.getY() < 30) ys.add(top); }
+            for (int y : ys) {
+                Vec3 p = new Vec3(to.x, y, to.z);
+                AABB b = s.getBoundingBox().move(p.subtract(s.position()));
+                if (l.noCollision(s, b) && !l.noCollision(s, b.move(0, -0.3, 0)) && l.getFluidState(BlockPos.containing(p)).isEmpty()) {
+                    System.out.println("[war] hop: a soldier stuck 45 s at " + s.blockPosition().toShortString() + ", moved to " + BlockPos.containing(p).toShortString());
+                    s.setPos(p);
+                    hops++;
+                    return;
+                }
+            }
+        }
+    }
+
+    private static void restoreMode(Unit u, Soldier s) {
+        BlockPos h = BlockPos.containing(u.home);
+        s.setHome(h);
+        String m = u.homeMode;
+        float yaw = u.homeYaw;
+        if (m.contains(":")) { try { yaw = Float.parseFloat(m.substring(m.indexOf(':') + 1)); } catch (RuntimeException ignored) {} m = m.substring(0, m.indexOf(':')); }
+        s.setHoldYaw(yaw);
+        s.setMode("HOLD".equals(m) ? Soldier.Mode.HOLD : Soldier.Mode.GUARD);
+    }
+
+    // ---- jets
+    static final int J_WAIT = 0, J_ROLL = 1, J_CLIMB = 2, J_RUN = 3, J_PULL = 4, J_OUT = 5,
+            J_HOME = 10, J_FINAL = 11, J_ROLLOUT = 12, J_HOLD = 13, J_PARKED = 14;
+
+    private static float jetAlt(FighterJet j, double want, float max) {
+        return (float) Mth.clamp((want - j.getY()) * 0.7, -max, max);
+    }
+
+    /**
+     * Height of the ground (and buildings) ahead: every 12 blocks out to 96 along the way it flies. A jet at full speed
+     * covers 96 blocks in 34 ticks, about the time it needs to pitch from a dive to a climb (it flew into the city's
+     * back towers with a 36-block look).
+     */
+    private static double terrainAhead(ServerLevel l, FighterJet j, int samples) {
+        Vec3 f = flat(j.noseDir());
+        f = f.lengthSqr() < 1e-4 ? new Vec3(0, 0, 1) : f.normalize();
+        double top = -1e9;
+        for (int k = 0; k <= samples; k++) {
+            double g = ground(l, j.getX() + f.x * 12 * k, j.getZ() + f.z * 12 * k);
+            if (!Double.isNaN(g)) top = Math.max(top, g);
+        }
+        return top < -1e8 ? j.getY() - 40 : top;
+    }
+
+    private static void jet(ServerLevel l, Unit u, FighterJet j, long now) {
+        if (hasPlayer(j)) return;
+        Vec3 c = Vec3.atCenterOf(WarBuild.cityCentre);
+        double floor = WarBuild.cityCentre.getY();
+        double ahead = terrainAhead(l, j, 8);
+        float safety = (float) ((ahead + 22) - j.getY());   // > 0: too low for the ground ahead
+        switch (u.stage) {
+            case J_WAIT -> {
+                Vec3 at = base(61, 1, 80);
+                float yaw = WarBuild.worldYaw(180f);
+                j.snapTo(at.x, at.y, at.z, yaw, 0f);
+                j.setYBodyRot(yaw); j.setYHeadRot(yaw);
+                j.setDeltaMovement(Vec3.ZERO);
+                j.spd = 0;
+                stage(u, J_ROLL, now);
+                System.out.println("[war] a jet lines up on the runway");
+            }
+            case J_ROLL -> {
+                float yaw = WarBuild.worldYaw(180f);
+                j.autopilot(yaw, j.spd >= FighterJet.LIFTOFF ? 12f : 0f, 1f);
+                if (!j.onGround() && j.getY() - ground(l, j.getX(), j.getZ()) > 10) stage(u, J_CLIMB, now);
+            }
+            case J_CLIMB -> {
+                Vec3 d = flat(c.subtract(j.position()));
+                j.autopilot(yawTo(d), Math.max(jetAlt(j, floor + 70, 18f), safety > 0 ? 20f : -90f), 0.8f);
+                if (d.length() < 240) { pickJetTarget(u, j); stage(u, J_RUN, now); }
+            }
+            case J_RUN -> {
+                if (!targetOk(u.target)) { pickJetTarget(u, j); if (u.target == null) { circle(j, c, floor + 70, safety); break; } }
+                Vec3 tp = u.target.position();
+                Vec3 d = tp.subtract(j.position());
+                double dh = d.horizontalDistance();
+                double agl = j.getY() - ground(l, j.getX(), j.getZ());
+                float yaw = yawTo(d);
+                float off = Math.abs(Mth.wrapDegrees(yaw - j.getYRot()));
+                float pitch;
+                if (dh > 200 || off > 35) pitch = jetAlt(j, tp.y + 45, 15f);
+                else pitch = (float) Mth.clamp(Math.toDegrees(Math.atan2(tp.y + 1 - j.getY(), dh)), -24, 2);
+                if (safety > 0) pitch = Math.max(pitch, 25f);
+                pitch += separation(u, j);
+                if (safety > 6) { u.rounds = 0; stage(u, J_PULL, now); break; }   // high ground or towers ahead: break the run off
+                // never under 34 over the city's floor near it (its towers are 18 high, the keep higher): flew into a wall tower at 89
+                if (j.getY() < floor + 40 && hdist(j.position(), c) < 170) pitch = Math.max(pitch, j.getY() < floor + 34 ? 20f : 0f);
+                j.autopilot(yaw, pitch, dh > 200 ? 0.75f : 0.6f);
+                Vec3 nose = j.noseDir();
+                double ang = Math.toDegrees(Math.acos(Mth.clamp(nose.dot(d.normalize()), -1, 1)));
+                if (dh < 160 && ang < 9 && agl > 25) {
+                    j.aiFire(tp.add(0, u.target.getBbHeight() * 0.5, 0));
+                    u.rounds++;
+                    if ((u.target instanceof SiegeEngine || u.target instanceof net.minecraft.world.entity.animal.golem.IronGolem) && dh < 150 && dh > 40 && ang < 4) j.fireMissile(u.target);
+                }
+                if (agl < 32 || u.rounds >= 40 || dh < 28 && u.rounds > 0) {
+                    if (u.rounds >= 5) { u.passes++; jetPasses++; maxJetPasses = Math.max(maxJetPasses, u.passes); }
+                    u.rounds = 0;
+                    stage(u, J_PULL, now);
+                }
+            }
+            case J_PULL -> {
+                j.autopilot(j.getYRot(), safety > 0 ? 32f : 24f, 1f);
+                if (j.getY() > floor + 58 || now - u.stageAt > 90) stage(u, J_OUT, now);
+            }
+            case J_OUT -> {
+                Vec3 away = flat(j.position().subtract(c));
+                away = away.lengthSqr() < 1 ? new Vec3(0, 0, 1) : away.normalize();
+                Vec3 e = c.add(away.scale(230));
+                j.autopilot(yawTo(e.subtract(j.position())), Math.max(jetAlt(j, floor + 70, 15f), safety > 0 ? 20f : -90f), 0.85f);
+                if (hdist(j.position(), c) > 205 || now - u.stageAt > 400) { pickJetTarget(u, j); stage(u, J_RUN, now); }
+            }
+            default -> {}
+        }
+    }
+
+    private static void stage(Unit u, int st, long now) { u.stage = st; u.stageAt = now; }
+
+    private static float separation(Unit u, FighterJet j) {
+        float add = 0f;
+        for (Unit o : UNITS) {
+            if (o == u || o.role != Role.JET || !o.alive()) continue;
+            if (o.e.distanceToSqr(j) < 30 * 30 && o.e.getId() < j.getId()) add += 8f;
+        }
+        return Math.min(add, 16f);
+    }
+
+    private static void circle(FighterJet j, Vec3 c, double alt, float safety) {
+        Vec3 r = flat(j.position().subtract(c));
+        r = r.lengthSqr() < 1 ? new Vec3(1, 0, 0) : r.normalize();
+        Vec3 tangent = new Vec3(-r.z, 0, r.x);
+        Vec3 want = c.add(r.scale(150)).add(tangent.scale(60));
+        j.autopilot(yawTo(want.subtract(j.position())), Math.max(jetAlt(j, alt, 15f), safety > 0 ? 20f : -90f), 0.7f);
+    }
+
+    private static void pickJetTarget(Unit u, FighterJet j) {
+        // engines and golems first, then the biggest group; never villagers; within 160 of the city's part it heads for
+        LivingEntity best = null;
+        double bs = -1e18;
+        Vec3 p = j.position();
+        for (LivingEntity e : CITY) {
+            if (!e.isAlive()) continue;
+            double d = hdist(p, e.position());
+            double s = (e instanceof SiegeEngine ? 300 : e instanceof net.minecraft.world.entity.animal.golem.IronGolem ? 200 : 0) - d * 0.5 + rnd.nextDouble() * 60;
+            if (s > bs) { bs = s; best = e; }
+        }
+        u.target = best;
+        u.rounds = 0;
+    }
+
+    // ---- gunships
+    private static void heli(ServerLevel l, Unit u, Helicopter h, long now) {
+        if (h.aiPilot() == null || hasPlayer(h)) return;
+        Vec3 c = Vec3.atCenterOf(WarBuild.cityCentre);
+        boolean hurt = h.getHealth() < h.getMaxHealth() * 0.4f;
+        if (hurt && !u.retired) { u.retired = true; retiredHelis++; h.returnBase(); System.out.println("[war] a gunship is hit hard and goes home"); return; }
+        if (u.retired) {
+            // never parked for good: at home it is patched up (about 4 HP a second) and goes back to the fight
+            if (h.mode() == Helicopter.Mode.PARKED) {
+                if ((now + u.idx) % 20 == 0) h.heal(4f);
+                if (h.getHealth() >= h.getMaxHealth() * 0.9f) {
+                    u.retired = false; repairedHelis++;
+                    System.out.println("[war] a gunship is repaired and flies back to the fight");
+                    stage(u, 0, now);
+                }
+            } else if (h.mode() == Helicopter.Mode.HOVER || h.mode() == Helicopter.Mode.ORBIT) h.returnBase();
+            return;
+        }
+        Helicopter.Mode m = h.mode();
+        switch (u.stage) {
+            case 0 -> { if (h.home() == null) h.setHome(h.position()); h.scramble(Helicopter.Mode.HOVER); stage(u, 1, now); }
+            case 1 -> {
+                if (m == Helicopter.Mode.HOVER || now - u.stageAt > 600) {
+                    Vec3 toBase = flat(Vec3.atCenterOf(WarBuild.baseCentre).subtract(c)).normalize();
+                    Vec3 side = new Vec3(-toBase.z, 0, toBase.x).scale((u.idx % 3 - 1) * 25);
+                    h.transit(c.add(toBase.scale(80)).add(side), 35, Helicopter.Mode.HOVER);
+                    stage(u, 2, now);
+                }
+            }
+            case 2 -> { if (m == Helicopter.Mode.HOVER || now - u.stageAt > 1200) { orbit(u, h); stage(u, 3, now); } }
+            case 3 -> {
+                if (m != Helicopter.Mode.ORBIT) { if (m == Helicopter.Mode.HOVER) orbit(u, h); else if (m == Helicopter.Mode.PARKED) stage(u, 0, now); break; }
+                // the air assault on the keep: from 7 minutes on, one gunship a minute with its paratroopers still aboard
+                // (phase 11 round 2: was every third gunship from 5:30; the 3 chosen ones were often shot down first,
+                // and a win at 5:57 broke the 6-minute rule)
+                if (!u.dropped && breached && now - t0 > 20 * DROP_FROM && now - lastDrop >= 1200 && War.flag() != null && h.hasParatroopers()) {
+                    u.dropped = true;
+                    lastDrop = now;
+                    paraDrops++;
+                    h.drop(Vec3.atBottomCenterOf(War.flag()));
+                    System.out.println("[war] a gunship goes in to drop its paratroopers on the keep");
+                    stage(u, 4, now);
+                } else if ((now - u.stageAt) % 600 < 10) orbit(u, h);   // every 30 s: the quietest place to circle
+            }
+            case 4 -> { if (m == Helicopter.Mode.PARKED || m == Helicopter.Mode.LAND) stage(u, 5, now); }
+            default -> { if (m == Helicopter.Mode.PARKED) stage(u, 0, now); }   // home again: back to the fight
+        }
+    }
+
+    private static void orbit(Unit u, Helicopter h) {
+        Vec3[] spots = {city(0, 0, 0), city(0, 0, 60), city(-50, 0, 30), city(50, 0, 30), city(0, 0, -40)};
+        Vec3 best = spots[0];
+        int fewest = Integer.MAX_VALUE;
+        int start = rnd.nextInt(spots.length);
+        for (int k = 0; k < spots.length; k++) {
+            Vec3 s = spots[(start + k) % spots.length];
+            int n = 0;
+            for (LivingEntity e : CITY) if (e instanceof ethan.warmachines.entity.VillageBallista && e.isAlive() && hdist(e.position(), s) < 55) n++;
+            if (n < fewest) { fewest = n; best = s; }
+        }
+        if (u.orbitCentre != null && hdist(u.orbitCentre, best) < 1 && h.mode() == Helicopter.Mode.ORBIT) return;
+        u.orbitCentre = best;
+        h.orbit(best, 40, 30 + (u.idx % 4) * 5, u.idx * Math.PI * 2 / 10.0);
+    }
+
+    // ------------------------------------------------------------------ the city's fighters, targets, the end
+    private static void refreshCity(ServerLevel l, long now) {
+        BlockPos cc = WarBuild.cityCentre;
+        if (!l.isPositionEntityTicking(cc) && !l.hasChunkAt(cc)) return;
+        Vec3 c = Vec3.atCenterOf(cc);
+        CITY.clear();
+        for (LivingEntity e : l.getEntitiesOfClass(LivingEntity.class, new AABB(c, c).inflate(250, 90, 250), e -> e.isAlive() && !e.isSpectator()
+                && Side.of(e) == Side.Team.CITY && !(e instanceof net.minecraft.world.entity.npc.villager.AbstractVillager)))
+            if (hdist(e.position(), c) <= 250) CITY.add(e);
+        cityFighters = CITY.size();
+        citySeenMax = Math.max(citySeenMax, CITY.size());
+        cityAt = now;
+    }
+
+    /** The city's fighter to shoot at within range of p: engines, golems, then the nearest (never a villager). */
+    static LivingEntity pickCityTarget(Vec3 p, double range, boolean heavy) { return pickCityTarget(p, range, heavy, null); }
+
+    static LivingEntity pickCityTarget(Vec3 p, double range, boolean heavy, java.util.Set<Integer> skip) {
+        LivingEntity best = null;
+        double bs = -1e18;
+        for (LivingEntity e : CITY) {
+            if (!e.isAlive() || skip != null && skip.contains(e.getId())) continue;
+            double d = e.position().distanceTo(p);
+            if (d > range) continue;
+            double s = -d + (heavy ? (e instanceof SiegeEngine ? 200 : e instanceof net.minecraft.world.entity.animal.golem.IronGolem ? 120 : 0) : 0);
+            if (s > bs) { bs = s; best = e; }
+        }
+        return best;
+    }
+
+    private static int countNear(Vec3 p, double r) {
+        int n = 0;
+        for (LivingEntity e : CITY) if (e.isAlive() && e.position().distanceToSqr(p) < r * r) n++;
+        return n;
+    }
+
+    /** The gate is breached when both the portcullis and the doors have a 3 x 3 hole (or are gone). */
+    private static void checkBreach(ServerLevel l, long now) {
+        if (breached) return;
+        BlockPos pc = BlockPos.containing(portcullis());
+        if (!l.hasChunkAt(pc)) return;
+        if (hole(l, 105) && hole(l, 99)) {
+            breached = true;
+            breachAt = now;
+            breachedBy = chargesBlown > 0 ? "an engineer's charge" : "tank fire";
+            System.out.println("[war] the gate is breached (" + breachedBy + ") after " + (now - t0) / 20 + " s");
+            l.getServer().getPlayerList().broadcastSystemMessage(net.minecraft.network.chat.Component.literal("The city's gate is breached!").withStyle(net.minecraft.ChatFormatting.GOLD), false);
+        }
+    }
+
+    private static boolean hole(ServerLevel l, int lz) {
+        for (int x0 = -4; x0 <= 2; x0++) {
+            boolean open = true;
+            for (int x = x0; x <= x0 + 2 && open; x++) for (int y = 1; y <= 3 && open; y++) {
+                BlockPos p = BlockPos.containing(city(x, WarBuild.cityCentre.getY() == 0 ? y : y, lz).add(0, 0.01, 0));
+                p = new BlockPos(p.getX(), WarBuild.cityCentre.getY() + y, p.getZ());
+                if (!l.getBlockState(p).getCollisionShape(l, p).isEmpty()) open = false;
+            }
+            if (open) return true;
+        }
+        return false;
+    }
+
+    private static void checkEnd(MinecraftServer server, ServerLevel l, long now) {
+        int att = 0, mil = 0;
+        for (Unit u : UNITS) {
+            if (!u.alive()) continue;
+            mil++;
+            switch (u.role) {
+                case TANK, BAY_TANK, BIG_TANK -> att++;
+                case TROOP, SNIPER -> att++;
+                case GUN_HUMVEE -> { if (((Humvee) u.e).gunner() != null) att++; }
+                case TRANSPORT -> att += ((Transport) u.e).soldiersAboard().size();
+                default -> {}
+            }
+        }
+        // soldiers that joined later (paratroopers, the big tank's crew on foot, reinforcements by radio)
+        Vec3 c = Vec3.atCenterOf(WarBuild.cityCentre);
+        for (Soldier s : l.getEntitiesOfClass(Soldier.class, new AABB(c, c).inflate(300, 120, 300), s -> s.isAlive() && s.kind() != Soldier.Kind.PILOT))
+            if (!BY_ID.containsKey(s.getUUID()) && !(s.getVehicle() instanceof Helicopter)) att++;
+        attackers = att;
+        militaryAlive = mil;
+        lastWarSecs = (now - t0) / 20;
+        if (cityAt > 0 && now - cityAt < 60 && citySeenMax > 0 && cityFighters == 0 && now - t0 > 600) {
+            War.victory(server, "Stonehaven's defenders are beaten.");
+            return;
+        }
+        if (att == 0 && now - t0 > 600) {
+            boolean playerFighting = false;
+            for (var p : server.getPlayerList().getPlayers())
+                if (p.isAlive() && !p.isSpectator() && !p.isCreative() && hdist(p.position(), c) < 300) playerFighting = true;
+            if (!playerFighting) War.defeat(server, "The army's ground forces are destroyed.");
+        }
+    }
+
+    private static void minuteLine(ServerLevel l, long now) {
+        int[] n = new int[Role.values().length];
+        for (Unit u : UNITS) if (u.alive()) n[u.role.ordinal()]++;
+        String s = String.format(Locale.ROOT, "[war] minute %d: military %d (attackers %d: tanks %d, big tank %d, troops %d, jets %d, gunships %d), city fighters %d, breached %s, jet passes %d, flag %d%%",
+                (now - t0) / 1200, militaryAlive, attackers, n[Role.TANK.ordinal()] + n[Role.BAY_TANK.ordinal()], n[Role.BIG_TANK.ordinal()], n[Role.TROOP.ordinal()] + n[Role.SNIPER.ordinal()],
+                n[Role.JET.ordinal()], n[Role.HELI.ordinal()], cityFighters, breached, jetPasses, Flag.progress * 100 / Flag.FULL);
+        // where the fight is: troops inside the walls, the nearest of ours to the flag, and who stands at the flag
+        int inside = 0; double nearest = 1e9;
+        Vec3 fl = War.flag() == null ? null : Vec3.atCenterOf(War.flag());
+        for (Unit u : UNITS) {
+            if (!u.alive() || u.e.getVehicle() != null || !(u.role == Role.TROOP || u.role == Role.SNIPER)) continue;
+            double[] lc = local(false, u.e.position());
+            if (Math.abs(lc[0]) < 99 && Math.abs(lc[1]) < 99) inside++;
+            if (fl != null) nearest = Math.min(nearest, hdist(u.e.position(), fl));
+        }
+        s += String.format(Locale.ROOT, " | troops inside %d, nearest to the flag %.0f, at the flag ours %d / city %d, hops %d", inside, nearest > 1e8 ? -1 : nearest, Flag.lastMil, Flag.lastCity, hops);
+        // where the first 6 troops on foot are (city frame) and what they do: for tuning the push into the city
+        StringBuilder w = new StringBuilder();
+        int shown = 0;
+        for (Unit u : UNITS) {
+            if (shown >= 6 || !u.alive() || u.role != Role.TROOP || u.e.getVehicle() != null) continue;
+            double[] lc = local(false, u.e.position());
+            Soldier so = (Soldier) u.e;
+            w.append(String.format(Locale.ROOT, " (%s %.0f,%.0f y%.0f %s %s%s)", so.kind().name().toLowerCase(Locale.ROOT), lc[0], lc[1], u.e.getY(), u.why, so.mode(), so.advanceTarget() == null ? "" : String.format(Locale.ROOT, "->%.0f,%.0f", local(false, so.advanceTarget())[0], local(false, so.advanceTarget())[1])));
+            shown++;
+        }
+        s += " | troops at" + w;
+        s += " | kills " + KILLS;
+        minutes.add(s);
+        lastLine = s;
+        System.out.println(s);
+    }
+
+    /** Who killed whom in this war (the minute lines and the fairness report): "city:<killer>" and "army:<killer>". */
+    public static final Map<String, Integer> KILLS = Collections.synchronizedMap(new TreeMap<>());
+    public static void onDeath(LivingEntity dead, net.minecraft.world.damagesource.DamageSource src) {
+        if (!running || dead instanceof net.minecraft.world.entity.npc.villager.AbstractVillager) return;
+        Side.Team side = Side.of(dead);
+        boolean ours = dead.entityTags().contains("war_unit") || dead instanceof Soldier;
+        if (side != Side.Team.CITY && !ours) return;
+        Entity k = src.getEntity() != null ? src.getEntity() : src.getDirectEntity();
+        if (k != null && k.getVehicle() != null) k = k.getVehicle();
+        String who = k == null ? src.getMsgId() : k.getType().toShortString();
+        KILLS.merge((ours ? "army:" : "city:") + who, 1, Integer::sum);
+    }
+
+    // ------------------------------------------------------------------ chunk tickets
+    private static void ticket(ServerLevel l, double x, double z, int r, Set<Long> done) {
+        int cx = Mth.floor(x) >> 4, cz = Mth.floor(z) >> 4;
+        if (!done.add(ChunkPos.pack(cx, cz) * 31 + r)) return;
+        l.getChunkSource().addTicketWithRadius(TicketType.ENDER_PEARL, new ChunkPos(cx, cz), r);
+    }
+
+    private static void cityTickets(ServerLevel l, Set<Long> done) {
+        Vec3 c = Vec3.atCenterOf(WarBuild.cityCentre);
+        ticket(l, c.x, c.z, 9, done);
+        Vec3 g = city(0, 0, 150);
+        ticket(l, g.x, g.z, 5, done);
+    }
+
+    private static void unitTicket(ServerLevel l, Unit u, Set<Long> done) {
+        Entity e = u.e;
+        if (e.getVehicle() != null) return;
+        boolean moving = u.role == Role.JET ? u.stage != J_WAIT && u.stage != J_PARKED : u.role != Role.POST && u.role != Role.HOWITZER || running && u.role == Role.HOWITZER;
+        if (!moving) return;
+        if (u.role == Role.HELI) return;   // the helicopter holds its own
+        ticket(l, e.getX(), e.getZ(), 3, done);
+        if (u.role == Role.JET) {
+            Vec3 a = e.position().add(flat(((FighterJet) e).noseDir()).scale(60));
+            ticket(l, a.x, a.z, 3, done);
+        }
+    }
+
+    // ------------------------------------------------------------------ the end: everyone home
+    private static void end(ServerLevel l, long now) {
+        running = false;
+        System.out.println("[war] the war is over (" + War.lastResult + "): everyone goes home");
+        for (Unit u : UNITS) {
+            u.target = null;
+            if (!u.alive()) continue;
+            switch (u.role) {
+                case JET -> { if (u.stage == J_WAIT) u.done = true; else stage(u, J_HOME, now); }
+                case HELI -> { if (u.stage == 0 && ((Helicopter) u.e).mode() == Helicopter.Mode.PARKED) u.done = true; else ((Helicopter) u.e).returnBase(); u.stage = 20; }
+                case TANK, BAY_TANK, BIG_TANK, TRANSPORT, GUN_HUMVEE -> { if (now < u.departAt) { u.done = true; dismount(u); } else homeRoute(u); }
+                case TROOP, SNIPER, PILOT -> { u.lastOrder = null; u.stage = 20; u.route.clear(); u.wp = 0; u.progTarget = null; }
+                default -> u.done = true;
+            }
+        }
+    }
+
+    /** The way back: out of the city by the gate if inside, the road, the base gate, then the machine's own way in. */
+    private static void homeRoute(Unit u) {
+        u.route.clear();
+        u.wp = 0;
+        double[] lc = local(false, u.e.position());
+        if (Math.abs(lc[0]) < 99 && Math.abs(lc[1]) < 99) { u.route.add(gateIn()); u.route.add(gateOut()); }
+        List<Vec3> r = road();
+        Collections.reverse(r);
+        double[] lb = local(true, u.e.position());
+        boolean inBase = Math.abs(lb[0]) < 74 && Math.abs(lb[1]) < 99;
+        if (!inBase) {
+            // from the nearest road point on
+            int k = 0;
+            double bd = 1e18;
+            for (int i = 0; i < r.size(); i++) { double d = hdist(r.get(i), u.e.position()); if (d < bd) { bd = d; k = i; } }
+            u.route.addAll(r.subList(k, r.size()));
+            List<Vec3> in = baseExit(u.home, u.role == Role.BIG_TANK);
+            Collections.reverse(in);
+            u.route.addAll(in);
+        }
+        u.route.add(u.home);
+        u.stage = 20;
+    }
+
+    private static void homeStep(ServerLevel l, Unit u, int i, long now) {
+        Entity e = u.e;
+        switch (u.role) {
+            case JET -> land(l, u, (FighterJet) e, now);
+            case HELI -> {
+                Helicopter h = (Helicopter) e;
+                if (h.mode() == Helicopter.Mode.PARKED) u.done = true;
+                else if ((now + i) % 200 == 0 && h.mode() != Helicopter.Mode.RETURN && h.mode() != Helicopter.Mode.TRANSIT && h.mode() != Helicopter.Mode.LAND) h.returnBase();
+            }
+            case TANK, BAY_TANK, BIG_TANK, TRANSPORT, GUN_HUMVEE -> {
+                Machine m = (Machine) e;
+                if (e.getVehicle() != null) { u.done = true; break; }   // docked
+                if (u.route.isEmpty()) homeRoute(u);
+                if (m instanceof BigTank bt && bt.aiDriver() == null) { u.done = true; break; }
+                if (now % 2 == 0 && followRoute(u, m, 0.7f, now)) {
+                    m.autopilot(u.homeYaw, 0f);
+                    if (Math.abs(Mth.wrapDegrees(u.homeYaw - m.getYRot())) < 5 || now - u.stageAt > 200) {
+                        if (u.stageAt == 0) u.stageAt = now;
+                        if (u.role == Role.BAY_TANK) recall(l, u, (Tank) m);
+                        else { u.done = true; dismount(u); }
+                    } else if (u.stageAt == 0) u.stageAt = now;
+                }
+                if (u.progTarget != null && now - u.progAt > 20 * 60 && hdist(m.position(), u.home) < 60) { u.done = true; dismount(u); }   // close enough: parked where it stands
+            }
+            case TROOP, SNIPER, PILOT -> { if ((now + i) % 40 == 0) walkHome(u, (Soldier) e); }
+            default -> u.done = true;
+        }
+    }
+
+    /** Home again (or never left): the soldiers aboard a troop carrier or a gun Humvee get out and walk to their own posts. */
+    private static void dismount(Unit u) {
+        if (!(u.e instanceof Transport tr) || !u.alive()) return;
+        int k = 0;
+        for (Soldier s : tr.soldiersAboard()) {
+            s.stopRiding();
+            Vec3 p = s.position().add((k % 3 - 1) * 1.2, 0, (k / 3) * 1.2 - 2);
+            if (s.level().noCollision(s, s.getBoundingBox().move(p.subtract(s.position())))) s.setPos(p);
+            else if (!s.level().noCollision(s, s.getBoundingBox())) clearOfWalls(s, tr.position());   // never left inside a wall
+            k++;
+            Unit su = BY_ID.get(s.getUUID());
+            if (su == null || su.done) { s.setHome(s.blockPosition()); s.setMode(Soldier.Mode.GUARD); }
+            else su.lastOrder = null;
+        }
+    }
+
+    /** Puts a soldier on free ground near a point: rings out to 6 blocks, a little up or down (first free spot with a floor). */
+    static void clearOfWalls(Entity s, Vec3 near) {
+        for (int r = 1; r <= 6; r++) for (int a = 0; a < 8; a++) for (int dy : new int[]{0, 1, -1, 2, -2}) {
+            double ang = a * Math.PI / 4;
+            Vec3 p = new Vec3(near.x + Math.cos(ang) * r * 1.5, Math.floor(near.y) + dy, near.z + Math.sin(ang) * r * 1.5);
+            AABB b = s.getBoundingBox().move(p.subtract(s.position()));
+            if (s.level().noCollision(s, b) && !s.level().noCollision(s, b.move(0, -0.3, 0))) { s.setPos(p); return; }
+        }
+    }
+
+    private static void recall(ServerLevel l, Unit u, Tank t) {
+        for (Unit o : UNITS) if (o.role == Role.BIG_TANK && o.alive() && o.e.distanceToSqr(t) < 60 * 60) {
+            BigTank bt = (BigTank) o.e;
+            if (bt.recallStage() < 0 && bt.bayCount() < 2) bt.recallTank(t);
+            if (t.getVehicle() != null) u.done = true;
+            return;
+        }
+        u.done = true;
+    }
+
+    /** Back to the base: a run-in to the runway from the city side, a 8-degree glide over the front wall, the roll-out; one at
+     *  a time on the runway, the others circle the base at 60; after 5 minutes of circling (or 3 missed approaches) written off. */
+    private static Unit runwayBy;
+
+    private static void land(ServerLevel l, Unit u, FighterJet j, long now) {
+        if (hasPlayer(j)) { u.done = true; return; }
+        double floor = WarBuild.baseCentre.getY() + 1;
+        Vec3 axis = base(61, 0, 10).subtract(base(61, 0, 0)).normalize();   // landing direction: local +z
+        float rwYaw = yawTo(axis);
+        Vec3 touch = base(61, 1, -30), approach = base(61, 1, -250);
+        double ahead = terrainAhead(l, j, 3);   // the old 36-block look on the way home (the approach is over open ground)
+        float safety = (float) ((ahead + 20) - j.getY());
+        if (u.stage < J_HOME) stage(u, J_HOME, now);
+        switch (u.stage) {
+            case J_HOME -> {
+                if (runwayBy != null && runwayBy != u && runwayBy.alive() && !runwayBy.done) { stage(u, J_HOLD, now); break; }
+                Vec3 d = flat(approach.subtract(j.position()));
+                j.autopilot(yawTo(d), Math.max(jetAlt(j, floor + 28, 12f), safety > 0 ? 18f : -90f), 0.6f);
+                float off = Math.abs(Mth.wrapDegrees(rwYaw - j.getYRot()));
+                if (d.length() < 30 || d.length() < 80 && off < 20) { runwayBy = u; stage(u, J_FINAL, now); }
+                if (d.length() < 30 && off > 60) { /* overshot sideways: go round */ }
+            }
+            case J_FINAL -> {
+                Vec3 rel = j.position().subtract(touch);
+                double along = -(rel.x * axis.x + rel.z * axis.z);   // distance before the touchdown point
+                double side = rel.x * -axis.z + rel.z * axis.x;
+                double want = floor + Math.max(0, along) * Math.tan(Math.toRadians(8));
+                Vec3 aimPt = touch.subtract(axis.scale(Math.max(0, along - 45)));
+                float yaw = yawTo(flat(aimPt.subtract(j.position())));
+                float pitch = (float) Mth.clamp(-8 + (want - j.getY()) * 1.2, -14, 6);
+                j.autopilot(yaw, pitch, along > 60 ? 0.35f : 0.28f);
+                if (along < 70 && along > 10 && (Math.abs(side) > 5 || j.getY() > want + 10)) {
+                    u.attempts++;
+                    runwayBy = null;
+                    System.out.println("[war] a jet goes round (attempt " + u.attempts + ")");
+                    if (u.attempts >= 3) { stage(u, J_HOLD, now); u.holdSince = now; }
+                    else stage(u, J_HOME, now);
+                    break;
+                }
+                if (j.onGround()) stage(u, J_ROLLOUT, now);
+            }
+            case J_ROLLOUT -> {
+                j.autopilot(rwYaw, 0f, 0f);
+                if (j.spd < 0.05 || now - u.stageAt > 400) {
+                    // towed back to its hangar spot
+                    j.snapTo(u.home.x, u.home.y, u.home.z, u.homeYaw, 0f);
+                    j.setYBodyRot(u.homeYaw); j.setYHeadRot(u.homeYaw);
+                    j.setDeltaMovement(Vec3.ZERO);
+                    j.spd = 0;
+                    j.autopilotStop();
+                    landed++;
+                    runwayBy = null;
+                    u.done = true;
+                    System.out.println("[war] a jet has landed and is back in its hangar");
+                }
+            }
+            case J_HOLD -> {
+                if (u.holdSince < 0) u.holdSince = now;
+                Vec3 bc = Vec3.atCenterOf(WarBuild.baseCentre);
+                circle(j, bc, floor + 60, safety);
+                boolean free = runwayBy == null || !runwayBy.alive() || runwayBy.done;
+                if (free && u.attempts < 3 && now - u.stageAt > 100) stage(u, J_HOME, now);
+                if (now - u.holdSince > 20 * 300) {
+                    writtenOff++;
+                    System.out.println("[war] a jet could not land in 5 minutes: written off");
+                    j.vanishSafely();
+                    u.done = true;
+                }
+            }
+            default -> stage(u, J_HOME, now);
+        }
+    }
+
+    // ------------------------------------------------------------------ a restart in the middle of a war: home
+    /** A war unit loads in peace away from home (the game was closed in a war): it goes home. */
+    public static void onLoad(Entity e, ServerLevel l) {
+        if (War.active() || running || !e.entityTags().contains("war_unit") || BY_ID.containsKey(e.getUUID())) return;
+        if (WarBuild.baseCentre == null || WarBuild.cityCentre == null) return;
+        Role r = e instanceof BigTank ? Role.BIG_TANK : e instanceof Tank ? Role.TANK : e instanceof Humvee hv ? (hv.getType() == ModEntities.HUMVEE_GUN ? Role.GUN_HUMVEE : Role.TRANSPORT)
+                : e instanceof TroopTruck ? Role.TRANSPORT : e instanceof FighterJet ? Role.JET : e instanceof Helicopter ? Role.HELI : e instanceof Soldier ? Role.TROOP : null;
+        if (r == null) return;
+        if (e instanceof Soldier s && s.getVehicle() != null) return;
+        Unit u = add(e, r);
+        if (u.home == null || hdist(u.home, e.position()) < 4) { u.done = true; return; }
+        long now = l.getGameTime();
+        if (r == Role.JET) {
+            if (e.onGround()) { u.done = true; return; }
+            stage(u, J_HOME, now);
+        } else if (r == Role.HELI) ((Helicopter) e).returnBase();
+        else if (r != Role.TROOP) homeRoute(u);
+        if (e instanceof Soldier s && s.mode() == Soldier.Mode.ADVANCE) s.setMode(Soldier.Mode.GUARD);
+        System.out.println("[war] after a restart: a " + r.name().toLowerCase(Locale.ROOT) + " was away from home, sent back");
+    }
+
+    /** Self-test and /war status: per role, {alive, at home (within 8 of its place, or a jet landed / a gunship parked), still at war}. */
+    public static Map<String, int[]> homeStats() {
+        Map<String, int[]> m = new LinkedHashMap<>();
+        for (Unit u : UNITS) {
+            if (!u.alive()) continue;
+            int[] c = m.computeIfAbsent(u.role.name().toLowerCase(Locale.ROOT), k -> new int[3]);
+            c[0]++;
+            boolean home = u.home != null && hdist(u.e.position(), u.home) < 8 && Math.abs(u.e.getY() - u.home.y) < 6
+                    || u.e.getVehicle() != null && u.role == Role.BAY_TANK
+                    || u.role == Role.HELI && ((Helicopter) u.e).mode() == Helicopter.Mode.PARKED;
+            if (home) c[1]++;
+            boolean fighting = u.role == Role.JET ? u.stage >= J_ROLL && u.stage <= J_OUT
+                    : u.role == Role.HELI ? !u.retired && u.stage > 0 && u.stage < 20
+                    : u.e instanceof Soldier s && s.mode() == Soldier.Mode.ADVANCE && s.advanceTarget() != null && hdist(s.advanceTarget(), Vec3.atCenterOf(WarBuild.cityCentre)) < 200
+                        && !(u.stage == 20 && u.route.contains(s.advanceTarget()));   // walking home out of the city's gate is not fighting
+            if (fighting) c[2]++;
+        }
+        return m;
+    }
+
+    /** Self-test: where the flying jets are (the jets' picture). */
+    public static List<Vec3> jetPositions() {
+        List<Vec3> out = new ArrayList<>();
+        for (Unit u : UNITS) if (u.role == Role.JET && u.alive() && u.e.getVehicle() == null) out.add(u.e.position());
+        return out;
+    }
+
+    /** Self-test: the jets' stages (for the landing check): name of each alive jet's stage. */
+    public static List<String> jetStages() {
+        List<String> out = new ArrayList<>();
+        String[] n = {"wait", "roll", "climb", "run", "pull", "out", "", "", "", "", "home", "final", "rollout", "hold", "parked"};
+        for (Unit u : UNITS) if (u.role == Role.JET && u.alive()) out.add(u.done ? "home" : u.stage < n.length ? n[u.stage] : "?" + u.stage);
+        return out;
+    }
+
+    /** Self-test: where the big tank is (null if none) and its stage (0 on the road, 1 at its place). */
+    public static Entity bigTank() { for (Unit u : UNITS) if (u.role == Role.BIG_TANK && u.alive()) return u.e; return null; }
+    public static int bigTankStage() { for (Unit u : UNITS) if (u.role == Role.BIG_TANK && u.alive()) return u.stage; return -1; }
+    public static int count(String role) { int n = 0; for (Unit u : UNITS) if (u.alive() && u.role.name().equalsIgnoreCase(role)) n++; return n; }
+    public static long warTicks(long now) { return running ? now - t0 : -1; }
+
+    /** Self-test: forget everything (a fresh start). */
+    public static void reset() { UNITS.clear(); BY_ID.clear(); running = false; runwayBy = null; roadDone = false; roadRow = 0; }
+}

@@ -18,12 +18,16 @@ import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.EntityHitResult;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
+import net.minecraft.util.Mth;
 
 /** Instant-hit shots: bullets (spark and puff, no explosion), the pistol (one block) and the tank cannon (explosion). */
 public final class Shooting {
     private Shooting() {}
 
     /** An explosion that never hurts the one who fired it. */
+    /** Blocks no blast may break (phase 11: while the war runs, nothing deeper than 6 under the ground around the city). */
+    public static java.util.function.Predicate<net.minecraft.core.BlockPos> keepBlock;
+
     public static final class NoSelfHarm extends ExplosionDamageCalculator {
         private final Entity owner;
         private final boolean soft;
@@ -37,6 +41,12 @@ public final class Shooting {
             var r = super.getBlockExplosionResistance(ex, g, pos, st, fs);
             if (soft && r.isPresent() && st.getDestroySpeed(g, pos) >= 0f) return java.util.Optional.of(Math.min(r.get(), 0.6f));
             return r;
+        }
+        @Override
+        public boolean shouldBlockExplode(Explosion ex, net.minecraft.world.level.BlockGetter g, net.minecraft.core.BlockPos pos,
+                                          net.minecraft.world.level.block.state.BlockState st, float power) {
+            if (keepBlock != null && keepBlock.test(pos)) return false;
+            return super.shouldBlockExplode(ex, g, pos, st, power);
         }
         @Override
         public boolean shouldDamageEntity(Explosion explosion, Entity entity) {
@@ -68,8 +78,19 @@ public final class Shooting {
      * blast of mainPower where it lands and extra blasts of extraPower within extraRadius around it (they dig the
      * crater deeper and wider). Never hurts the shooter, its vehicle or anyone riding with it.
      */
+    /** Time spent in {@link #shell} so far (ns), and the last shell's ray length: the war manager's slow-step lines. */
+    public static long shellNanos;
+    public static double lastShellRange;
+
     public static Vec3 shell(LivingEntity shooter, Vec3 from, Vec3 dir, double range, float spreadDeg, float direct,
                              float mainPower, int extraBlasts, float extraPower, double extraRadius) {
+        long st = System.nanoTime();
+        try { return shell0(shooter, from, dir, range, spreadDeg, direct, mainPower, extraBlasts, extraPower, extraRadius); }
+        finally { shellNanos += System.nanoTime() - st; }
+    }
+
+    private static Vec3 shell0(LivingEntity shooter, Vec3 from, Vec3 dir, double range, float spreadDeg, float direct,
+                               float mainPower, int extraBlasts, float extraPower, double extraRadius) {
         ServerLevel level = (ServerLevel) shooter.level();
         shellsFired++;
         var rnd = shooter.getRandom();
@@ -80,6 +101,13 @@ public final class Shooting {
             Vec3 realUp = right.cross(dir).normalize();
             dir = dir.add(right.scale((rnd.nextDouble() - 0.5) * 2 * s)).add(realUp.scale((rnd.nextDouble() - 0.5) * 2 * s)).normalize();
         }
+        // only through loaded ground: a ray into chunks that are not loaded made the server load them on the spot (phase 11:
+        // AI tank shells that missed stalled the server 300-580 ms)
+        for (double d = 0; d <= range; d += 8) {
+            Vec3 p = from.add(dir.scale(d));
+            if (level.getChunkSource().getChunkNow(Mth.floor(p.x) >> 4, Mth.floor(p.z) >> 4) == null) { range = Math.max(0, d - 8); break; }
+        }
+        lastShellRange = range;
         Vec3 to = from.add(dir.scale(range));
         Entity ignore = shooter.getRootVehicle();
         BlockHitResult blockHit = level.clip(new ClipContext(from, to, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, shooter));

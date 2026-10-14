@@ -12,7 +12,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * War spec 08: the city's militia. In war, a wave every {@link #period} ticks (90 s), at most {@link #MAX_WAVES} waves:
+ * War spec 08: the city's militia. In war, a wave every {@link #period} ticks (105 s; 90 s before the phase 11 fairness tuning), at most {@link #MAX_WAVES} waves:
  * each is 6 swordsmen, 4 archers and 1 knight, half at the keep (the city centre) and half at the barracks
  * ({@link #setBarracks}; the gate if none). Never more than {@link #CAP} wave fighters alive at once. Waves stop when
  * the war ends. Every player sees "City militia: wave N" (MilitiaPayload) while a war has had a wave.
@@ -22,7 +22,10 @@ public final class Militia {
 
     public static final int MAX_WAVES = 6, CAP = 60, SWORDS = 6, ARCHERS = 4, KNIGHTS = 1;
     /** Ticks between waves (and before the first); the self-test shortens it. */
-    public static int period = 1800;
+    // phase 11 fairness: round 1 1800 -> 2700 (the city won seed 1 with 47 fighters to 24); round 2 2700 -> 2100 (the
+    // city was wiped out at 5:26 in seed 3 and lost the keep at 5:57 in seed 1, under the 6-minute floor)
+    public static final int PERIOD = 2100;
+    public static int period = PERIOD;
 
     private static int wave;
     private static long nextAt = -1;

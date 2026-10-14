@@ -48,6 +48,8 @@ public abstract class TestMixin implements ethan.bctest.Acc {
     private static final boolean ONLY_WALK = "walk".equals(System.getenv("BCTEST_ONLY"));
     private static final boolean ONLY_WARFEEL = "warfeel".equals(System.getenv("BCTEST_ONLY"));
     private static final boolean ONLY_WARBUILD = "warbuild".equals(System.getenv("BCTEST_ONLY")), ONLY_WARBUILD2 = "warbuild2".equals(System.getenv("BCTEST_ONLY"));
+    /** Debug runs only (phase 11): BCTEST_ONLY=war runs just the war checks T-F1..T-F5, =fair one AI-only fairness war (BCTEST_SEED). */
+    private static final boolean ONLY_WAR = "war".equals(System.getenv("BCTEST_ONLY")), ONLY_FAIR = "fair".equals(System.getenv("BCTEST_ONLY"));
     private static final boolean FULL_RUN = System.getenv("BCTEST_ONLY") == null || System.getenv("BCTEST_ONLY").isEmpty();
 
     private static void log(String s) { System.out.println("[BCTEST] " + s); }
@@ -69,7 +71,7 @@ public abstract class TestMixin implements ethan.bctest.Acc {
                 n--;
                 return;
             }
-            if ((ONLY_BIG || ONLY_SOLDIERS || ONLY_CITY || ONLY_HELI || ONLY_MORE || ONLY_JV || ONLY_OPEN || ONLY_JET || ONLY_WALK || ONLY_WARFEEL || ONLY_WARBUILD || ONLY_WARBUILD2) && n >= 40) { if (n == 40) { mc.options.keyShift.setDown(false); log("BCTEST_ONLY=" + System.getenv("BCTEST_ONLY") + ": only those checks run (a quick debug run, not the full suite)"); gTest = 8; vStage = 0; vT = 0; } vehicleTests(mc); return; }
+            if ((ONLY_BIG || ONLY_SOLDIERS || ONLY_CITY || ONLY_HELI || ONLY_MORE || ONLY_JV || ONLY_OPEN || ONLY_JET || ONLY_WALK || ONLY_WARFEEL || ONLY_WARBUILD || ONLY_WARBUILD2 || ONLY_WAR || ONLY_FAIR) && n >= 40) { if (n == 40) { mc.options.keyShift.setDown(false); log("BCTEST_ONLY=" + System.getenv("BCTEST_ONLY") + ": only those checks run (a quick debug run, not the full suite)"); gTest = 8; vStage = 0; vT = 0; } vehicleTests(mc); return; }
             if (n == 0) {
                 var server = mc.getSingleplayerServer();
                 server.execute(() -> {
@@ -1125,7 +1127,7 @@ public abstract class TestMixin implements ethan.bctest.Acc {
             });
             // the jet quick run starts where the full run has already taken the saved player's Mask of Doom off (13 Oct: T-J6 and T-J10a failed with it on)
             if (vT == 2 && ONLY_JET) mc.getSingleplayerServer().execute(() -> { var np = gp(mc); if (ethan.warmachines.Doom.isDoom(np)) { ethan.warmachines.Doom.deactivate(np, false); log("dbg jet quick run: the Mask of Doom was on, taken off"); } });
-            if (vT == 3) { vStage = ONLY_WARBUILD || ONLY_WARBUILD2 ? CLIMB.length + 14 : ONLY_WARFEEL ? CLIMB.length + 13 : ONLY_WALK ? CLIMB.length + 12 : ONLY_JV ? CLIMB.length + 10 : ONLY_OPEN ? CLIMB.length + 11 : ONLY_JET ? CLIMB.length + 4 : ONLY_MORE ? CLIMB.length + 9 : ONLY_HELI ? CLIMB.length + 8 : ONLY_CITY ? CLIMB.length + 7 : ONLY_SOLDIERS ? CLIMB.length + 6 : ONLY_BIG ? CLIMB.length + 5 : 1; vT = 0; }
+            if (vT == 3) { vStage = ONLY_WAR || ONLY_FAIR ? CLIMB.length + 15 : ONLY_WARBUILD || ONLY_WARBUILD2 ? CLIMB.length + 14 : ONLY_WARFEEL ? CLIMB.length + 13 : ONLY_WALK ? CLIMB.length + 12 : ONLY_JV ? CLIMB.length + 10 : ONLY_OPEN ? CLIMB.length + 11 : ONLY_JET ? CLIMB.length + 4 : ONLY_MORE ? CLIMB.length + 9 : ONLY_HELI ? CLIMB.length + 8 : ONLY_CITY ? CLIMB.length + 7 : ONLY_SOLDIERS ? CLIMB.length + 6 : ONLY_BIG ? CLIMB.length + 5 : 1; vT = 0; }
             return;
         }
         if (va == null) return;
@@ -1140,7 +1142,7 @@ public abstract class TestMixin implements ethan.bctest.Acc {
         if (vStage == CLIMB.length + 7) { cityTests(mc); return; }
         if (vStage == CLIMB.length + 8) { heliTests(mc); return; }
         if (vStage == CLIMB.length + 9) { moreTests(mc); return; }
-        if (vStage == CLIMB.length + 10) { if (ethan.bctest.JetViewTests.tick(mc, va)) { nextStage(mc); if (ONLY_JV) vStage = CLIMB.length + 15; } return; }
+        if (vStage == CLIMB.length + 10) { if (ethan.bctest.JetViewTests.tick(mc, va)) { nextStage(mc); if (ONLY_JV) vStage = CLIMB.length + 16; } return; }
         if (vStage == CLIMB.length + 11) { if (ethan.bctest.OpenTests.tick(mc, va)) nextStage(mc); return; }
         if (vStage == CLIMB.length + 12) { if (ethan.bctest.BigTankWalkTests.tick(mc, va)) nextStage(mc); return; }
         if (vStage == CLIMB.length + 13) { if (ethan.bctest.WarFeelTests.tick(mc, va)) nextStage(mc); return; }
@@ -1149,7 +1151,12 @@ public abstract class TestMixin implements ethan.bctest.Acc {
             if (ethan.bctest.WarBuildTests.tick(mc, va, ONLY_WARBUILD2)) nextStage(mc);
             return;
         }
-        if (vStage == CLIMB.length + 15) { log("DONE"); n = -2; }
+        if (vStage == CLIMB.length + 15) {   // phase 11: the war (full runs, BCTEST_ONLY=war and =fair)
+            if (!(FULL_RUN || ONLY_WAR || ONLY_FAIR)) { nextStage(mc); return; }
+            if (ethan.bctest.WarTests.tick(mc, va, ONLY_FAIR)) nextStage(mc);
+            return;
+        }
+        if (vStage == CLIMB.length + 16) { log("DONE"); n = -2; }
     }
 
     private void nextStage(Minecraft mc) {
@@ -5469,7 +5476,7 @@ public abstract class TestMixin implements ethan.bctest.Acc {
                         String hud = ethan.warmachines.client.WarMachinesClient.militiaHudText;
                         boolean ok = clock && ethan.warmachines.Militia.spawned == 60 && ethan.warmachines.Militia.capped == 6 && alive == 60 && tps[0] >= 19.5 && tps[1] < 2000
                                 && "City militia: wave 6".equals(hud) && "City militia: wave 2".equals(mMsg2);
-                        log((ok ? "PASS" : "FAIL") + " T-M8b: militia waves (every 100 ticks in this check, 1800 in play): " + times.size() + " waves, gaps " + gaps + "(want 6, 100 apart); "
+                        log((ok ? "PASS" : "FAIL") + " T-M8b: militia waves (every 100 ticks in this check, " + ethan.warmachines.Militia.PERIOD + " in play): " + times.size() + " waves, gaps " + gaps + "(want 6, 100 apart); "
                                 + ethan.warmachines.Militia.spawned + " fighters made, " + ethan.warmachines.Militia.capped + " held back by the cap of 60, " + alive + " alive (want 60, 6, 60); "
                                 + "with them all up the last 280 ticks ran at " + f2(tps[0]) + " a second, at most " + f1(tps[1]) + " ms behind (want 19.5+, under 2000); the HUD said \""
                                 + mMsg2 + "\" at wave 2 and \"" + hud + "\" at wave 6 (picture more_hud_militia.png)");
@@ -5490,7 +5497,7 @@ public abstract class TestMixin implements ethan.bctest.Acc {
                     server.execute(() -> {
                         mClear(gp(mc).level());
                         ethan.warmachines.Militia.reset();
-                        ethan.warmachines.Militia.period = 1800;
+                        ethan.warmachines.Militia.period = ethan.warmachines.Militia.PERIOD;
                         ethan.warmachines.Militia.setBarracks(null);
                         ethan.warmachines.War.setCity(null, null);
                     });

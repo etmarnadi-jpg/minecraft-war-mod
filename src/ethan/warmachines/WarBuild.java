@@ -691,7 +691,7 @@ public final class WarBuild {
         job(() -> { log("Fort Iron built; spawned " + BUILT); releaseInSteps(); });
     }
 
-    /** The gravel road from the city's main gate to the base's main gate (7 wide, following the ground smoothly). */
+    /** The gravel road from the city's main gate to the base's main gate (7 wide, 17 with its shoulders, following the ground smoothly). */
     private static void buildRoad(Plot cp, Plot bp, int D) {
         int z0 = CITY_HALF - 6, z1 = D - BASE_HZ + 6;
         if (z1 <= z0) return;
@@ -715,17 +715,17 @@ public final class WarBuild {
             }
             for (int i = 0; i < len; i++) {
                 int y = (int) Math.round(s[i]);
-                for (int lx = -5; lx <= 5; lx++) {
+                for (int lx = -8; lx <= 8; lx++) {   // 7 of gravel, grass shoulders to 8 each side (the big tank is 12 wide)
                     int x = cp.wx(lx, z0 + i), z = cp.wz(lx, z0 + i);
                     boolean road = Math.abs(lx) <= 3;
-                    for (int yy = y + 1; yy <= y + 8; yy++) if (!level.getBlockState(MP.set(x, yy, z)).isAir()) put(new BlockPos(x, yy, z), AIR);
+                    for (int yy = y + 1; yy <= y + 10; yy++) if (!level.getBlockState(MP.set(x, yy, z)).isAir()) put(new BlockPos(x, yy, z), AIR);   // 10 high: the big tank is 8
                     put(new BlockPos(x, y, z), road ? Plot.GRAVEL_ROAD.at(x, y, z) : GRASS);
                     for (int yy = y - 1; yy > y - 30; yy--) {
                         BlockState st = level.getBlockState(MP.set(x, yy, z));
                         if (ground(st) && yy < y - 1) break;
                         put(new BlockPos(x, yy, z), road ? (yy == y - 1 ? Blocks.COBBLESTONE.defaultBlockState() : STONE) : DIRT);
                     }
-                    if (Math.abs(lx) == 5 && i % 16 == 8) {   // lamp posts along the road
+                    if (Math.abs(lx) == 8 && i % 16 == 8) {   // lamp posts along the road, clear of the big tank
                         put(new BlockPos(x, y + 1, z), Blocks.COBBLESTONE_WALL.defaultBlockState());
                         for (int k = 2; k <= 4; k++) put(new BlockPos(x, y + k, z), Blocks.DARK_OAK_FENCE.defaultBlockState());
                         put(new BlockPos(x, y + 5, z), Plot.lantern(false));

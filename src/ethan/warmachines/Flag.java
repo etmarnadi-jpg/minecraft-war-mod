@@ -11,6 +11,7 @@ import net.minecraft.server.level.ServerBossEvent;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.BossEvent;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.item.DyeColor;
 import net.minecraft.world.level.block.entity.BannerBlockEntity;
@@ -30,11 +31,15 @@ import java.util.List;
  * and when it is full the army wins ({@link War#victory}) and the players there earn the Flag Taker medal. Once taken,
  * city fighters alone at the flag for 10 s take it back (the banner and the count reset). In peace nothing changes.
  * Three knights are kept posted at the flag while the war runs.
+ * Phase 11: the flag stands on a tower on the keep's roof, 33 above the hall, and soldiers on foot cannot climb ladders;
+ * so the keep itself counts: a military unit within {@link #HALL} blocks of the flag's column, anywhere from the hall's
+ * floor ({@link #DEPTH} below the flag) up to the flag, takes it as one at the flag does; a city fighter within 18 of the
+ * column in that same height contests it. Aircraft and the men aboard them never count for the army ({@link #airborne}).
  */
 public final class Flag {
     private Flag() {}
 
-    public static final double TAKE = 4, CONTEST = 18;
+    public static final double TAKE = 4, CONTEST = 18, HALL = 6, DEPTH = 36;
     public static final int FULL = 200, STEP = 10, EVERY = 10, KNIGHTS = 3;
 
     public static int progress, recapture, stage;
@@ -77,10 +82,14 @@ public final class Flag {
         batches++;
         Vec3 c = Vec3.atCenterOf(f);
         int mil = 0, city = 0;
-        for (LivingEntity e : l.getEntitiesOfClass(LivingEntity.class, new AABB(c, c).inflate(CONTEST), e -> e.isAlive() && !e.isSpectator())) {
+        for (LivingEntity e : l.getEntitiesOfClass(LivingEntity.class, new AABB(c, c).inflate(CONTEST).expandTowards(0, -DEPTH, 0), e -> e.isAlive() && !e.isSpectator())) {
             Side.Team t = Side.of(e);
-            if (t == Side.Team.MILITARY && e.distanceToSqr(c) <= TAKE * TAKE) mil++;
-            else if (t == Side.Team.CITY && !(e instanceof net.minecraft.world.entity.npc.villager.AbstractVillager) && e.distanceToSqr(c) <= CONTEST * CONTEST) city++;
+            if (t == Side.Team.MILITARY && airborne(e)) continue;   // a gunship or jet over the keep, or a man under a canopy, takes nothing
+            double dx = e.getX() - c.x, dz = e.getZ() - c.z, h2 = dx * dx + dz * dz, dy = e.getY() - c.y;
+            boolean keep = dy >= -DEPTH && dy <= 3;   // in the keep, under the flag, or up at it
+            if (t == Side.Team.MILITARY && (e.distanceToSqr(c) <= TAKE * TAKE || keep && h2 <= HALL * HALL)) mil++;
+            else if (t == Side.Team.CITY && !(e instanceof net.minecraft.world.entity.npc.villager.AbstractVillager)
+                    && (e.distanceToSqr(c) <= CONTEST * CONTEST || keep && h2 <= CONTEST * CONTEST)) city++;
         }
         lastMil = mil;
         lastCity = city;
@@ -114,6 +123,13 @@ public final class Flag {
         }
         if (now % 200 == 0) postKnights(l, c);
         PerfStats.SERVER.add("flag", t0);
+    }
+
+    /** Aircraft, anyone aboard one, and paratroopers still under their canopy (phase 11: a gunship circling over the keep took it at 1:08). */
+    static boolean airborne(LivingEntity e) {
+        Entity v = e.getRootVehicle();
+        return e instanceof ethan.warmachines.entity.Helicopter || e instanceof ethan.warmachines.entity.FighterJet
+                || v instanceof ethan.warmachines.entity.Helicopter || v instanceof ethan.warmachines.entity.FighterJet || v instanceof ethan.warmachines.entity.Parachute;
     }
 
     /** The banner: 0 as built, 1..3 the army's green climbing up it, 4 all green with a black border. */
@@ -151,9 +167,12 @@ public final class Flag {
 
     /** Three city knights keep their post at the flag. */
     private static void postKnights(ServerLevel l, Vec3 c) {
-        List<VillageDefender> knights = l.getEntitiesOfClass(VillageDefender.class, new AABB(c, c).inflate(120, 60, 120),
+        List<VillageDefender> knights = l.getEntitiesOfClass(VillageDefender.class, new AABB(c, c).inflate(120, 60, 120).expandTowards(0, -DEPTH, 0),
                 d -> d.isAlive() && d.rank() == VillageDefender.Rank.KNIGHT);
-        BlockPos post = BlockPos.containing(c);
+        // their post is the keep's hall floor under the flag (phase 11: the flag's own spot, 33 up on a tower, cannot be
+        // walked to; the knights never got there and the hall, which counts as the flag, stood empty)
+        BlockPos cc = War.cityCentre();
+        BlockPos post = cc != null ? BlockPos.containing(c.x, cc.getY() + 1, c.z) : BlockPos.containing(c);
         int at = 0;
         for (VillageDefender d : knights) if (d.post() != null && d.post().closerThan(post, 6)) at++;
         knights.sort(java.util.Comparator.comparingDouble(d -> d.distanceToSqr(c)));

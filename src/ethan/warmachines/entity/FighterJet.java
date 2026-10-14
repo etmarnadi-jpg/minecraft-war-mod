@@ -646,6 +646,13 @@ public class FighterJet extends Machine {
         gearWant = onGround() || spd < GEAR_SPEED;
     }
 
+    /** War manager (phase 11): a jet that could not land in 5 minutes is written off, harmlessly (its pilot too). */
+    public void vanishSafely() {
+        if (!(level() instanceof ServerLevel sl)) return;
+        for (Entity p : java.util.List.copyOf(getPassengers())) if (!(p instanceof net.minecraft.world.entity.player.Player)) { p.stopRiding(); p.discard(); }
+        crashHarmless(sl);
+    }
+
     /** An unmanned jet that comes down in peace: smoke, fire and a bang, no damage to anything, and it is gone. */
     private void crashHarmless(ServerLevel sl) {
         unmannedCrashes++;

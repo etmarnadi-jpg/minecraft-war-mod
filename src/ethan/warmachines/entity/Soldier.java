@@ -340,6 +340,8 @@ public class Soldier extends PathfinderMob implements Side.Sided {
     @Override
     protected void customServerAiStep(ServerLevel level) {
         super.customServerAiStep(level);
+        // swim (what a mob's float goal does; a soldier has no goals): on the way home soldiers drowned in the lake by the road
+        if (getVehicle() == null && isInWater() && getFluidHeight(net.minecraft.tags.FluidTags.WATER) > getFluidJumpThreshold()) getJumpControl().jump();
         // the soldier's own work (targets, sight, orders, firing) is timed; the body's physics are the same as any mob's
         long t0 = System.nanoTime();
         int shots0 = shotCount;

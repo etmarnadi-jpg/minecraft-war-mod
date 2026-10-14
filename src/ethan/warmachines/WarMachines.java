@@ -282,6 +282,11 @@ public class WarMachines implements ModInitializer {
         // war phase 10: the builder of Stonehaven and Fort Iron, and the command centre's buttons
         tickEv.register(WarBuild::tick);
         net.fabricmc.fabric.api.event.player.UseBlockCallback.EVENT.register(WarBuild::onUse);
+        // war phase 11: the war manager (the army goes to war when the war is launched, and comes home after)
+        tickEv.register(WarManager::tick);
+        net.fabricmc.fabric.api.entity.event.v1.ServerLivingEntityEvents.AFTER_DEATH.register(WarManager::onDeath);
+        net.fabricmc.fabric.api.event.lifecycle.v1.ServerEntityEvents.ENTITY_LOAD.register(WarManager::onLoad);
+        net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents.SERVER_STARTING.register(server -> WarManager.reset());
         net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents.SERVER_STOPPING.register(server -> { Flares.stopAll(); Medals.save(); });
         net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents.DISCONNECT.register((handler, server) -> {
             var id = handler.getPlayer().getUUID();

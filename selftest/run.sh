@@ -24,6 +24,7 @@ for attempt in 1 2 3; do
     rm -rf "$T"; mkdir -p "$T/saves" "$T/mods"
     cp -R "$SRC" "$T/saves/BCTEST"; rm -f "$T/saves/BCTEST/session.lock"
     [ -f "$M/warvillage.site" ] && cp "$M/warvillage.site" "$T/"   # the old village's place (phase 10 keeps the city and the base away from it)
+    [ -f "$B/testworld/$W.sites" ] && cp "$B/testworld/$W.sites" "$T/warwar.sites"   # phase 11: a built world's places (the city, the base, the buttons) go with it
   fi
   [ "${BCTEST_ONLY:-}" = warbuild ] && touch "$T/warbuild.once"   # phase 10: the build starts from the marker, as in Ethan's world
   cp "$M/options.txt" "$T/options.txt"
@@ -44,7 +45,7 @@ a[a.index("--width")+1]="854"; a[a.index("--height")+1]="480"
 subprocess.Popen(a,cwd=T,stdout=open(T+"/out.log","w"),stderr=subprocess.STDOUT,start_new_session=True)
 PY
   crit=0
-  for i in {1..1500}; do   # 75 min: phase 10 added building the city and the base (about 10-20 min); before that 45 min: phase 7 added the helicopters (about 8 min); phase 3 added the jet checks (about 2.5 min), phase 4 the big tank (about 3 min), phase 5 the soldiers (about 6 min)
+  for i in {1..2400}; do   # 120 min: phase 11 added the war (about 25 min); 75 min before: phase 10 added building the city and the base (about 10-20 min); before that 45 min: phase 7 added the helicopters (about 8 min); phase 3 added the jet checks (about 2.5 min), phase 4 the big tank (about 3 min), phase 5 the soldiers (about 6 min)
     sleep 3
     grep -q "BCTEST\] \(DONE\|ERROR\)" "$T/logs/latest.log" 2>/dev/null && break
     if [ "$(pressure)" -ge 4 ]; then crit=1; break; fi

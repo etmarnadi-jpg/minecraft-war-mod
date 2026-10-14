@@ -34,7 +34,7 @@ import java.util.List;
 public class VillageBallista extends SiegeEngine {
     private static final EntityDataAccessor<Byte> DATA_LOADED = SynchedEntityData.defineId(VillageBallista.class, EntityDataSerializers.BYTE);
     public static final double RANGE = 110, PIVOT_Y = 1.55, ARMS_FWD = 0.4;
-    public static final int RELOAD = 50, SEARCH = 10;
+    public static final int RELOAD = 65, SEARCH = 10;   // phase 11 fairness round 1: 50 -> 65
     public static final float TURN = 9f, MAX_UP = 75f, MAX_DOWN = 15f;
 
     private Vec3 trackPos;
@@ -156,8 +156,9 @@ public class VillageBallista extends SiegeEngine {
         Vec3 dir = new Vec3(-Math.sin(y) * Math.cos(p), Math.sin(p), Math.cos(y) * Math.cos(p));
         var r = getRandom();
         // a still target is hit almost every time; a fast one can turn while the bolt flies: the error grows with its speed
-        // (a jet circling at 1.4 blocks a tick, 70 off: about 2 blocks; a threat, not a certain kill)
-        double sd = 0.004 + 0.016 * Math.min(4.0, trackVel.length());
+        // (a jet circling at 1.4 blocks a tick, 70 off: about 2.7 blocks; a threat, not a certain kill)
+        // (phase 11 fairness round 1: 0.016 -> 0.024 a block a tick; the ballistae shot down 6 of 10 jets in 5 minutes)
+        double sd = 0.004 + 0.024 * Math.min(4.0, trackVel.length());
         dir = dir.add(r.nextGaussian() * sd, r.nextGaussian() * sd, r.nextGaussian() * sd).normalize();
         readyAt = now + RELOAD;
         entityData.set(DATA_LOADED, (byte) 0);

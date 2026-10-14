@@ -1045,6 +1045,9 @@ public class Helicopter extends Machine implements GunMount {
         return push;
     }
 
+    /** True while paratroopers sit in the cabin (the war manager's drops). */
+    public boolean hasParatroopers() { return nextParatrooper() != null; }
+
     private Soldier nextParatrooper() {
         for (int s = firstCabinSeat(); s < seats(); s++)
             if (occupant(s) instanceof Soldier so && so.kind() == Soldier.Kind.PARATROOPER) return so;
