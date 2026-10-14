@@ -174,6 +174,8 @@ public class VillageCannon extends SiegeEngine {
     private void flak(ServerLevel level, long now, FighterJet jet, Vec3 mz) {
         if (flakIndex % 3 == 0) flakHitSlot = getRandom().nextInt(3);
         boolean hit = flakIndex % 3 == flakHitSlot;
+        // war spec 09: a burning flare within 40 blocks of the jet draws the shot off half the time
+        if (hit && ethan.warmachines.Flares.near(jet.position(), ethan.warmachines.Flares.FLAK_RANGE) && getRandom().nextBoolean()) { hit = false; ethan.warmachines.Flares.flakDrawn++; }
         flakIndex++;
         flakShots++;
         long flight = Math.max(2, Math.round(mz.distanceTo(jet.getBoundingBox().getCenter()) / Projectiles.CANNONBALL_SPEED));

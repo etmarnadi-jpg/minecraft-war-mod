@@ -486,6 +486,7 @@ public class Soldier extends PathfinderMob implements Side.Sided {
             from = w;
         }
         Vec3 to = new Vec3(e.getX(), e.getY() + e.getBbHeight() * 0.6, e.getZ());
+        if (ethan.warmachines.Smoke.blocks(from, to)) return false;   // war spec 09: no seeing through smoke
         var hit = level().clip(new net.minecraft.world.level.ClipContext(from, to, net.minecraft.world.level.ClipContext.Block.COLLIDER,
                 net.minecraft.world.level.ClipContext.Fluid.NONE, this));
         return hit.getType() == net.minecraft.world.phys.HitResult.Type.MISS;

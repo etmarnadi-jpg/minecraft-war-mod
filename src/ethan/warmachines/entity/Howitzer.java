@@ -82,6 +82,30 @@ public class Howitzer extends SiegeEngine {
         return guns.size();
     }
 
+    /** War spec 09, the radio's artillery strike: this gun swings toward the point and fires its round now (the look and
+     *  sound of the shot; Artillery flies the incoming shells so they land on time). Returns the muzzle. */
+    public Vec3 radioFire(Vec3 at) {
+        ServerLevel level = (ServerLevel) level();
+        float yaw = (float) (Mth.atan2(at.z - getZ(), at.x - getX()) * Mth.RAD_TO_DEG) - 90f;
+        setYRot(yaw); setYBodyRot(yaw); setYHeadRot(yaw);
+        float ang = 62f;
+        setAimPitch(ang);
+        Vec3 muzzle = muzzle(yaw, ang);
+        double rad = Math.toRadians(ang), hy = Math.toRadians(yaw);
+        Vec3 dir = new Vec3(-Math.sin(hy) * Math.cos(rad), Math.sin(rad), Math.cos(hy) * Math.cos(rad));
+        long now = level.getGameTime();
+        countShot(now);
+        fired++;
+        readyAt = Math.max(readyAt, now + RELOAD / 2);
+        VillageCannon.near(level, ParticleTypes.FLAME, muzzle, 12, 0.25, 0.08);
+        VillageCannon.near(level, ParticleTypes.EXPLOSION, muzzle.add(dir.scale(0.6)), 2, 0.3, 0);
+        VillageCannon.near(level, ParticleTypes.LARGE_SMOKE, muzzle, 18, 0.7, 0.05);
+        VillageCannon.near(level, ParticleTypes.CLOUD, position().add(0, 0.2, 0), 14, 1.4, 0.06);
+        level.playSound(null, muzzle.x, muzzle.y, muzzle.z, SoundEvents.GENERIC_EXPLODE.value(), SoundSource.HOSTILE, 4.0f, 0.55f);
+        level.playSound(null, getX(), getY(), getZ(), SoundEvents.IRON_DOOR_CLOSE, SoundSource.HOSTILE, 1.5f, 0.6f);
+        return muzzle;
+    }
+
     @Override
     protected void customServerAiStep(ServerLevel level) {
         super.customServerAiStep(level);

@@ -46,6 +46,7 @@ public abstract class TestMixin implements ethan.bctest.Acc {
     /** Debug runs only (phase 8C): BCTEST_ONLY=walk runs just the walk-in big tank checks (SPEC-04B); =bigtank runs the
      *  phase 4 big tank checks and then these. */
     private static final boolean ONLY_WALK = "walk".equals(System.getenv("BCTEST_ONLY"));
+    private static final boolean ONLY_WARFEEL = "warfeel".equals(System.getenv("BCTEST_ONLY"));
 
     private static void log(String s) { System.out.println("[BCTEST] " + s); }
 
@@ -66,7 +67,7 @@ public abstract class TestMixin implements ethan.bctest.Acc {
                 n--;
                 return;
             }
-            if ((ONLY_BIG || ONLY_SOLDIERS || ONLY_CITY || ONLY_HELI || ONLY_MORE || ONLY_JV || ONLY_OPEN || ONLY_JET || ONLY_WALK) && n >= 40) { if (n == 40) { mc.options.keyShift.setDown(false); log("BCTEST_ONLY=" + System.getenv("BCTEST_ONLY") + ": only those checks run (a quick debug run, not the full suite)"); gTest = 8; vStage = 0; vT = 0; } vehicleTests(mc); return; }
+            if ((ONLY_BIG || ONLY_SOLDIERS || ONLY_CITY || ONLY_HELI || ONLY_MORE || ONLY_JV || ONLY_OPEN || ONLY_JET || ONLY_WALK || ONLY_WARFEEL) && n >= 40) { if (n == 40) { mc.options.keyShift.setDown(false); log("BCTEST_ONLY=" + System.getenv("BCTEST_ONLY") + ": only those checks run (a quick debug run, not the full suite)"); gTest = 8; vStage = 0; vT = 0; } vehicleTests(mc); return; }
             if (n == 0) {
                 var server = mc.getSingleplayerServer();
                 server.execute(() -> {
@@ -292,7 +293,7 @@ public abstract class TestMixin implements ethan.bctest.Acc {
         if (n == 325) { server.execute(() -> { sp.stopRiding(); veh.discard();
             long c = server.getRecipeManager().getRecipes().stream().filter(r -> r.id().toString().contains("warmachines")).count();
             long rr = server.getRecipeManager().getRecipes().stream().filter(r -> r.id().toString().contains("rocket_launcher")).count();
-            log((c == 16 && rr == 0 ? "PASS" : "FAIL") + " 16 (adapted): all 16 crafting recipes loaded (phase 3 added the fighter jet, phase 4 the big tank, phase 7 the helicopter, phase 8 the sniper rifle, two Humvees, the troop truck and the howitzer), none for the rocket launcher (" + c + ", rocket " + rr + ")"); }); }
+            log((c == 20 && rr == 0 ? "PASS" : "FAIL") + " 16 (adapted): all 20 crafting recipes loaded (phase 3 added the fighter jet, phase 4 the big tank, phase 7 the helicopter, phase 8 the sniper rifle, two Humvees, the troop truck and the howitzer, phase 9 the radio, two smoke grenades and the flare gun), none for the rocket launcher (" + c + ", rocket " + rr + ")"); }); }
         if (n == 335) {
             server.execute(() -> { sp.setPermanentlyInvulnerable(false); sp.getInventory().clearContent(); sp.kill(sp.level()); });
         }
@@ -1122,7 +1123,7 @@ public abstract class TestMixin implements ethan.bctest.Acc {
             });
             // the jet quick run starts where the full run has already taken the saved player's Mask of Doom off (13 Oct: T-J6 and T-J10a failed with it on)
             if (vT == 2 && ONLY_JET) mc.getSingleplayerServer().execute(() -> { var np = gp(mc); if (ethan.warmachines.Doom.isDoom(np)) { ethan.warmachines.Doom.deactivate(np, false); log("dbg jet quick run: the Mask of Doom was on, taken off"); } });
-            if (vT == 3) { vStage = ONLY_WALK ? CLIMB.length + 12 : ONLY_JV ? CLIMB.length + 10 : ONLY_OPEN ? CLIMB.length + 11 : ONLY_JET ? CLIMB.length + 4 : ONLY_MORE ? CLIMB.length + 9 : ONLY_HELI ? CLIMB.length + 8 : ONLY_CITY ? CLIMB.length + 7 : ONLY_SOLDIERS ? CLIMB.length + 6 : ONLY_BIG ? CLIMB.length + 5 : 1; vT = 0; }
+            if (vT == 3) { vStage = ONLY_WARFEEL ? CLIMB.length + 13 : ONLY_WALK ? CLIMB.length + 12 : ONLY_JV ? CLIMB.length + 10 : ONLY_OPEN ? CLIMB.length + 11 : ONLY_JET ? CLIMB.length + 4 : ONLY_MORE ? CLIMB.length + 9 : ONLY_HELI ? CLIMB.length + 8 : ONLY_CITY ? CLIMB.length + 7 : ONLY_SOLDIERS ? CLIMB.length + 6 : ONLY_BIG ? CLIMB.length + 5 : 1; vT = 0; }
             return;
         }
         if (va == null) return;
@@ -1137,10 +1138,11 @@ public abstract class TestMixin implements ethan.bctest.Acc {
         if (vStage == CLIMB.length + 7) { cityTests(mc); return; }
         if (vStage == CLIMB.length + 8) { heliTests(mc); return; }
         if (vStage == CLIMB.length + 9) { moreTests(mc); return; }
-        if (vStage == CLIMB.length + 10) { if (ethan.bctest.JetViewTests.tick(mc, va)) { nextStage(mc); if (ONLY_JV) vStage = CLIMB.length + 13; } return; }
+        if (vStage == CLIMB.length + 10) { if (ethan.bctest.JetViewTests.tick(mc, va)) { nextStage(mc); if (ONLY_JV) vStage = CLIMB.length + 14; } return; }
         if (vStage == CLIMB.length + 11) { if (ethan.bctest.OpenTests.tick(mc, va)) nextStage(mc); return; }
         if (vStage == CLIMB.length + 12) { if (ethan.bctest.BigTankWalkTests.tick(mc, va)) nextStage(mc); return; }
-        if (vStage == CLIMB.length + 13) { log("DONE"); n = -2; }
+        if (vStage == CLIMB.length + 13) { if (ethan.bctest.WarFeelTests.tick(mc, va)) nextStage(mc); return; }
+        if (vStage == CLIMB.length + 14) { log("DONE"); n = -2; }
     }
 
     private void nextStage(Minecraft mc) {
@@ -1307,7 +1309,8 @@ public abstract class TestMixin implements ethan.bctest.Acc {
         // before the busy client had them and missed (the glass was still there)
         if (vT == 6) {
             boolean ready = mc.level.getBlockState(vG1).is(net.minecraft.world.level.block.Blocks.GLASS) && mc.player.distanceToSqr(c(vG1)) < 36;
-            if (ready || vWaitA >= 100) { aim(mc, c(vG1)); KeyMapping.click(F); vWaitA = 0; }
+            if (ready || vWaitA >= 100) { aim(mc, c(vG1)); KeyMapping.click(F); vWaitA = 0;
+                log("dbg T-V4a click: holding " + mc.player.getMainHandItem() + ", looking at " + (mc.hitResult == null ? "nothing" : mc.hitResult.getType() + (mc.hitResult instanceof net.minecraft.world.phys.BlockHitResult bh ? " " + bh.getBlockPos().toShortString() + " (glass " + vG1.toShortString() + ")" : "")) + ", ready " + ready + ", screen " + mc.gui.screen()); }
             else { vWaitA++; vT--; }
         }
         if (vT == 10) {

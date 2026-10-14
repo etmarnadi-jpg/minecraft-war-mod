@@ -116,6 +116,9 @@ public class WarMachinesClient implements ClientModInitializer {
         net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry.attachElementAfter(
                 net.fabricmc.fabric.api.client.rendering.v1.hud.VanillaHudElements.HOTBAR,
                 Identifier.fromNamespaceAndPath("warmachines", "ammo"), WarMachinesClient::drawAmmo);
+        // war spec 09: the radar scope (K), the radio's line, the thrown smoke grenade
+        RadarHud.init();
+        EntityRendererRegistry.register(ethan.warmachines.ModEntities.SMOKE_GRENADE, net.minecraft.client.renderer.entity.ThrownItemRenderer::new);
     }
 
     /** War spec 08: the city militia's wave under way (0 = none), and the HUD line last drawn (self-test). */
@@ -385,8 +388,12 @@ public class WarMachinesClient implements ClientModInitializer {
         if (reloadKey != null) {
             boolean pressed = false;
             while (reloadKey.consumeClick()) pressed = true;
-            if (pressed && mc.player != null && mc.gui.screen() == null && (mc.player.getMainHandItem().getItem() instanceof GunItem || heliGunSeat(mc) != null))
+            if (pressed && mc.player != null && mc.gui.screen() == null && (mc.player.getMainHandItem().getItem() instanceof GunItem || heliGunSeat(mc) != null
+                    || mc.player.getMainHandItem().is(ethan.warmachines.ModItems.COMMAND_RADIO)))   // war spec 09: V on the radio = next order
                 ClientPlayNetworking.send(ReloadPayload.INSTANCE);
+        }
+        RadarHud.tick(mc);
+        {
         }
         // F while driving a tank: rockets. The game itself never sees F then (no hitting, no mining from the tank).
         if (drivingTank(mc)) {

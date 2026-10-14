@@ -602,6 +602,9 @@ gen_heli.generate(A)
 # ---------- war phase 8: the Humvees, truck, howitzer, the medic/sniper/engineer gear, archers and clerics ----------
 import gen_more
 gen_more.generate(A)
+# ---------- war phase 9 (war feel): the Command Radio, smoke grenades, flare gun, the radar scope ----------
+import gen_warfeel
+gen_warfeel.generate(A)
 
 # ---------- names ----------
 _lang = {
@@ -621,6 +624,7 @@ _lang.update(gen_soldiers.LANG)
 _lang.update(gen_city.LANG)
 _lang.update(gen_heli.LANG)
 _lang.update(gen_more.LANG)
+_lang.update(gen_warfeel.LANG)
 json.dump(_lang, open(os.path.join(A, "lang/en_us.json"), "w"), indent=1)
 
 # ---------- recipes (shapeless) ----------
@@ -648,6 +652,11 @@ recipe("humvee_gun", ["warmachines:car", "minecraft:iron_block", "minecraft:iron
 recipe("humvee_troop", ["warmachines:car", "minecraft:iron_block", "minecraft:iron_block", "minecraft:white_wool", "minecraft:white_wool", "minecraft:black_wool", "minecraft:black_wool", "minecraft:glass_pane"], "humvee_troop")
 recipe("troop_truck", ["minecraft:iron_block"] * 3 + ["minecraft:redstone_block", "minecraft:green_wool", "minecraft:green_wool", "minecraft:black_wool", "minecraft:black_wool", "minecraft:glass_pane"], "troop_truck")
 recipe("howitzer", ["minecraft:iron_block"] * 4 + ["minecraft:tnt", "minecraft:tnt", "minecraft:black_wool", "minecraft:black_wool", "minecraft:redstone"], "howitzer")
+# war phase 9 (SPEC-09)
+recipe("command_radio", [I, I, I, RS, RS, "minecraft:copper_ingot", "minecraft:lightning_rod", "minecraft:note_block"], "command_radio")
+recipe("smoke_grenade", [I, G, "minecraft:white_dye", "minecraft:white_dye"], "smoke_grenade", 4)
+recipe("red_smoke_grenade", ["warmachines:smoke_grenade", "minecraft:red_dye"], "red_smoke_grenade")
+recipe("flare_gun", [I, I, "minecraft:orange_dye", "minecraft:glowstone_dust", G, S], "flare_gun")
 recipe("mask_of_doom", ["minecraft:nether_star", "minecraft:obsidian", "minecraft:obsidian", "minecraft:emerald_block", "minecraft:wither_skeleton_skull"], "mask_of_doom")
 
 # ---------- doom armour on the player: the vanilla iron armour layers recoloured black-purple with green glow ----------

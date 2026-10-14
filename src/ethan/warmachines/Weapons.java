@@ -130,7 +130,8 @@ public final class Weapons {
         boolean sniper = gun == ModItems.SNIPER_RIFLE;   // war spec 08: x2 in the top fifth of the target, a thin white tracer
         if (sniper) { Shooting.headshotMult = 2f; Shooting.whiteTracer = true; }
         try {
-            Shooting.shoot(p, from, look, gun.range, gun.spreadDeg, damage, gun.blastPower,
+            if (gun == ModItems.FLARE_GUN) Flares.fire(p);   // war spec 09: a flare straight up, not a bullet
+            else Shooting.shoot(p, from, look, gun.range, gun.spreadDeg, damage, gun.blastPower,
                     gun.sound, gun.pitch, 1.4f, gun.flash);
         } finally {
             Shooting.headshotMult = 1f; Shooting.whiteTracer = false;
@@ -142,6 +143,7 @@ public final class Weapons {
     /** The V key: reload the gun in hand if its magazine is not full. */
     public static void handleReload(ServerPlayer p) {
         if (p.isSpectator() || !p.isAlive()) return;
+        if (Radio.holding(p)) { Radio.cycle(p); return; }   // war spec 09: V with the radio picks its next order
         GunItem gun = heldGun(p);
         if (gun == null) return;
         Ammo a = ammo(p, gun);

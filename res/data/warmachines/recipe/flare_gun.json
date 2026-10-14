@@ -1,0 +1,16 @@
+{
+ "type": "minecraft:crafting_shapeless",
+ "category": "equipment",
+ "ingredients": [
+  "minecraft:iron_ingot",
+  "minecraft:iron_ingot",
+  "minecraft:orange_dye",
+  "minecraft:glowstone_dust",
+  "minecraft:gunpowder",
+  "minecraft:stick"
+ ],
+ "result": {
+  "id": "warmachines:flare_gun",
+  "count": 1
+ }
+}

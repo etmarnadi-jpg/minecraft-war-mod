@@ -397,6 +397,7 @@ public class VillageDefender extends PathfinderMob implements Side.Sided {
     private boolean archerSees(Entity e) {
         Vec3 from = getEyePosition();
         Vec3 to = e.getBoundingBox().getCenter();
+        if (ethan.warmachines.Smoke.blocks(from, to)) return false;   // war spec 09: no seeing through smoke
         return level().clip(new net.minecraft.world.level.ClipContext(from, to, net.minecraft.world.level.ClipContext.Block.COLLIDER,
                 net.minecraft.world.level.ClipContext.Fluid.NONE, this)).getType() == net.minecraft.world.phys.HitResult.Type.MISS;
     }

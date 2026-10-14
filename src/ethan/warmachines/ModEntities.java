@@ -60,6 +60,12 @@ public final class ModEntities {
                     .sized(0.4f, 0.4f).clientTrackingRange(16).updateInterval(1).noSave().fireImmune()
                     .build(key("ordnance")));
 
+    /** War spec 09: a thrown smoke grenade. */
+    public static final EntityType<ethan.warmachines.entity.SmokeGrenade> SMOKE_GRENADE = Registry.register(BuiltInRegistries.ENTITY_TYPE, key("smoke_grenade"),
+            EntityType.Builder.<ethan.warmachines.entity.SmokeGrenade>of(ethan.warmachines.entity.SmokeGrenade::new, MobCategory.MISC)
+                    .sized(0.25f, 0.25f).clientTrackingRange(6).updateInterval(5).noSave()
+                    .build(key("smoke_grenade")));
+
     /** My soldiers (war spec 05): player-sized. */
     public static final EntityType<ethan.warmachines.entity.Soldier> SOLDIER = Registry.register(BuiltInRegistries.ENTITY_TYPE, key("soldier"),
             EntityType.Builder.<ethan.warmachines.entity.Soldier>of(ethan.warmachines.entity.Soldier::new, MobCategory.MISC)

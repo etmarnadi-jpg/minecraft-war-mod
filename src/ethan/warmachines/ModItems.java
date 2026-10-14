@@ -161,5 +161,13 @@ public final class ModItems {
             () -> ModEntities.TROOP_TRUCK));
     public static final Item HOWITZER = reg("howitzer", new ethan.warmachines.item.SiegeItem(new Item.Properties().setId(key("howitzer")).stacksTo(1), ethan.warmachines.item.SiegeItem.HOWITZER));
 
+    // ---- war spec 09: the Command Radio, smoke grenades (white, red), the flare gun ----
+    public static final Item COMMAND_RADIO = reg("command_radio", new ethan.warmachines.item.RadioItem(new Item.Properties().setId(key("command_radio")).stacksTo(1)));
+    public static final Item SMOKE_GRENADE = reg("smoke_grenade", new ethan.warmachines.item.SmokeGrenadeItem(new Item.Properties().setId(key("smoke_grenade")).stacksTo(16)));
+    public static final Item RED_SMOKE_GRENADE = reg("red_smoke_grenade", new ethan.warmachines.item.SmokeGrenadeItem(new Item.Properties().setId(key("red_smoke_grenade")).stacksTo(16)));
+    /** The flare gun: 3 flares in the magazine, reload 40 ticks (the guns' reload system); a flare goes straight up (Flares). */
+    public static final GunItem FLARE_GUN = reg("flare_gun", new GunItem(new Item.Properties().setId(key("flare_gun")).stacksTo(1),
+            0f, 12, 0f, 0f, 0, 1, 1.5f, SoundEvents.FIREWORK_ROCKET_LAUNCH, 0.8f).withMagazine(3, 40));
+
     public static void init() {}
 }

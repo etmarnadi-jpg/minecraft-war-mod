@@ -1,0 +1,12 @@
+{
+ "type": "minecraft:crafting_shapeless",
+ "category": "equipment",
+ "ingredients": [
+  "warmachines:smoke_grenade",
+  "minecraft:red_dye"
+ ],
+ "result": {
+  "id": "warmachines:red_smoke_grenade",
+  "count": 1
+ }
+}

@@ -163,6 +163,7 @@ public abstract class SiegeEngine extends Mob implements Side.Sided {
     protected boolean sees(Entity e) {
         Vec3 from = position().add(0, 1.2, 0);
         Vec3 to = e.getBoundingBox().getCenter();
+        if (ethan.warmachines.Smoke.blocks(from, to)) return false;   // war spec 09: no seeing through smoke
         return level().clip(new ClipContext(from, to, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, this)).getType() == HitResult.Type.MISS;
     }
 

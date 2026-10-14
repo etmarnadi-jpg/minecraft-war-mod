@@ -56,5 +56,11 @@
  "entity.warmachines.howitzer": "Howitzer",
  "entity.warmachines.village_ballista": "Ballista",
  "entity.warmachines.village_trebuchet": "Trebuchet",
- "entity.warmachines.village_cleric": "Cleric"
+ "entity.warmachines.village_cleric": "Cleric",
+ "item.warmachines.command_radio": "Command Radio",
+ "item.warmachines.smoke_grenade": "Smoke Grenade",
+ "item.warmachines.red_smoke_grenade": "Red Smoke Grenade",
+ "item.warmachines.flare_gun": "Flare Gun",
+ "entity.warmachines.smoke_grenade": "Smoke Grenade",
+ "key.warmachines.radar": "Radar"
 }

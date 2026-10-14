@@ -36,6 +36,7 @@ public final class Projectiles {
         float splash;          // boulder: damage to everyone (not on the shooter's side) within SPLASH_RADIUS of where it lands
         boolean trebuchet;     // a trebuchet's boulder (counted apart)
         double grav = -1;      // its own gravity (the trebuchet's long throw), or -1 for the kind's
+        Object tag;            // war spec 09: the artillery strike this shell belongs to (told where it landed)
     }
 
     // ---- the city's old guns (war spec 06): cannonballs and catapult boulders, fired by a cannon or catapult (a Mob) ----
@@ -84,10 +85,14 @@ public final class Projectiles {
     public static final List<Vec3> SHELL_LANDINGS = new ArrayList<>();
 
     /** A howitzer shell from owner at from with velocity vel (the model rides along). */
-    public static void launchShell(LivingEntity owner, Vec3 from, Vec3 vel, Entity visual) {
+    public static void launchShell(LivingEntity owner, Vec3 from, Vec3 vel, Entity visual) { launchShell(owner, from, vel, visual, null); }
+
+    /** War spec 09: a shell of a radio strike; {@link Artillery#landed} hears where it lands. */
+    public static void launchShell(LivingEntity owner, Vec3 from, Vec3 vel, Entity visual, Object tag) {
         P p = launch(owner, Kind.ARTY_SHELL, from, from.add(vel), SHELL_DIRECT, SHELL_POWER, 420);
         p.vel = vel;
         p.visual = visual;
+        p.tag = tag;
         place(p);
     }
 
@@ -452,6 +457,7 @@ public final class Projectiles {
                 shellsLanded++;
                 lastShellAt = at;
                 synchronized (SHELL_LANDINGS) { SHELL_LANDINGS.add(at); if (SHELL_LANDINGS.size() > 64) SHELL_LANDINGS.remove(0); }
+                if (p.tag != null) Artillery.landed(p.tag, at);
                 Shooting.blast(l, p.owner, at, p.power, false);
                 near(l, ParticleTypes.EXPLOSION_EMITTER, at.x, at.y + 0.5, at.z, 1, 0.3, 0.3, 0.3, 0.0);
                 near(l, ParticleTypes.LARGE_SMOKE, at.x, at.y + 1, at.z, 30, 1.6, 1.2, 1.6, 0.04);

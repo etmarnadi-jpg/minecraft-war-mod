@@ -1,0 +1,14 @@
+{
+ "type": "minecraft:crafting_shapeless",
+ "category": "equipment",
+ "ingredients": [
+  "minecraft:iron_ingot",
+  "minecraft:gunpowder",
+  "minecraft:white_dye",
+  "minecraft:white_dye"
+ ],
+ "result": {
+  "id": "warmachines:smoke_grenade",
+  "count": 4
+ }
+}

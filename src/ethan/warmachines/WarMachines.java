@@ -32,10 +32,11 @@ public class WarMachines implements ModInitializer {
                 ModItems.BIG_TANK,   // phase 4 added last: in a nearly full bag the older items keep their place, the big tank drops beside him
                 ModItems.COMBAT_HELMET, ModItems.TACTICAL_VEST, ModItems.COMBAT_PANTS, ModItems.COMBAT_BOOTS,
                 ModItems.HELICOPTER,   // phase 7
-                ModItems.SNIPER_RIFLE, ModItems.HUMVEE_GUN, ModItems.HUMVEE_TROOP, ModItems.TROOP_TRUCK, ModItems.HOWITZER}) {   // phase 8   // phase 5: the soldiers' gear, so he can wear it too
+                ModItems.SNIPER_RIFLE, ModItems.HUMVEE_GUN, ModItems.HUMVEE_TROOP, ModItems.TROOP_TRUCK, ModItems.HOWITZER,   // phase 8   // phase 5: the soldiers' gear, so he can wear it too
+                ModItems.COMMAND_RADIO, ModItems.FLARE_GUN, ModItems.SMOKE_GRENADE}) {   // phase 9 (8 smoke grenades)
             boolean h = has(p, it);
             if (h) continue;
-            var st = new net.minecraft.world.item.ItemStack(it);
+            var st = new net.minecraft.world.item.ItemStack(it, it == ModItems.SMOKE_GRENADE ? 8 : 1);
             if (!p.getInventory().add(st) && !st.isEmpty()) p.spawnAtLocation(p.level(), st);
         }
     }
@@ -262,6 +263,28 @@ public class WarMachines implements ModInitializer {
             if (p.isAlive() && !p.isSpectator() && p.getVehicle() instanceof ethan.warmachines.entity.FighterJet j) j.bombPressed(p);
         });
 
+        // ---- war spec 09: the war feel (radio, artillery, radar, smoke, flares, sounds, the flag, medals and scoreboard) ----
+        PayloadTypeRegistry.clientboundPlay().register(RadioPayload.TYPE, RadioPayload.CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(RadarPayload.TYPE, RadarPayload.CODEC);
+        PayloadTypeRegistry.serverboundPlay().register(RadarTogglePayload.TYPE, RadarTogglePayload.CODEC);
+        ServerPlayNetworking.registerGlobalReceiver(RadarTogglePayload.TYPE, (payload, context) -> Radar.toggle(context.player(), payload.on()));
+        var tickEv = net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents.END_SERVER_TICK;
+        tickEv.register(Radio::tick);
+        tickEv.register(Radar::tick);
+        tickEv.register(Artillery::tick);
+        tickEv.register(Smoke::tick);
+        tickEv.register(Flares::tick);
+        tickEv.register(WarSounds::tick);
+        tickEv.register(Flag::tick);
+        tickEv.register(Medals::tick);
+        net.fabricmc.fabric.api.entity.event.v1.ServerLivingEntityEvents.AFTER_DEATH.register(Medals::onDeath);
+        net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents.SERVER_STARTED.register(server -> War.loadSites());
+        net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents.SERVER_STOPPING.register(server -> { Flares.stopAll(); Medals.save(); });
+        net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents.DISCONNECT.register((handler, server) -> {
+            var id = handler.getPlayer().getUUID();
+            Radar.forget(id); Radio.forget(id); Medals.forget(id);
+        });
+
         net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents.JOIN.register((handler, sender, server) -> {
             Weapons.refill(handler.getPlayer());   // every magazine full on joining
             giveKit(handler.getPlayer());           // also sweeps out any rocket launcher
@@ -367,6 +390,26 @@ public class WarMachines implements ModInitializer {
                     .then(net.minecraft.commands.Commands.literal("follow").executes(ctx -> captainOrder(ctx.getSource().getPlayerOrException(), ethan.warmachines.entity.Helicopter.Order.FOLLOW_PLAYER)))
                     .then(net.minecraft.commands.Commands.literal("attack").executes(ctx -> captainOrder(ctx.getSource().getPlayerOrException(), ethan.warmachines.entity.Helicopter.Order.ATTACK_CITY)))
                     .then(net.minecraft.commands.Commands.literal("return").executes(ctx -> captainOrder(ctx.getSource().getPlayerOrException(), ethan.warmachines.entity.Helicopter.Order.RETURN_BASE))));
+            // war spec 09: /war launch|stop|status|artillery|captain|reinforce|score (the radio's orders, typed)
+            dispatcher.register(net.minecraft.commands.Commands.literal("war")
+                    .then(net.minecraft.commands.Commands.literal("launch").executes(ctx -> War.launch(ctx.getSource().getServer()) ? 1 : 0))
+                    .then(net.minecraft.commands.Commands.literal("stop").executes(ctx -> War.callOff(ctx.getSource().getServer()) ? 1 : 0))
+                    .then(net.minecraft.commands.Commands.literal("status").executes(ctx -> {
+                        var src = ctx.getSource();
+                        String st = War.active() ? "WAR, " + Medals.clock((src.getServer().overworld().getGameTime() - War.startedAt()) / 20)
+                                + " (military " + Medals.lastMilitaryUnits + ", city " + Medals.lastCityFighters + ", flag " + Flag.progress * 100 / Flag.FULL + "%)"
+                                : "PEACE" + (War.lastResult.isEmpty() ? "" : " (last war: " + War.lastResult + ")");
+                        src.sendSuccess(() -> net.minecraft.network.chat.Component.literal(st), false);
+                        return 1;
+                    }))
+                    .then(net.minecraft.commands.Commands.literal("artillery").executes(ctx -> Artillery.call(ctx.getSource().getPlayerOrException()) != null ? 1 : 0))
+                    .then(net.minecraft.commands.Commands.literal("captain").executes(ctx -> { Radio.captain(ctx.getSource().getPlayerOrException()); return 1; }))
+                    .then(net.minecraft.commands.Commands.literal("reinforce").executes(ctx -> Radio.reinforce(ctx.getSource().getPlayerOrException()).size()))
+                    .then(net.minecraft.commands.Commands.literal("score").executes(ctx -> {
+                        var p = ctx.getSource().getPlayerOrException();
+                        for (String line : Medals.scoreLines(p)) ctx.getSource().sendSuccess(() -> net.minecraft.network.chat.Component.literal(line), false);
+                        return 1;
+                    })));
             dispatcher.register(net.minecraft.commands.Commands.literal("warclean").executes(ctx -> {
                 cleanKit(ctx.getSource().getPlayerOrException());
                 return 1;
@@ -406,6 +449,10 @@ public class WarMachines implements ModInitializer {
             out.accept(ModItems.HUMVEE_TROOP);
             out.accept(ModItems.TROOP_TRUCK);
             out.accept(ModItems.HOWITZER);
+            out.accept(ModItems.COMMAND_RADIO);
+            out.accept(ModItems.SMOKE_GRENADE);
+            out.accept(ModItems.RED_SMOKE_GRENADE);
+            out.accept(ModItems.FLARE_GUN);
         });
     }
 }
