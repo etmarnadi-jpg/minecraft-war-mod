@@ -34,6 +34,8 @@ public final class Militia {
     public static final List<Long> WAVE_TIMES = new ArrayList<>();
 
     public static void setBarracks(BlockPos p) { barracks = p; }
+    /** War phase 10: the city's 4 militia spawn spots (from warwar.sites); empty = the keep and the barracks. */
+    public static final List<BlockPos> SPOTS = new java.util.concurrent.CopyOnWriteArrayList<>();
     public static int wave() { return wave; }
     public static int alive() { FIGHTERS.removeIf(d -> !d.isAlive() || d.isRemoved()); return FIGHTERS.size(); }
     public static List<VillageDefender> fighters() { alive(); return FIGHTERS; }
@@ -71,7 +73,7 @@ public final class Militia {
         var r = level.getRandom();
         for (int i = 0; i < ranks.size(); i++) {
             if (alive() >= CAP) { capped += ranks.size() - i; break; }
-            BlockPos at = i % 2 == 0 ? keep : bar;
+            BlockPos at = !SPOTS.isEmpty() ? SPOTS.get(i % SPOTS.size()) : i % 2 == 0 ? keep : bar;
             Vec3 p = standAt(level, at.offset(r.nextInt(7) - 3, 0, r.nextInt(7) - 3));
             if (p == null) p = Vec3.atBottomCenterOf(at);
             VillageDefender d = VillageDefender.spawn(level, p, ranks.get(i), ranks.get(i) == VillageDefender.Rank.KNIGHT ? keep : post, r.nextFloat() * 360f);

@@ -278,7 +278,10 @@ public class WarMachines implements ModInitializer {
         tickEv.register(Flag::tick);
         tickEv.register(Medals::tick);
         net.fabricmc.fabric.api.entity.event.v1.ServerLivingEntityEvents.AFTER_DEATH.register(Medals::onDeath);
-        net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents.SERVER_STARTED.register(server -> War.loadSites());
+        net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents.SERVER_STARTED.register(server -> { War.loadSites(); WarBuild.loadExtra(); });
+        // war phase 10: the builder of Stonehaven and Fort Iron, and the command centre's buttons
+        tickEv.register(WarBuild::tick);
+        net.fabricmc.fabric.api.event.player.UseBlockCallback.EVENT.register(WarBuild::onUse);
         net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents.SERVER_STOPPING.register(server -> { Flares.stopAll(); Medals.save(); });
         net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents.DISCONNECT.register((handler, server) -> {
             var id = handler.getPlayer().getUUID();
@@ -296,6 +299,7 @@ public class WarMachines implements ModInitializer {
                 if (java.nio.file.Files.deleteIfExists(marker.resolveSibling("warvillage.once"))) Village.start(handler.getPlayer());
             } catch (java.io.IOException ignored) {}
             Village.checkLater(handler.getPlayer());
+            WarBuild.onJoin(handler.getPlayer());   // war phase 10: the marker warbuild.once builds the city and the base
             if (Doom.isDoom(handler.getPlayer())) Doom.activate(handler.getPlayer(), false);   // still in doom from last time
         });
         // always come back with the kit after dying
@@ -410,6 +414,15 @@ public class WarMachines implements ModInitializer {
                         for (String line : Medals.scoreLines(p)) ctx.getSource().sendSuccess(() -> net.minecraft.network.chat.Component.literal(line), false);
                         return 1;
                     })));
+            // war phase 10: /warbuild [city|base|both] builds Stonehaven and Fort Iron; /warcheck reports what is there
+            dispatcher.register(net.minecraft.commands.Commands.literal("warbuild")
+                    .requires(net.minecraft.commands.Commands.hasPermission(net.minecraft.commands.Commands.LEVEL_GAMEMASTERS))
+                    .executes(ctx -> WarBuild.start(ctx.getSource().getServer(), ctx.getSource().getPlayer(), "both") ? 1 : 0)
+                    .then(net.minecraft.commands.Commands.literal("city").executes(ctx -> WarBuild.start(ctx.getSource().getServer(), ctx.getSource().getPlayer(), "city") ? 1 : 0))
+                    .then(net.minecraft.commands.Commands.literal("base").executes(ctx -> WarBuild.start(ctx.getSource().getServer(), ctx.getSource().getPlayer(), "base") ? 1 : 0))
+                    .then(net.minecraft.commands.Commands.literal("both").executes(ctx -> WarBuild.start(ctx.getSource().getServer(), ctx.getSource().getPlayer(), "both") ? 1 : 0)));
+            dispatcher.register(net.minecraft.commands.Commands.literal("warcheck")
+                    .executes(ctx -> WarBuild.check(ctx.getSource().getServer(), ctx.getSource().getPlayer()) ? 1 : 0));
             dispatcher.register(net.minecraft.commands.Commands.literal("warclean").executes(ctx -> {
                 cleanKit(ctx.getSource().getPlayerOrException());
                 return 1;

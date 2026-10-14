@@ -420,6 +420,19 @@ public class WarMachinesClient implements ClientModInitializer {
         boolean gun = p.getMainHandItem().getItem() instanceof GunItem
                 && !(p.getMainHandItem().getItem() instanceof ethan.warmachines.item.RocketLauncherItem);
         if (!tank && !gun) return;
+        if (gun && !tank && usesBlock(mc)) return;   // war phase 10: right-clicking a button, door, chest... uses it, never shoots it
         ClientPlayNetworking.send(FirePayload.INSTANCE);
+    }
+
+    /** The crosshair is on a block that right-click uses (within reach): buttons (the command centre's red and blue), levers,
+     *  doors, trapdoors, gates, chests, barrels, beds, crafting tables, furnaces. A gun in hand must not fire at it. */
+    static boolean usesBlock(Minecraft mc) {
+        if (!(mc.hitResult instanceof net.minecraft.world.phys.BlockHitResult bh) || bh.getType() != net.minecraft.world.phys.HitResult.Type.BLOCK || mc.level == null) return false;
+        var b = mc.level.getBlockState(bh.getBlockPos()).getBlock();
+        return b instanceof net.minecraft.world.level.block.ButtonBlock || b instanceof net.minecraft.world.level.block.LeverBlock
+                || b instanceof net.minecraft.world.level.block.DoorBlock || b instanceof net.minecraft.world.level.block.TrapDoorBlock
+                || b instanceof net.minecraft.world.level.block.FenceGateBlock || b instanceof net.minecraft.world.level.block.ChestBlock
+                || b instanceof net.minecraft.world.level.block.BarrelBlock || b instanceof net.minecraft.world.level.block.BedBlock
+                || b instanceof net.minecraft.world.level.block.CraftingTableBlock || b instanceof net.minecraft.world.level.block.AbstractFurnaceBlock;
     }
 }

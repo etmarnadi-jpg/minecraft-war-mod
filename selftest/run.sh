@@ -18,8 +18,14 @@ trap 'stop_test; exit 143' TERM INT HUP   # if this script is stopped (mac-heavy
 for attempt in 1 2 3; do
   for i in {1..60}; do [ "$(pressure)" -lt 4 ] && break; echo "memory pressure critical: waiting before the test game starts"; sleep 10; done
   if [ "$(pressure)" -ge 4 ]; then echo "memory pressure stayed critical: test NOT run"; exit 1; fi
-  rm -rf "$T"; mkdir -p "$T/saves" "$T/mods"
-  cp -R "$SRC" "$T/saves/BCTEST"; rm -f "$T/saves/BCTEST/session.lock"
+  if [ "${KEEP:-0}" = 1 ] && [ -d "$T/saves/BCTEST" ]; then   # KEEP=1: the world of the last run is kept (the restart check, BCTEST_ONLY=warbuild2)
+    rm -f "$T/saves/BCTEST/session.lock" "$T/logs/latest.log"; rm -f "$T"/mods/*.jar
+  else
+    rm -rf "$T"; mkdir -p "$T/saves" "$T/mods"
+    cp -R "$SRC" "$T/saves/BCTEST"; rm -f "$T/saves/BCTEST/session.lock"
+    [ -f "$M/warvillage.site" ] && cp "$M/warvillage.site" "$T/"   # the old village's place (phase 10 keeps the city and the base away from it)
+  fi
+  [ "${BCTEST_ONLY:-}" = warbuild ] && touch "$T/warbuild.once"   # phase 10: the build starts from the marker, as in Ethan's world
   cp "$M/options.txt" "$T/options.txt"
   sed -i '' 's/^pauseOnLostFocus:true/pauseOnLostFocus:false/; s/^fullscreen:true/fullscreen:false/; s/^soundCategory_master:.*/soundCategory_master:0.0/' "$T/options.txt"
   grep -q '^soundCategory_master:' "$T/options.txt" || echo 'soundCategory_master:0.0' >> "$T/options.txt"
@@ -38,7 +44,7 @@ a[a.index("--width")+1]="854"; a[a.index("--height")+1]="480"
 subprocess.Popen(a,cwd=T,stdout=open(T+"/out.log","w"),stderr=subprocess.STDOUT,start_new_session=True)
 PY
   crit=0
-  for i in {1..900}; do   # 45 min: phase 7 added the helicopters (about 8 min); phase 3 added the jet checks (about 2.5 min), phase 4 the big tank (about 3 min), phase 5 the soldiers (about 6 min)
+  for i in {1..1500}; do   # 75 min: phase 10 added building the city and the base (about 10-20 min); before that 45 min: phase 7 added the helicopters (about 8 min); phase 3 added the jet checks (about 2.5 min), phase 4 the big tank (about 3 min), phase 5 the soldiers (about 6 min)
     sleep 3
     grep -q "BCTEST\] \(DONE\|ERROR\)" "$T/logs/latest.log" 2>/dev/null && break
     if [ "$(pressure)" -ge 4 ]; then crit=1; break; fi
