@@ -37,6 +37,7 @@ public final class Projectiles {
         boolean trebuchet;     // a trebuchet's boulder (counted apart)
         double grav = -1;      // its own gravity (the trebuchet's long throw), or -1 for the kind's
         Object tag;            // war spec 09: the artillery strike this shell belongs to (told where it landed)
+        boolean warned;        // phase 11D: the men where it will land have been warned (2 s before)
     }
 
     // ---- the city's old guns (war spec 06): cannonballs and catapult boulders, fired by a cannon or catapult (a Mob) ----
@@ -278,6 +279,36 @@ public final class Projectiles {
         }
     }
 
+    /** Self-test: shells, boulders and bombs whose landing was foreseen (2 s ahead) and the men warned. */
+    public static int warnings;
+
+    /**
+     * Phase 11D: where will it land? Its path flown ahead (its gravity, no drag) for up to 44 ticks against the ground's
+     * height (every second tick); landing within that, everyone of the other side near there is told to run
+     * ({@link Tactics#incoming}). Every 4 ticks a shell, at most 22 height reads.
+     */
+    private static void warn(P p) {
+        long t0 = System.nanoTime();
+        Vec3 pos = p.pos, v = p.vel;
+        double g = p.kind == Kind.BOMB ? BOMB_GRAVITY : p.grav >= 0 ? p.grav : gravity(p.kind);
+        for (int t = 1; t <= 44; t++) {
+            v = v.add(0, -g, 0);
+            pos = pos.add(v);
+            if ((t & 1) == 1 && t < 44) continue;
+            BlockPos b = BlockPos.containing(pos);
+            if (!p.level.hasChunkAt(b)) return;
+            int top = p.level.getHeight(net.minecraft.world.level.levelgen.Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, b.getX(), b.getZ());
+            if (pos.y <= top + 0.5) {
+                p.warned = true;
+                warnings++;
+                double r = p.kind == Kind.BOMB ? 8 : p.kind == Kind.BOULDER ? 6 : 5;
+                Tactics.incoming(p.level, new Vec3(pos.x, top, pos.z), r, Side.of(p.owner), p.kind == Kind.BOMB ? "bomb" : p.kind == Kind.BOULDER ? "boulder" : "shell");
+                break;
+            }
+        }
+        PerfStats.SERVER.add("shell-warning", t0);
+    }
+
     /** One tick of flight; false when the projectile is finished. */
     private static boolean step(P p) {
         if (!p.owner.isAlive() || p.owner.level() != p.level) { ownerGone++; return false; }
@@ -293,6 +324,7 @@ public final class Projectiles {
                 p.level.playSound(null, p.pos.x, p.pos.y, p.pos.z, SoundEvents.NOTE_BLOCK_FLUTE.value(), SoundSource.PLAYERS, 1.6f,
                         (float) Math.max(0.5, 2.0 - p.age * 0.035));
         }
+        if (!p.warned && (p.kind == Kind.BOMB || p.kind == Kind.BOULDER || p.kind == Kind.ARTY_SHELL) && p.age % 4 == 1 && War.active()) warn(p);
         double radius = p.kind == Kind.DOOM_GIANT ? 2.2 : p.kind == Kind.DOOM_BALL ? 0.7 : p.kind == Kind.BOULDER ? 0.6 : 0.5;
         boolean sided = p.kind == Kind.CANNONBALL || p.kind == Kind.BOULDER || p.kind == Kind.ARTY_SHELL || p.kind == Kind.BOLT;   // flies through its own side
         int sub = (int) Math.ceil(p.vel.length() / 1.2);

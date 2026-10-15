@@ -82,6 +82,7 @@ public final class Golems {
             if (g.isRemoved() || !g.isAlive() || !(g.level() instanceof ServerLevel level)) continue;
             long now = level.getGameTime();
             if ((now + g.getId()) % 10 != 0) continue;
+            if ((war || Tactics.testOn) && Tactics.golemOrder(level, g, now)) continue;   // phase 11D: out on a sortie, or in the breach
             if (!war) {
                 // peace: the war's targets are dropped (a provoked golem keeps the player who hit it: Village.provoke)
                 LivingEntity t = WAR_TARGET.remove(g);

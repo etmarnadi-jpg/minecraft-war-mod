@@ -42,10 +42,12 @@ public class MachineRenderer<T extends Machine> extends EntityRenderer<T, Vehicl
         s.wheelRot = -e.walkAnimation.position(partial) * 1.6f;
         s.pitch = Mth.lerp(partial, e.tiltO, e.tilt);
         s.length = e.getBbWidth();
+        s.hidden = RiderView.hiddenForTest(e);
     }
 
     @Override
     public void submit(VehicleRenderState s, PoseStack pose, SubmitNodeCollector collector, CameraRenderState camera) {
+        if (s.hidden) return;
         pose.pushPose();
         pose.rotateDegrees(Axis.YP, 180f - s.bodyYaw);
         if (s.pitch > 0.01f) {

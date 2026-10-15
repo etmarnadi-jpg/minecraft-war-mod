@@ -84,6 +84,7 @@ public class WarMachinesClient implements ClientModInitializer {
         EntityRendererRegistry.register(ModEntities.VILLAGE_TREBUCHET, EngineRenderer::new);
         EntityRendererRegistry.register(ModEntities.VILLAGE_CLERIC, ClericRenderer::new);
         TransportRenderer.warmUp();
+        RiderView.warmUp();
         ClientPlayNetworking.registerGlobalReceiver(ethan.warmachines.MilitiaPayload.TYPE, (payload, context) -> militiaWave = payload.wave());
         net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents.DISCONNECT.register((h, mc) -> militiaWave = 0);
         net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry.attachElementAfter(
@@ -227,6 +228,7 @@ public class WarMachinesClient implements ClientModInitializer {
     private static void endTick(Minecraft mc) {
         GunItemRenderer.tick(mc);
         JetView.tick(mc);
+        RiderView.tick(mc);
         var jet = pilotedJet(mc);
         if (jet != null) {
             float impact = jet.pendingImpact;

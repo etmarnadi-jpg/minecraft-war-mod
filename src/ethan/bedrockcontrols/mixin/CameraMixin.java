@@ -22,12 +22,17 @@ public abstract class CameraMixin {
         int r = JetView.align(c.entity(), c.yRot(), c.xRot(), partial);
         if (r >= 1) setPosition(JetView.outPos);
         if (r == 2) setRotation(JetView.outYaw, JetView.outPitch);
+        if (r == 0) {
+            // phase 11D: the rider's eye lifted over a door top, the helicopter's panel or the Humvee gun
+            Vec3 p = ethan.warmachines.client.RiderView.align(c.entity(), c.position(), partial);
+            if (p != null) setPosition(p);
+        }
     }
 
     @Inject(method = "calculateFov", at = @At("RETURN"), cancellable = true)
     private void warmachines$jetFov(float partial, CallbackInfoReturnable<Float> cir) {
         float v = cir.getReturnValueF();
-        float f = JetView.fov(partial, v);
+        float f = ethan.warmachines.client.RiderView.fov(partial, JetView.fov(partial, v));
         if (f != v) cir.setReturnValue(f);
     }
 }

@@ -80,8 +80,10 @@ public class Soldier extends PathfinderMob implements Side.Sided {
     /** Phase 11C: in a war the paratroopers are the army's picked men: their rounds do the gun's damage x this (the others x
      *  ModItems.SOLDIER_DAMAGE 0.45). Fair runs 1-4: squads of 8-12 died at the keep's door to 6 knights and swordsmen (an AK
      *  round did 1.7 through a knight's plate), the flag never moved and the city held every war; at 0.8 the army won
-     *  fair runs 5-6 (8:18, 6:37), so 0.6. */
-    public static final float PARA_WAR_DAMAGE = 0.6f;
+     *  fair runs 5-6 (8:18, 6:37), so 0.6. Phase 11D: with the tactics (cover, the medics, bounding, high ground, morale) the
+     *  army won all three fair wars at 0.6 (6:57 the city wiped out; 10:00 and 10:44 the flag taken by paratroopers and rope
+     *  teams, 19 and 21 joined), so 0.5. */
+    public static final float PARA_WAR_DAMAGE = 0.5f;
     /** Self-test: men down a rope, the fastest slide speed seen (blocks a tick), falls taken after a rope (want 0). */
     public static int ropeLanded, ropeFallHurt;
     public static double ropeTopSpeed;
@@ -331,6 +333,7 @@ public class Soldier extends PathfinderMob implements Side.Sided {
         // phase 11C: never hurt by the fast-rope drop (on the rope, or the first second after it)
         if (source.is(net.minecraft.tags.DamageTypeTags.IS_FALL) && (ropeFrom >= 0 || landedAt >= 0 && level.getGameTime() - landedAt < 20 && jumpedAt >= 0)) { ropeFallHurt++; return false; }
         boolean hurt = super.hurtServer(level, source, amount);
+        if (hurt && Side.of(source.getEntity()) == Side.Team.CITY) { cityHitAt = level.getGameTime(); cityHitFrom = source.getEntity().getEyePosition(); }
         if (hurt && kind() == Kind.PARATROOPER && jumpedAt >= 0 && landedAt < 0) paraHurt++;
         return hurt;
     }
@@ -471,8 +474,9 @@ public class Soldier extends PathfinderMob implements Side.Sided {
         if (kind() == Kind.MEDIC && !hitByCityRecently(now) && forced == null) mayFight = false;
         if (forced != null && (!forced.isAlive() || forced.isRemoved())) forced = null;
         // the target: searched every 10 ticks (staggered), sight checked one candidate a tick, the target itself every 5
-        if (!mayFight) { target = null; candidates.clear(); }
+        if (!mayFight) { target = null; candidates.clear(); lastTargetPos = null; }
         else {
+            if (target != null && (!target.isAlive() || target.isRemoved())) lastTargetPos = null;
             if (target != null && (!target.isAlive() || target.isRemoved() || distanceToSqr(target) > range * range || (target != forced && !Side.enemies(this, target) && !(tankGun && target instanceof net.minecraft.world.entity.monster.Enemy)))) { target = null; targetVisible = false; }
             if (forced != null && target != forced && distanceToSqr(forced) <= range * range) { target = forced; targetVisible = true; burstLeft = 0; }
             if (forced == null && (now + getId()) % (kind() == Kind.SNIPER ? 20 : 10) == 0) { if (tankGun) tankScan(level, range); else scan(level, range); }
@@ -486,20 +490,28 @@ public class Soldier extends PathfinderMob implements Side.Sided {
             }
         }
         boolean engaged = target != null && targetVisible;
-        if (engaged) lastSawTarget = now;
+        if (engaged) { lastSawTarget = now; lastTargetPos = new Vec3(target.getX(), target.getY() + target.getBbHeight() * 0.55, target.getZ()); }
+        // phase 11D: the tactics (cover, shells, the medic, walking behind our machines, the officer)
+        if ((War.active() || ethan.warmachines.Tactics.testOn) && kind() != Kind.PILOT) tactics(level, now, engaged, seated);
+        else if (tacKind >= 0) endTactic(now);
+        boolean tacRun = tacKind >= 0 && (tacKind == ethan.warmachines.Tactics.SHELL || tacKind == ethan.warmachines.Tactics.RETREAT);
         // movement by mode
         boolean working = false;
-        if (!seated && !engaged && reloadDoneAt == 0) {
+        if (!seated && !engaged && reloadDoneAt == 0 && !tacRun) {
             if (kind() == Kind.MEDIC) working = medicWork(level, now);
             else if (kind() == Kind.ENGINEER) working = engineerWork(level, now);
         }
         if (!seated && kind() == Kind.ENGINEER && mode() == Mode.ADVANCE) wallWork(level, now, engaged);
         if (seated) {
             getNavigation().stop();
+        } else if (tacRun) {
+            tacMove(now);   // out of a shell's blast, back to the medic: even while reloading
         } else if (working) {
             // walking to a patient or a machine (medicWork / engineerWork move him)
         } else if (reloadDoneAt > 0) {
             getNavigation().stop();   // reloading: stand still, crouched
+        } else if (tacKind >= 0) {
+            tacMove(now);   // to cover and out to fire, behind a tank or truck
         } else {
             move(level, now, engaged);
         }
@@ -508,6 +520,12 @@ public class Soldier extends PathfinderMob implements Side.Sided {
             Vec3 aimAt = aimPoint(target);
             face(aimAt);
             if (reloadDoneAt == 0 && raysThisTick == 0 && now >= nextShotAt) tryFire(level, now, gun, aimAt, seated);
+        } else if (mayFight && War.active() && gun == ModItems.MACHINE_GUN && lastTargetPos != null && now - lastSawTarget >= 10 && now - lastSawTarget <= SUPPRESS_TICKS
+                && !tacRun && reloadDoneAt == 0 && raysThisTick == 0 && now >= nextShotAt && distanceToSqr(lastTargetPos) < range * range) {
+            // phase 11D, suppressing fire: the machine gunner keeps firing at where the enemy was last seen (the rounds make
+            // the city's men there duck: Tactics.suppress at each burst)
+            face(lastTargetPos);
+            tryFire(level, now, gun, lastTargetPos, seated);
         } else if (!seated && !working) {
             idleLook(now);
         }
@@ -596,8 +614,10 @@ public class Soldier extends PathfinderMob implements Side.Sided {
             boolean mg = gun == ModItems.MACHINE_GUN;
             burstLeft = mg ? 10 + r.nextInt(11) : switch (kind()) { case RIFLEMAN, PARATROOPER -> 3 + r.nextInt(3); default -> 1; };
             // this burst's aiming error, about 2 degrees; the sniper's about 0.07 degrees; on the ring mount about 0.7
-            double err = Math.sqrt(distanceToSqr(target)) * (kind() == Kind.SNIPER && !mg ? SNIPER_ERROR : mounted ? 0.012 : 0.035);
+            double err = Math.sqrt(distanceToSqr(target != null ? target.position() : aimAt)) * (kind() == Kind.SNIPER && !mg ? SNIPER_ERROR : mounted ? 0.012 : 0.035);
             burstError = new Vec3((r.nextDouble() - 0.5) * 2 * err, (r.nextDouble() - 0.5) * err, (r.nextDouble() - 0.5) * 2 * err);
+            // phase 11D: a machine gun's burst makes the city's men where it lands duck (and fire less) for 2 s
+            if (mg && War.active()) ethan.warmachines.Tactics.suppress(level, this, aimAt, target == null || !targetVisible, now);
         }
         Vec3 from = getEyePosition().add(0, -0.25, 0);
         double range = Math.min(gun.range, RANGE);
@@ -638,6 +658,12 @@ public class Soldier extends PathfinderMob implements Side.Sided {
         if (burstLeft <= 0) {
             var r = getRandom();
             pauseUntil = now + (gun == ModItems.MACHINE_GUN ? 20 : switch (kind()) { case RIFLEMAN, PARATROOPER -> 20 + r.nextInt(21); case SNIPER -> gun.cooldownTicks; default -> 15; });
+        }
+        if (moraleNear) {
+            // phase 11D: near an officer 10% faster (the fraction of a tick carried over, so it is 10% on average)
+            moraleCarry += 0.1 * (nextShotAt - now) + (burstLeft <= 0 ? 0.1 * (pauseUntil - now) : 0);
+            while (moraleCarry >= 1) { moraleCarry -= 1; if (burstLeft <= 0 && pauseUntil > now + 1) pauseUntil--; else if (nextShotAt > now + 1) nextShotAt--; }
+            moraleShots++;
         }
         if (inMag <= 0) startReload(level, now, gun);
     }
@@ -816,6 +842,13 @@ public class Soldier extends PathfinderMob implements Side.Sided {
         } else if (d <= 1.5) nav.stop();
     }
 
+    /** Self-test: the medic's state (T-S3's debug line). */
+    public String medicState(long now) {
+        return "patient " + (patient == null ? "none" : patient.getType().toShortString() + " " + Math.round(patient.getHealth()) + "/" + Math.round(patient.getMaxHealth())
+                + String.format(java.util.Locale.ROOT, " %.1f away", Math.sqrt(distanceToSqr(patient)))) + ", next heal in " + (nextHeal - now) + ", reloading " + (reloadDoneAt > 0)
+                + ", tactic " + tacKind + ", mode " + mode() + ", target " + (target == null ? "none" : target.getType().toShortString() + " seen " + targetVisible) + ", seated " + (getVehicle() != null);
+    }
+
     /** Medic: to the most hurt soldier or player within 25 blocks (never a machine), and 6 health every 20 ticks within 4. */
     private boolean medicWork(ServerLevel level, long now) {
         if ((now + getId()) % 20 == 0 || (patient != null && (!patient.isAlive() || patient.getHealth() >= patient.getMaxHealth()))) patient = findPatient(level);
@@ -909,5 +942,248 @@ public class Soldier extends PathfinderMob implements Side.Sided {
         float yaw = (float) (Mth.atan2(dd.z, dd.x) * Mth.RAD_TO_DEG) - 90f;
         if (ethan.warmachines.Sandbags.build(level, position(), yaw, 6)) { walls++; nextWallAt = now + WALL_EVERY; }
         else nextWallAt = now + 100;
+    }
+
+    // ------------------------------------------------------------------ war phase 11D: tactics (Tactics has the plan)
+    /** Suppressing fire lasts this long after the target was last seen (ticks). */
+    public static final int SUPPRESS_TICKS = 120;
+    private int tacKind = -1;
+    private Vec3 tacSpot, tacPeek, lastTargetPos, cityHitFrom;
+    private long tacFrom, tacUntil, tacEnd = -1000, cityHitAt = -1000, coverNext, retreatAgainAt, moraleAt = -1000;
+    private Entity tacThing;   // the machine he walks behind, the medic he falls back to
+    private boolean tacReached, moraleNear, moraleUsed;
+    private double moraleCarry;
+    private int swaps;
+    private long swapsFrom;
+    /** Self-test: shots fired 10% faster near an officer; cover taken (and the slowest from the hit to being in cover, ticks);
+     *  men who fell back to a medic and came back healed. */
+    public static int moraleShots, coversTaken, coversReached, retreatsHealed;
+    public static long coverSlowest = -1, coverFastest = -1;
+    public static String lastHealed = "";
+    /** Self-test T-S2: when this soldier got into cover after a hit (game time), -1 if not. */
+    public long coverReachedAt = -1;
+
+    public int tacticKind() { return tacKind; }
+    public Vec3 tacticSpot() { return tacSpot; }
+    public boolean retreating() { return tacKind == ethan.warmachines.Tactics.RETREAT; }
+    public int tacticSwaps() { return swaps; }
+    public void resetSwaps() { swaps = 0; }
+    public boolean moraleNear() { return moraleNear; }
+
+    private long tacPathAt = -100;
+
+    private void startTactic(int k, Vec3 spot, long until, long now, Entity thing) {
+        if (tacKind != k) {
+            if (now - swapsFrom > 600) { swapsFrom = now; swaps = 0; }
+            swaps++;
+        }
+        tacKind = k; tacSpot = spot; tacUntil = until; tacFrom = now; tacThing = thing; tacReached = false; tacPeek = null;
+        getNavigation().stop();
+    }
+
+    private void endTactic(long now) {
+        if (tacKind < 0) return;
+        tacKind = -1; tacSpot = null; tacPeek = null; tacThing = null; tacEnd = now;
+        getNavigation().stop();
+        standingSince = now - 20;   // the order's walk starts again at once
+    }
+
+    /** A shell, boulder or bomb lands near `at` in about 2 s (Tactics.incoming): run out of the blast. */
+    public void incoming(Vec3 at, double radius, long now) {
+        if (getVehicle() != null || ropeFrom >= 0 || tacKind == ethan.warmachines.Tactics.SHELL || !(level() instanceof ServerLevel l)) return;
+        Vec3 away = new Vec3(getX() - at.x, 0, getZ() - at.z);
+        double d = away.horizontalDistance();
+        away = d < 0.3 ? Vec3.directionFromRotation(0, getYRot()) : away.scale(1 / d);
+        double need = Math.max(3, radius + 2.5 - d);
+        for (int a : new int[]{0, 40, -40, 80, -80}) {
+            Vec3 to = position().add(ethan.warmachines.Tactics.turn(away, a).scale(need));
+            BlockPos b = ethan.warmachines.Tactics.stand(l, to.x, to.z, getBlockY());
+            if (b == null) continue;
+            startTactic(ethan.warmachines.Tactics.SHELL, Vec3.atBottomCenterOf(b), now + 50, now, null);
+            return;
+        }
+    }
+
+    private void tactics(ServerLevel level, long now, boolean engaged, boolean seated) {
+        long t0 = System.nanoTime();
+        ethan.warmachines.Tactics.ctx = "a soldier's tactics";
+        try {
+            // the officer (cached every 40 ticks): 10% faster, and one retreat ignored
+            if ((now + getId()) % 40 == 5) {
+                // only men who fire (not the medic, not the officer himself; seated only at a gun), only in a war
+                boolean fires = kind() != Kind.MEDIC && kind() != Kind.PISTOLEER && (!seated || getVehicle() instanceof GunMount gm && gm.isGunSeat(this));
+                boolean m = fires && War.active() && ethan.warmachines.Tactics.officerNear(level, this);
+                if (m && !moraleNear && ethan.warmachines.Tactics.first(ethan.warmachines.Tactics.MORALE, this))
+                    ethan.warmachines.Tactics.log(ethan.warmachines.Tactics.MORALE, kindName() + " " + ethan.warmachines.Tactics.at(this) + (seated ? " (seated)" : ""),
+                            "fires 10% faster: an officer within 12", position(), now);
+                moraleNear = m;
+                ethan.warmachines.Tactics.cost(ethan.warmachines.Tactics.C_MORALE, t0, now);
+                t0 = System.nanoTime();
+            }
+            if (seated || ropeFrom >= 0 || jumpedAt >= 0 && landedAt < 0) { if (tacKind >= 0) endTactic(now); return; }
+            if (tacKind >= 0) {
+                if (now >= tacUntil) { endTactic(now); return; }
+                int k = tacKind;
+                ethan.warmachines.Tactics.ctx = "a soldier's tactics: " + ethan.warmachines.Tactics.NAMES[k] + " going on";
+                if (k == ethan.warmachines.Tactics.RETREAT) { retreatStep(level, now); return; }
+                if (k == ethan.warmachines.Tactics.MOVING || k == ethan.warmachines.Tactics.ARMOUR) { followStep(now, engaged); return; }
+                if (k == ethan.warmachines.Tactics.COVER && !tacReached && tacSpot != null && distanceToSqr(tacSpot.x, getY(), tacSpot.z) < 0.8) {
+                    tacReached = true;
+                    coverReachedAt = now;
+                    coversReached++;
+                    long took = now - cityHitAt;
+                    if (took >= 0 && took < 400) { coverSlowest = Math.max(coverSlowest, took); coverFastest = coverFastest < 0 ? took : Math.min(coverFastest, took); }
+                }
+                return;
+            }
+            // the medic: under 30% (or the squad down to under 40%) fall back to the nearest medic within 100
+            if ((now + getId()) % 20 == 11 && kind() != Kind.MEDIC && kind() != Kind.SNIPER && now >= retreatAgainAt) {
+                boolean low = getHealth() < getMaxHealth() * 0.3f, broken = !low && ethan.warmachines.Tactics.squadBroken(this);
+                if (low || broken) {
+                    Soldier medic = ethan.warmachines.Tactics.medicFor(level, this, 100);
+                    if (medic != null) {
+                        if (moraleNear && !moraleUsed && low) {
+                            moraleUsed = true;
+                            retreatAgainAt = now + 400;
+                            ethan.warmachines.Tactics.log(ethan.warmachines.Tactics.MORALE, kindName() + " " + ethan.warmachines.Tactics.at(this),
+                                    String.format(java.util.Locale.ROOT, "stays in the fight at %.0f/%.0f health: an officer is near (ignores the retreat once)", getHealth(), getMaxHealth()), position(), now);
+                        } else {
+                            startTactic(ethan.warmachines.Tactics.RETREAT, medic.position(), now + (low ? 1200 : 300), now, medic);
+                            retreatAgainAt = now + 1200;
+                            ethan.warmachines.Tactics.log(ethan.warmachines.Tactics.RETREAT, kindName() + " " + ethan.warmachines.Tactics.at(this),
+                                    String.format(java.util.Locale.ROOT, "falls back to the medic %s (%.0f away): %s", ethan.warmachines.Tactics.at(medic), Math.sqrt(distanceToSqr(medic)),
+                                            low ? String.format(java.util.Locale.ROOT, "%.0f/%.0f health", getHealth(), getMaxHealth()) : "his squad is down to under 40%"), position(), now);
+                        }
+                        ethan.warmachines.Tactics.cost(ethan.warmachines.Tactics.C_RETREAT, t0, now);
+                        t0 = System.nanoTime();
+                        return;
+                    }
+                }
+            }
+            // cover: hit by the city in the last 1.5 s: a spot within 7 with a block between me and the shooter
+            ethan.warmachines.Tactics.ctx = "a soldier's tactics: cover";
+            if (cityHitFrom != null && now - cityHitAt <= 30 && now >= coverNext && now - tacEnd > 60 && (now + getId()) % 5 == 0) {
+                coverNext = now + 10;
+                List<ethan.warmachines.entity.Machine> mach = ethan.warmachines.Tactics.friendlyMachines(level, this, 9);
+                Vec3 c = ethan.warmachines.Tactics.coverSpot(level, this, cityHitFrom, 7.5, 2, mach);
+                if (c != null) {
+                    boolean lee = false;
+                    for (var m : mach) if (Math.hypot(m.getX() - c.x, m.getZ() - c.z) < m.getBbWidth() / 2 + 2.2) { lee = true; break; }
+                    startTactic(lee ? ethan.warmachines.Tactics.MOVING : ethan.warmachines.Tactics.COVER, c, now + 120, now, null);
+                    tacKind = ethan.warmachines.Tactics.COVER;   // both are cover from here on (leaning out the same way)
+                    // the lean-out spot: back toward where he was hit (he could see the shooter from there), at most 2 blocks
+                    Vec3 back = position().subtract(c);
+                    double bl = back.horizontalDistance();
+                    tacPeek = bl < 0.5 ? null : c.add(back.x / bl * Math.min(2, bl), 0, back.z / bl * Math.min(2, bl));
+                    coversTaken++;
+                    ethan.warmachines.Tactics.log(lee ? ethan.warmachines.Tactics.MOVING : ethan.warmachines.Tactics.COVER, kindName() + " " + ethan.warmachines.Tactics.at(this),
+                            String.format(java.util.Locale.ROOT, "takes cover %s (%.1f away)%s, shot at from %s", ethan.warmachines.Tactics.at(c), Math.sqrt(distanceToSqr(c)),
+                                    lee ? " in the lee of one of our machines" : " behind a block", ethan.warmachines.Tactics.at(cityHitFrom)), c, now);
+                }
+                return;
+            }
+            // walk behind a tank, truck or Humvee of ours going the same way (after the breach behind a tank: through the gap)
+            ethan.warmachines.Tactics.ctx = "a soldier's tactics: moving cover";
+            if (mode() == Mode.ADVANCE && advanceTarget != null && !engaged && (now + getId()) % 20 == 13 && now - tacEnd > 40 && kind() != Kind.MEDIC && kind() != Kind.ENGINEER) {
+                Vec3 go = advanceTarget.subtract(position());
+                double gd = go.horizontalDistance();
+                if (gd > 14) {
+                    Entity best = null;
+                    double bd = 1e9;
+                    for (var m : ethan.warmachines.Tactics.friendlyMachines(level, this, 20)) {
+                        Vec3 v = m.getDeltaMovement();
+                        double sp = v.horizontalDistance();
+                        if (sp < 0.04) continue;
+                        if ((v.x * go.x + v.z * go.z) / (sp * gd) < 0.64) continue;   // within 50 degrees of my way
+                        if ((m.getX() - getX()) * go.x + (m.getZ() - getZ()) * go.z < -2 * gd) continue;   // well behind me
+                        double d = distanceToSqr(m);
+                        if (d < bd) { bd = d; best = m; }
+                    }
+                    if (best != null) {
+                        boolean armour = best instanceof Tank && ethan.warmachines.WarManager.breached;
+                        int k = armour ? ethan.warmachines.Tactics.ARMOUR : ethan.warmachines.Tactics.MOVING;
+                        startTactic(k, behind(best), now + 400, now, best);
+                        ethan.warmachines.Tactics.log(k, kindName() + " " + ethan.warmachines.Tactics.at(this),
+                                (armour ? "follows a tank through the breach, " : "walks behind a ") + best.getType().toShortString() + " " + ethan.warmachines.Tactics.at(best)
+                                        + " going his way (" + (int) Math.sqrt(bd) + " away)", position(), now);
+                    }
+                }
+                return;
+            }
+        } catch (RuntimeException ex) {
+            ethan.warmachines.WarManager.errors++;
+            ethan.warmachines.WarManager.lastError = "soldier tactics: " + ex;
+            endTactic(now);
+        } finally {
+            ethan.warmachines.Tactics.cost(ethan.warmachines.Tactics.C_COVER, t0, now);
+        }
+    }
+
+    private String kindName() { return kind().name().toLowerCase(java.util.Locale.ROOT); }
+
+    /** Behind the machine (3 past its back) and a little to one side (by his id), at its height. */
+    private Vec3 behind(Entity m) {
+        Vec3 v = m.getDeltaMovement();
+        Vec3 f = v.horizontalDistance() > 0.02 ? new Vec3(v.x, 0, v.z).normalize() : Vec3.directionFromRotation(0, m.getYRot()).multiply(1, 0, 1).normalize();
+        double side = (getId() & 1) == 0 ? -1.4 : 1.4;
+        return m.position().add(f.scale(-(m.getBbWidth() / 2 + 2.5))).add(-f.z * side, 0, f.x * side);
+    }
+
+    /** Behind our machine while it goes our way and stays within 25 (after the breach, a tank: within 8 of it). */
+    private void followStep(long now, boolean engaged) {
+        Entity m = tacThing;
+        if (m == null || !m.isAlive() || m.isRemoved() || distanceToSqr(m) > 25 * 25 || advanceTarget == null) { endTactic(now); return; }
+        Vec3 v = m.getDeltaMovement();
+        Vec3 go = advanceTarget.subtract(position());
+        double sp = v.horizontalDistance(), gd = go.horizontalDistance();
+        if (gd < 10) { endTactic(now); return; }
+        if (sp < 0.02) { if (now - tacFrom > 100 && (now + getId()) % 20 == 0) endTactic(now); return; }   // stopped: wait a little, then on with the order
+        if ((v.x * go.x + v.z * go.z) / (sp * gd) < 0.3) { endTactic(now); return; }
+        if ((now + getId()) % 5 == 0) tacSpot = behind(m);
+    }
+
+    /** Back to the medic until healed (80%), or the squad's 15 s regroup is over. */
+    private void retreatStep(ServerLevel level, long now) {
+        boolean low = tacUntil - tacFrom > 300;
+        if (getHealth() >= getMaxHealth() * 0.8f && (low || now - tacFrom > 300)) {
+            if (low) {
+                retreatsHealed++;
+                lastHealed = String.format(java.util.Locale.ROOT, "%s healed to %.0f/%.0f in %d s", kindName(), getHealth(), getMaxHealth(), (now - tacFrom) / 20);
+                if (retreatsHealed <= ethan.warmachines.Tactics.LOG_MAX)
+                    ethan.warmachines.Tactics.out("[war] tactic: retreat " + kindName() + " " + ethan.warmachines.Tactics.at(this) + " back to the fight, " + lastHealed);
+            }
+            endTactic(now);
+            return;
+        }
+        if ((now + getId()) % 20 == 0) {
+            Entity m = tacThing;
+            if (m == null || !m.isAlive()) {
+                Soldier n = ethan.warmachines.Tactics.medicFor(level, this, 100);
+                if (n == null) { endTactic(now); return; }
+                tacThing = n;
+                m = n;
+            }
+            tacSpot = m.position();
+        }
+    }
+
+    /** Walks to the tactic's spot (from cover, out to the lean-out spot every 1.5 s to fire, and back). */
+    private void tacMove(long now) {
+        Vec3 to = tacSpot;
+        if (to == null) { getNavigation().stop(); return; }
+        if (tacKind == ethan.warmachines.Tactics.COVER && tacReached && tacPeek != null && (now - tacFrom) % 50 >= 30) to = tacPeek;
+        double near = tacKind == ethan.warmachines.Tactics.RETREAT ? 3.0 : tacKind == ethan.warmachines.Tactics.MOVING || tacKind == ethan.warmachines.Tactics.ARMOUR ? 1.5 : 0.6;
+        var nav = getNavigation();
+        if (distanceToSqr(to.x, getY(), to.z) < near * near) { nav.stop(); return; }
+        double speed = tacKind == ethan.warmachines.Tactics.SHELL ? 1.45 : tacKind == ethan.warmachines.Tactics.RETREAT ? 1.25 : tacKind == ethan.warmachines.Tactics.COVER ? 1.45 : 1.2;
+        // a new path when the last one is done (a failed path leaves it done: not a new one every tick), or every 10 ticks when
+        // the path goes elsewhere (a moving medic or machine, the next leg); not a new one every 10 ticks on the way to the same
+        // spot (each new path made the man stop and start: quick war run 7's staged cover took 3.2 s to a spot 6.3 away)
+        BlockPos nt = nav.getTargetPos();
+        boolean elsewhere = nt == null || Math.abs(nt.getX() + 0.5 - to.x) > 1.2 || Math.abs(nt.getZ() + 0.5 - to.z) > 1.2;
+        if (nav.isDone() && now - tacPathAt >= 5 || elsewhere && now - tacPathAt >= 10) {
+            tacPathAt = now;
+            ethan.warmachines.Tactics.path(this, to.x, to.y, to.z, speed, now);
+        }
     }
 }

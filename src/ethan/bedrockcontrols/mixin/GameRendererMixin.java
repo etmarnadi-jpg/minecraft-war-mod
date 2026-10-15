@@ -13,6 +13,8 @@ public abstract class GameRendererMixin {
     @Inject(method = "renderItemInHand", at = @At("HEAD"), cancellable = true)
     private void warmachines$noHandInJet(CallbackInfo ci) {
         Minecraft mc = Minecraft.getInstance();
-        if (!ethan.warmachines.client.JetView.classicView && ethan.warmachines.client.JetView.jet(mc) != null) { ethan.warmachines.client.JetView.handHidden++; ci.cancel(); }
+        if (!ethan.warmachines.client.JetView.classicView && ethan.warmachines.client.JetView.jet(mc) != null) { ethan.warmachines.client.JetView.handHidden++; ci.cancel(); return; }
+        // phase 11D: no hand in a vehicle seat where the hands are on the controls or a mounted gun
+        if (ethan.warmachines.client.RiderView.hideHand(mc)) { ethan.warmachines.client.RiderView.handHidden++; ci.cancel(); }
     }
 }

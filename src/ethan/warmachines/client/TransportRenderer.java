@@ -34,6 +34,9 @@ public class TransportRenderer extends EntityRenderer<Transport, TransportRender
         public boolean truck, gun, olive, hurt, firing;
         public float yaw, wheel, gunYaw, gunPitch, spin, spinSpeed;
         public int flicker;
+        public boolean hidden;
+        /** Phase 11D: drawn for its own rider in first person (the cut-away parts). */
+        public boolean cut, gunner;
     }
 
     public TransportRenderer(EntityRendererProvider.Context ctx) {
@@ -61,6 +64,9 @@ public class TransportRenderer extends EntityRenderer<Transport, TransportRender
         s.truck = e instanceof TroopTruck;
         s.gun = false;
         s.olive = s.truck;
+        s.hidden = RiderView.hiddenForTest(e);
+        s.cut = RiderView.cutFor(e);
+        s.gunner = s.cut && RiderView.isGunner(e);
         if (e instanceof Humvee h) {
             s.olive = h.paint() == Humvee.OLIVE;
             s.gun = h.gun;
@@ -77,6 +83,7 @@ public class TransportRenderer extends EntityRenderer<Transport, TransportRender
 
     @Override
     public void submit(State s, PoseStack pose, SubmitNodeCollector out, CameraRenderState camera) {
+        if (s.hidden) return;
         long t0 = System.nanoTime();
         final int light = s.lightCoords, overlay = OverlayTexture.pack(0, s.hurt);
         final RenderType kit = s.olive ? OLIVE : TAN;
@@ -85,14 +92,15 @@ public class TransportRenderer extends EntityRenderer<Transport, TransportRender
         final float k = (float) ethan.warmachines.entity.Transport.SCALE;   // spec 07B: drawn 1.2 bigger, roomier inside
         pose.scale(k, k, k);
         if (s.truck) {
-            out.submitCustomGeometry(pose, kit, (p, vc) -> JetRenderer.draw(MotorMesh.TRUCK, p, vc, light, overlay));
+            out.submitCustomGeometry(pose, kit, (p, vc) -> JetRenderer.draw(s.cut ? RiderView.truck(MotorMesh.TRUCK) : MotorMesh.TRUCK, p, vc, light, overlay));
             wheels(pose, out, kit, MotorMesh.TRUCK_WHEEL, MotorMesh.T_WHEEL_X, MotorMesh.T_WHEEL_R, MotorMesh.T_FRONT, MotorMesh.T_REAR, s.wheel, light, overlay);
         } else {
-            out.submitCustomGeometry(pose, kit, (p, vc) -> JetRenderer.draw(MotorMesh.HUMVEE_BODY, p, vc, light, overlay));
-            JetMesh.Part top = s.gun ? MotorMesh.HUMVEE_HARDTOP : MotorMesh.HUMVEE_TROOP;
+            out.submitCustomGeometry(pose, kit, (p, vc) -> JetRenderer.draw(s.cut ? RiderView.humvee(MotorMesh.HUMVEE_BODY) : MotorMesh.HUMVEE_BODY, p, vc, light, overlay));
+            JetMesh.Part top0 = s.gun ? MotorMesh.HUMVEE_HARDTOP : MotorMesh.HUMVEE_TROOP;
+            JetMesh.Part top = s.cut ? RiderView.humvee(top0) : top0;
             out.submitCustomGeometry(pose, kit, (p, vc) -> JetRenderer.draw(top, p, vc, light, overlay));
             wheels(pose, out, kit, MotorMesh.HUMVEE_WHEEL, MotorMesh.H_WHEEL_X, MotorMesh.H_WHEEL_R, MotorMesh.H_FRONT, MotorMesh.H_REAR, s.wheel, light, overlay);
-            if (s.gun) turret(s, pose, out, kit, light, overlay);
+            if (s.gun && (!s.cut || s.gunner)) turret(s, pose, out, kit, light, overlay);   // phase 11D: the other riders look out under no turret
         }
         pose.popPose();
         drawn++;
@@ -120,7 +128,7 @@ public class TransportRenderer extends EntityRenderer<Transport, TransportRender
         final float u = 1f / (float) ethan.warmachines.entity.Transport.SCALE;   // the turret and gun keep their phase 8 size on the bigger body
         pose.scale(u, u, u);
         pose.rotateDegrees(Axis.YP, -s.gunYaw);   // + gunYaw turns the gun toward +x (the right)
-        out.submitCustomGeometry(pose, kit, (p, vc) -> JetRenderer.draw(MotorMesh.HUMVEE_TURRET, p, vc, light, overlay));
+        out.submitCustomGeometry(pose, kit, (p, vc) -> JetRenderer.draw(s.cut ? RiderView.turret(MotorMesh.HUMVEE_TURRET) : MotorMesh.HUMVEE_TURRET, p, vc, light, overlay));
         pose.translate(0f, MotorMesh.PIVOT_UP, -MotorMesh.PIVOT_FWD);
         pose.rotateDegrees(Axis.XP, -s.gunPitch);  // xRot negative = up; XP + raises the muzzle (-z)
         pose.translate(0f, -GunMesh.MG_AXIS_Y * MotorMesh.MG_SCALE, 0f);

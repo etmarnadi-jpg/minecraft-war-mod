@@ -48,6 +48,9 @@ public class HeliRenderer extends EntityRenderer<Helicopter, HeliRenderer.State>
         public final double[][] pivot = new double[10][];
         /** Phase 11C: the fast-ropes: how far out (0..1), and per side the top (from the drawn origin, world axes) and full length. */
         public float ropes;
+        public boolean hidden;
+        /** Phase 11D: drawn for its own rider in first person (no glass, roof or frames over him). */
+        public boolean cut;
         public final float[][] ropeTop = new float[2][3];
         public final float[] ropeLen = new float[2];
     }
@@ -81,6 +84,8 @@ public class HeliRenderer extends EntityRenderer<Helicopter, HeliRenderer.State>
         s.tailAngle = Mth.lerp(partial, e.tailAngleO, e.tailAngle);
         s.rotor = e.rotorShown();
         s.captain = e.isCaptain();
+        s.hidden = RiderView.hiddenForTest(e);
+        s.cut = RiderView.cutFor(e);
         s.overlay = OverlayTexture.pack(0f, e.hurtTime > 0 && e.deathTime == 0);
         s.far = s.distanceToCameraSq > DISC_ONLY * DISC_ONLY;
         s.ropes = Mth.lerp(partial, e.ropeShownO, e.ropeShown);
@@ -109,6 +114,7 @@ public class HeliRenderer extends EntityRenderer<Helicopter, HeliRenderer.State>
 
     @Override
     public void submit(State s, PoseStack pose, SubmitNodeCollector out, CameraRenderState camera) {
+        if (s.hidden) return;
         long t0 = System.nanoTime();
         final int light = s.lightCoords, overlay = s.overlay;
         RenderType body = s.captain ? solidC : solid, disc = s.captain ? blurC : blur;
@@ -120,18 +126,19 @@ public class HeliRenderer extends EntityRenderer<Helicopter, HeliRenderer.State>
         pose.rotateDegrees(Axis.ZP, -s.roll);
         pose.translate(0f, -pv, 0f);
 
-        final JetMesh.Part hull = s.captain ? HeliMesh.BODY_CAPTAIN : HeliMesh.BODY, inside = s.captain ? HeliMesh.INSIDE_CAPTAIN : HeliMesh.INSIDE;
+        final JetMesh.Part hull0 = s.captain ? HeliMesh.BODY_CAPTAIN : HeliMesh.BODY, inside0 = s.captain ? HeliMesh.INSIDE_CAPTAIN : HeliMesh.INSIDE;
+        final JetMesh.Part hull = s.cut ? RiderView.heli(hull0) : hull0, inside = s.cut ? RiderView.heli(inside0) : inside0;
         out.submitCustomGeometry(pose, body, (p, vc) -> JetRenderer.draw(hull, p, vc, light, overlay));
         out.submitCustomGeometry(pose, body, (p, vc) -> JetRenderer.draw(inside, p, vc, light, overlay));
-        out.submitCustomGeometry(pose, glass, (p, vc) -> SoldierGunLayer.drawTinted(HeliMesh.GLASS_PART, p, vc, light, overlay, 0x8CFFFFFF));
+        if (!s.cut) out.submitCustomGeometry(pose, glass, (p, vc) -> SoldierGunLayer.drawTinted(HeliMesh.GLASS_PART, p, vc, light, overlay, 0x8CFFFFFF));
         if (s.ropes > 0) out.submitCustomGeometry(pose, ROPE, (p, vc) -> JetRenderer.draw(RopeMesh.ARMS, p, vc, light, overlay));
 
         // the main rotor: the blades turning (not beyond 64 blocks at speed), and the blur disc as it speeds up
         boolean spinning = s.rotor > 0.3f;
-        int discA = (int) (Mth.clamp((s.rotor - 0.35f) / 0.65f, 0f, 1f) * (s.far ? 120 : 70));
+        int discA = (int) (Mth.clamp((s.rotor - 0.35f) / 0.65f, 0f, 1f) * (s.far ? 120 : s.cut ? 8 : 70));   // phase 11D: its own rider sees only a faint shimmer overhead, never a grey lid
         pose.pushPose();
         pose.translate(0f, HeliMesh.ROTOR_Y, HeliMesh.MAST_Z);
-        if (!(s.far && spinning)) {
+        if (!((s.far || s.cut) && spinning)) {   // phase 11D: its own rider sees the blur, not the blades, once they spin
             pose.pushPose();
             pose.rotate(Axis.YP, -s.rotorAngle);
             out.submitCustomGeometry(pose, body, (p, vc) -> JetRenderer.draw(HeliMesh.ROTOR, p, vc, light, overlay));

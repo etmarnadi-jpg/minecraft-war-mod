@@ -1,0 +1,32 @@
+# PHASE 11D: tactics and strategy (Ethan, 14 Oct 2026: "there should be a lot of strategy in this game ... incorporate this")
+
+READ FIRST (in order):
+1. war/SPEC-00-MASTER.md (rules, FAIRNESS, test gate, QUALITY BAR, R33 performance budgets)
+2. war/STRATEGY-LIST.md (the list Ethan approved; "new" items are this phase's job, "already" items must keep working)
+3. war/PHASE-11C-REPORT.md and war/PROGRESS.md "Phase 11C" and "Phase 11B" (what the war manager, KeepDefence, rope drops and the reinforcement wave do now)
+4. war/SPEC-11-warmanager.md (AI, FAIRNESS TEST), war/SPEC-09-warfeel.md (flag, radio orders, smoke), war/SPEC-05-soldiers.md, war/SPEC-06-cityside.md
+5. src/ethan/warmachines/WarManager.java, KeepDefence.java, VillageDefender.java, entity/Soldier.java and the other AI classes, Flag.java
+6. PICK-UP.md, war/NEXT-SESSION.md (standing rules), ~/TRUTH.md
+
+
+## STEP 0 (do this FIRST, before any tactic): VISIBILITY in every vehicle (Ethan, 14 Oct night: "it should be best visibility, and when in the copter and one of the cars and some of the cars there is no visibility")
+In the helicopter and in some cars (and possibly Humvees, trucks, tanks) the player sees nothing useful from the seat. Find out why for each vehicle and every seat (the model's own hull, roof, pillars, rotor or the camera sitting inside a mesh blocks the view) and fix it so the view is the best possible: a clear, wide view forward and to both sides from every seat (driver and passengers), the camera at eye height just in front of the windscreen/in the open side, vehicle parts that would block the view not drawn for the rider in first person (never removed for others), a wide field of view, and the hand/HUD out of the way. No loss of the vehicle's look from outside. Proof: a screenshot from the first-person view of EVERY seat of the helicopter (pilot, door gunner seats), every car type (car, jeep, gun Humvee, troop Humvee, truck), the tank, the big tank (driver and the walk-in cabin) and the jet: LOOK at each picture, describe what is visible in it, and redo any that are blocked; add a test T-V1 that checks, for each vehicle seat, that the share of the screen blocked by the vehicle's own parts is small (use the T-JV1 measurement idea: with/without frames) and that the result is logged. List the before and after for each vehicle in PHASE-11D-REPORT.md in plain words.
+
+## The job
+Make the fighting smart. Every item marked "new" in STRATEGY-LIST.md is built, for BOTH sides where it makes sense (soldiers and city defenders), cheaply (scans every 10-20 ticks, staggered, cached, under the SPEC-12 budgets: a tactics system under 1 ms average per tick, all war systems under 12 ms with 150 units) and WITHOUT changing the units' look, counts or quality:
+1. COVER: infantry and archers pick a covered spot (a block between them and the target, found with a cheap line-of-sight test, cached 5 ticks) and lean out to fire; infantry walk behind a friendly tank/truck/Humvee heading the same way and shelter behind it when fired on; everyone runs to cover (a building, wall, trench or the lee of a vehicle) when a shell or bomb is about to land (artillery warning of 2 s).
+2. HIGH GROUND: advancing units pick the nearest high ground (within 40 blocks, 4+ blocks up, with line of sight to the objective) as their firing position; archers and snipers prefer towers and the wall-walk.
+3. MOVEMENT: bounding advance (two groups: one fires while the other moves 15-20 blocks, then swap); flanking (a group of 6-10 takes a side route to the weak wall or the gate's rear when the front is stuck for 60 s); pincer (two attack routes at once on launch for the ground wave); retreat and regroup (a unit below 30% HP or a squad below 40% falls back to the medic/aid point and returns when healed).
+4. FIRE SUPPORT: suppressing fire (machine gunners and helicopter door gunners fire at enemy positions/windows to make defenders duck: defenders hit by near misses take cover for 2 s and fire less).
+5. ARMOUR: infantry stay with tanks through the breach (follow within 8 blocks, enter the gap after the tank).
+6. DEFENCE: sortie (when the army has fewer than 40% of its start units near the gate, a group of 8-12 defenders and 2 golems rushes out and returns after 20 s); plug a breach (defenders and golems stand in a fresh hole in the wall/gate); the defenders retake the flag when it is being captured (nearest 6 rush to it).
+7. INFORMATION: scouting (a jet flyover, a sniper or a flare reveals enemies on the radar and the map wall for 30 s).
+8. MORALE (small): units within 12 blocks of an officer or the Captain fire 10% faster and ignore the retreat rule once.
+Each tactic has a log line `[war] tactic: <name> <who> <why>` and a counter in the minute line, so tests and Ethan can see them.
+
+## Fairness again (the tactics change who wins)
+After the tactics work, re-run the AI-only fair wars on the FINAL code: 3 seeds, military wins 1 or 2 of 3, no side wins in under 6 minutes, no side loses over 90% in the first 3 minutes, the story arc (army ahead first, behind at 3-5 min, reinforcements, close end) still visible in the per-minute counts. At most 9 war runs. Tune the levers (counts of flankers, sortie size, wave size) and record every change and reason in PROGRESS.md "Phase 11D".
+
+## Checks (do not weaken any old check)
+T-S1 each tactic fires at least once in a scripted war (log lines) and is seen in a picture where it can be (units behind a tank, a squad on a rooftop/tower, a flanking group on the side route, a sortie, ropes plus cover): LOOK at the pictures and describe them. T-S2 cover: a unit under fire with cover in range ends behind cover within 3 s (scripted test). T-S3 retreat: a hurt unit walks to the medic and returns healed. T-S4 sortie and plug: staged test. T-S5 cost: every tactics system under 1 ms average, 4 ms worst (PerfStats lines). T-S6 no unit stuck inside blocks or oscillating (stuck counter as T-F3b). T-S7 all earlier tests pass (the full run, 290-ish checks, no new failure). T-S8 fair wars as above. 
+Install as in phase 11C (backup, stage/install, cmp), one commit "War phase 11D: tactics", war/PHASE-11D-REPORT.md (result, what Ethan should do, what is not working: plain words), PROGRESS.md, MAP.md, PICK-UP.md. 500-step limit; if you run out write war/HANDOFF-11D.md. NEVER end your turn to wait on a background job: wait with a bounded loop in one Bash call. Never touch ~/builds/minecraft-play; test gate and mac-heavy as in every phase.

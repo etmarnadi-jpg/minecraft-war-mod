@@ -38,6 +38,9 @@ public class BigTankRenderer extends EntityRenderer<BigTank, BigTankRenderer.Sta
     public static class State extends EntityRenderState {
         public float yaw, tilt, turret, elev, recoil, treadL, treadR, ramp, leverL, leverR, wheelSpin;
         public int overlay = OverlayTexture.NO_OVERLAY;
+        public boolean hidden;
+        /** Phase 11D: drawn for a rider or a player walking inside, in first person (no hall frame). */
+        public boolean cut;
         public final boolean[] gun = new boolean[BigTank.SEAT_COUNT], firing = new boolean[BigTank.SEAT_COUNT];
         public final float[] gunYaw = new float[BigTank.SEAT_COUNT], gunPitch = new float[BigTank.SEAT_COUNT];
     }
@@ -63,6 +66,8 @@ public class BigTankRenderer extends EntityRenderer<BigTank, BigTankRenderer.Sta
     @Override
     public void extractRenderState(BigTank e, State s, float partial) {
         super.extractRenderState(e, s, partial);
+        s.hidden = RiderView.hiddenForTest(e);
+        s.cut = RiderView.cutFor(e);
         s.yaw = Mth.rotLerp(partial, e.yRotO, e.getYRot());
         s.tilt = Mth.lerp(partial, e.tiltO, e.tilt);
         s.turret = Mth.lerp(partial, e.turretRelO, e.turretRel);
@@ -94,6 +99,7 @@ public class BigTankRenderer extends EntityRenderer<BigTank, BigTankRenderer.Sta
 
     @Override
     public void submit(State s, PoseStack pose, SubmitNodeCollector out, CameraRenderState camera) {
+        if (s.hidden) return;
         long t0 = System.nanoTime();
         final int light = s.lightCoords, overlay = s.overlay;
         pose.pushPose();
@@ -104,7 +110,7 @@ public class BigTankRenderer extends EntityRenderer<BigTank, BigTankRenderer.Sta
             pose.rotateDegrees(Axis.XP, s.tilt);
             pose.translate(0f, 0f, -BigTank.PIVOT_Z);
         }
-        out.submitCustomGeometry(pose, solid, (p, vc) -> JetRenderer.draw(BigTankMesh.HULL, p, vc, light, overlay));
+        out.submitCustomGeometry(pose, solid, (p, vc) -> JetRenderer.draw(s.cut ? RiderView.bigTank(BigTankMesh.HULL) : BigTankMesh.HULL, p, vc, light, overlay));
         out.submitCustomGeometry(pose, solid, (p, vc) -> JetRenderer.draw(BigTankMesh.LIT, p, vc, FULL_BRIGHT, overlay));
         final JetMesh.Part tl = BigTankMesh.TREAD_L[phase(s.treadL, BigTankMesh.LINK_PITCH)];
         final JetMesh.Part tr = BigTankMesh.TREAD_R[phase(s.treadR, BigTankMesh.LINK_PITCH)];

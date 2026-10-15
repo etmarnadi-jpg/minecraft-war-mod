@@ -262,7 +262,7 @@ public final class WarFeelTests {
             var d = RadarHud.dots;
             StringBuilder sample = new StringBuilder();
             if (d != null) for (int i = 0; i + 2 < Math.min(d.dots().length, 18); i += 3)
-                sample.append(Radar.CLASS_NAMES[d.dots()[i]]).append(" at ").append(f1(d.dots()[i + 1] * Radar.RANGE / 127)).append(',').append(f1(d.dots()[i + 2] * Radar.RANGE / 127)).append("; ");
+                sample.append(Radar.CLASS_NAMES[d.dots()[i] & 0x0f]).append(" at ").append(f1(d.dots()[i + 1] * Radar.RANGE / 127)).append(',').append(f1(d.dots()[i + 2] * Radar.RANGE / 127)).append("; ");
             pass(on && Radar.sent - sent0 >= 3 && gap == 10 && classes && RadarHud.payloadsReceived > 0 && RadarHud.lastDotsDrawn >= 10,
                     "T-W9c: K turned the radar on, a snapshot every " + gap + " ticks (" + (Radar.sent - sent0) + " sent in 35 ticks), dot classes right (" + sb + "), the scope drew "
                             + RadarHud.lastDotsDrawn + " dots at " + RadarHud.lastSize + " px; sample (blocks east, south of him): " + sample);

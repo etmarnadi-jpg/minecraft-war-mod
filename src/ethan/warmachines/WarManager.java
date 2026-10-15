@@ -104,6 +104,12 @@ public final class WarManager {
         long nearAt, musterUntil = -1;
         String why = "";
         final java.util.Set<Integer> skip = new java.util.HashSet<>();
+        // phase 11D tactics: the bounding group's leg (its cycle and where it goes), the flanking route, the last scout report
+        boolean bounding, flankPre, highLogged, stuckLogged;
+        long boundPhase = Long.MIN_VALUE, scoutAt = -100000, highAt, highFrom;
+        Vec3 boundTo;
+        List<Vec3> flank;
+        int flankWp;
 
         Unit(Entity e, Role role) { this.e = e; this.id = e.getUUID(); this.role = role; }
         boolean alive() { return e != null && e.isAlive() && !e.isRemoved(); }
@@ -152,6 +158,9 @@ public final class WarManager {
     public static String lastError = "";
 
     public static boolean running() { return running; }
+    /** Phase 11D: when the war started (game time), and the city's fighters near the city (refreshed every 40 ticks). */
+    static long t0() { return t0; }
+    static List<LivingEntity> cityList() { return CITY; }
     public static List<Unit> units() { return UNITS; }
 
     // ------------------------------------------------------------------ the frames
@@ -184,6 +193,7 @@ public final class WarManager {
 
     // ------------------------------------------------------------------ tick
     public static void tick(MinecraftServer server) {
+        Tactics.flushLog();   // phase 11D: the tactics' log lines of the last tick
         ServerLevel l = server.overworld();
         long now = l.getGameTime();
         boolean war = War.active();
@@ -214,6 +224,7 @@ public final class WarManager {
                 if (tickets != null) cityTickets(l, tickets);
                 if (!roadDone) roadworks(l);
                 KeepDefence.tick(l, now);
+                Tactics.groupTick(l, now, t0, UNITS);
             }
             if (tickets != null) { Vec3 bc = Vec3.atCenterOf(WarBuild.baseCentre); ticket(l, bc.x, bc.z, 9, tickets); }
             for (int i = 0; i < UNITS.size(); i++) {
@@ -278,6 +289,7 @@ public final class WarManager {
         running = true;
         t0 = now;
         KeepDefence.newWar();
+        Tactics.newWar();
         warLevel = l;
         COL_TOP.clear();
         Shooting.keepBlock = WarManager::keepBelow;
@@ -632,6 +644,19 @@ public final class WarManager {
             u.maxStuckTicks = noProg;
             if (noProg > maxStuckTicks) { maxStuckTicks = noProg; maxStuckRole = u.role.name().toLowerCase(Locale.ROOT) + " at " + m.blockPosition().toShortString(); }
             if (u.role == Role.BIG_TANK) bigTankMaxStuck = Math.max(bigTankMaxStuck, noProg);
+        }
+        if (noProg < 40) u.stuckLogged = false;
+        else if (noProg >= 200 && !u.stuckLogged && (u.role == Role.BIG_TANK || u.role == Role.TANK)) {
+            // phase 11D: what is round a stuck tank (in front within 9: soldiers on foot, city fighters, other machines)
+            u.stuckLogged = true;
+            Vec3 f = flat(d).normalize();
+            Map<String, Integer> near = new TreeMap<>();
+            for (Entity e : m.level().getEntities(m, m.getBoundingBox().inflate(9, 3, 9), x -> x.isAlive() && !(x instanceof net.minecraft.world.entity.projectile.Projectile))) {
+                double ahead = (e.getX() - m.getX()) * f.x + (e.getZ() - m.getZ()) * f.z;
+                near.merge((ahead > 0 ? "ahead " : "behind ") + e.getType().toShortString() + (e.getVehicle() != null ? " (riding)" : ""), 1, Integer::sum);
+            }
+            System.out.println("[war] stuck: " + u.role + " at " + m.blockPosition().toShortString() + " for 10 s, going to " + BlockPos.containing(p).toShortString()
+                    + " (" + (int) dist + " away), round it within 9: " + near + ", the block ahead " + m.level().getBlockState(BlockPos.containing(m.position().add(f.scale(m.getBbWidth() / 2 + 1)).add(0, 1, 0))).getBlock().getDescriptionId());
         }
         if (noProg >= 200 && noProg % 200 == 0)
             System.out.println("[war] stuck: " + u.role + " at " + m.blockPosition().toShortString() + " for " + noProg / 20 + " s, going to " + BlockPos.containing(p).toShortString()
@@ -1083,8 +1108,75 @@ public final class WarManager {
                 }
             }
         }
-        if (want != null && u.role == Role.TROOP) unstickWalker(u, s, want, now);
+        if (want != null && u.role == Role.TROOP) {
+            want = tactic(l, u, s, want, now);
+            unstickWalker(u, s, want, now);
+            order(u, s, bound(u, s, want, now));
+            return;
+        }
         order(u, s, want);
+    }
+
+    /**
+     * Phase 11D: the flanking group's route (Tactics.flank chose them), and the high ground for every third man of the
+     * line (riflemen and gunners) before the breach.
+     */
+    private static Vec3 tactic(ServerLevel l, Unit u, Soldier s, Vec3 want, long now) {
+        if (u.flank != null) {
+            if (u.flankPre && breached || s.retreating()) u.flank = null;
+            else {
+                while (u.flankWp < u.flank.size() - 1 && hdist(s.position(), u.flank.get(u.flankWp)) < 5) u.flankWp++;
+                Vec3 f = u.flank.get(u.flankWp);
+                if (!u.flankPre && u.flankWp == u.flank.size() - 1 && hdist(s.position(), f) < 5) u.flank = null;
+                else { u.why = "flank"; return f; }
+            }
+        }
+        // before the breach: from the line; after it: on the way to the gate, 45 s of covering fire from there (then on in);
+        // a spot not reached in 60 s is given up (no path up)
+        boolean pre = !breached && "line".equals(u.why), post = breached && "gateOut".equals(u.why);
+        if ((pre || post) && u.line % 3 == 1 && (s.kind() == Soldier.Kind.RIFLEMAN || s.kind() == Soldier.Kind.GUNNER)
+                && !(pre && u.stageAt > 0 && now - u.stageAt > 3000) && !(u.highAt > 0 && now - u.highAt > (pre ? 3000 : 900))
+                && !(u.highAt == 0 && u.highFrom > 0 && now - u.highFrom > 1200)) {
+            Vec3 h = Tactics.highSpot(l, s.position());
+            if (h != null && hdist(h, lineSpot(u.line)) < 60 && hdist(s.position(), h) < 70) {
+                if (u.highFrom == 0) u.highFrom = now;
+                if (hdist(s.position(), h) < 4 && Math.abs(s.getY() - h.y) < 3) {
+                    if (pre && u.stageAt == 0) u.stageAt = now;
+                    if (u.highAt == 0) u.highAt = now;
+                    if (!u.highLogged) {
+                        u.highLogged = true;
+                        Tactics.log(Tactics.HIGH, s.kind().name().toLowerCase(Locale.ROOT) + " " + Tactics.at(s), String.format(Locale.ROOT,
+                                "takes the high ground %.0f above the line, in sight of the gate%s", h.y - ground(l, lineSpot(u.line).x, lineSpot(u.line).z),
+                                pre ? "" : " (covering fire for the men going in)"), h, now);
+                    }
+                }
+                u.why = "high";
+                return h;
+            }
+        }
+        return want;
+    }
+
+    /** Phase 11D, bounding: on a long walk (over 24) the two groups (the line's halves) take turns: ~18 blocks on, then stand and fire. */
+    private static Vec3 bound(Unit u, Soldier s, Vec3 want, long now) {
+        if (want == null) return null;
+        String w = u.why;
+        boolean walk = "line".equals(w) || "gateOut".equals(w) || "gateIn".equals(w) || "keep".equals(w) || "high".equals(w) || "flank".equals(w);
+        Soldier.Kind k = s.kind();
+        if (!walk || hdist(s.position(), want) < 24 || k == Soldier.Kind.MEDIC || k == Soldier.Kind.ENGINEER || k == Soldier.Kind.PARATROOPER || u.line < 0) { u.boundTo = null; return want; }
+        u.bounding = true;
+        int g = u.line & 1;
+        long ph = Math.floorDiv(now - t0 + g * 100, 200);
+        if (Tactics.boundMoves(g, now, t0)) {
+            if (u.boundPhase != ph || u.boundTo == null) {
+                u.boundPhase = ph;
+                Vec3 d = flat(want.subtract(s.position())).normalize();
+                u.boundTo = new Vec3(s.getX() + d.x * 18, s.getY(), s.getZ() + d.z * 18);
+            }
+            return u.boundTo;
+        }
+        u.boundTo = null;
+        return s.position();
     }
 
     private static void order(Unit u, Soldier s, Vec3 want) {
@@ -1616,6 +1708,7 @@ public final class WarManager {
     private static Unit reinfAdd(Entity e, Role r) {
         e.addTag(REINF_TAG);
         Unit u = add(e, r);
+        if (r == Role.TROOP) u.line = lineNext++;   // phase 11D: a place in the squads and the bounding groups
         reinfSpawned++;
         return u;
     }
@@ -1626,6 +1719,8 @@ public final class WarManager {
         u.route.addAll(road());
         u.wp = 0;
         u.stage = 0;
+        // phase 11D, the pincer: the wave's machines come round the road's end by two routes, left and right in turn
+        if (u.role == Role.TANK || u.role == Role.GUN_HUMVEE || u.role == Role.TRANSPORT) Tactics.pincer(u, u.e.level().getGameTime());
     }
 
     /** After the war the wave goes back where it came from: each of its units is taken off once no player is within 64. */
@@ -1738,6 +1833,7 @@ public final class WarManager {
             double d = e.position().distanceTo(p);
             if (d > range) continue;
             double s = -d + (heavy ? (e instanceof SiegeEngine ? 200 : e instanceof net.minecraft.world.entity.animal.golem.IronGolem ? 120 : 0) : 0);
+            if (warLevel != null && Tactics.revealed(e, warLevel.getGameTime())) s += 15;   // phase 11D: spotted by a jet, sniper or flare
             if (s > bs) { bs = s; best = e; }
         }
         return best;
@@ -1864,6 +1960,7 @@ public final class WarManager {
         s += " | reinforcements " + (reinfAt < 0 ? "not called" : "called at " + (reinfAt - t0) / 1200 + ":" + String.format(Locale.ROOT, "%02d", (reinfAt - t0) / 20 % 60)
                 + ", " + reinfSpawned + " out, " + reinfArrived + " at the city, their kills " + reinfKills);
         s += " | kills " + KILLS;
+        s += " | " + Tactics.counts();
         minutes.add(s);
         lastLine = s;
         System.out.println(s);

@@ -34,6 +34,9 @@ public final class KeepDefence {
     private KeepDefence() {}
 
     public static final int GARRISON = 4, RALLY_MAX = 6, EVERY = 40, CALM = 600;
+    /** Phase 11D, RETAKE: while the flag is being taken, this many more of the nearest defenders run to it. */
+    public static final int RETAKE = 6;
+    private static boolean taking;
     public static final double RALLY = 96, THREAT = 45;
 
     /** Spots round the flag's column in the city's frame (x across the hall, z along it): the carpet aisle, then the free
@@ -73,7 +76,9 @@ public final class KeepDefence {
             threatAt = now;
         }
         boolean alert = threatAt >= 0 && now - threatAt <= CALM;
-        int want = alert ? RALLY_MAX : GARRISON;
+        boolean take = Flag.progress > 0 || Flag.lastMil > 0;   // phase 11D: the army at the flag (or in the hall under it), contested or not
+        int want = alert ? RALLY_MAX + (take ? RETAKE : 0) : GARRISON;
+        int before = GUARDS.size();
         if (GUARDS.size() > want) {
             // calm again: the farthest extra guards go back to the fight
             List<VillageDefender> g = new ArrayList<>(GUARDS.keySet());
@@ -99,6 +104,9 @@ public final class KeepDefence {
             }
         }
         guardsNow = GUARDS.size();
+        if (take && !taking) Tactics.log(Tactics.RETAKE, (guardsNow - before) + " more defenders (" + guardsNow + " in the hall)",
+                "run to retake the flag: the army is taking it (" + Flag.progress * 100 / Flag.FULL + "%, ours " + Flag.lastMil + " at it)", hall, now);
+        taking = take;
         maxGuards = Math.max(maxGuards, guardsNow);
         PerfStats.SERVER.add("keep", t0);
     }
@@ -124,6 +132,7 @@ public final class KeepDefence {
         GUARDS.clear();
         threatAt = -1;
         guardsNow = 0;
+        taking = false;
     }
 
     /** The start of a war: the counts for this war. */

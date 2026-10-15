@@ -292,6 +292,7 @@ public class VillageDefender extends PathfinderMob implements Side.Sided {
     private void think(ServerLevel level) {
         long now = level.getGameTime();
         if (post == null) post = blockPosition();
+        if (tactics(level, now)) return;
         if (archer()) { archerThink(level, now); return; }
         LivingEntity cur = getTarget();
         boolean war = War.active();
@@ -409,7 +410,9 @@ public class VillageDefender extends PathfinderMob implements Side.Sided {
         Vec3 d = shootAt.position().subtract(position());
         float yaw = (float) (Mth.atan2(d.z, d.x) * Mth.RAD_TO_DEG) - 90f;
         setYRot(yaw); setYBodyRot(yaw); setYHeadRot(yaw);
-        if (now >= nextArrow) { loose(level, shootAt); nextArrow = now + ARROW_EVERY; }
+        // phase 11D: no arrows while machine-gun rounds land round it (suppressed); near a knight 10% faster
+        if (now >= nextArrow && now >= suppressedUntil) { loose(level, shootAt); nextArrow = now + (moraleNear ? ARROW_EVERY_KNIGHT : ARROW_EVERY); if (moraleNear) moraleArrows++; }
+        else if (now >= nextArrow && now < suppressedUntil) suppressedArrows++;
     }
 
     private LivingEntity archerSearch(ServerLevel level, long now) {
@@ -507,5 +510,212 @@ public class VillageDefender extends PathfinderMob implements Side.Sided {
 
     private boolean hitBy(LivingEntity e, long now) {
         return getLastHurtByMob() == e && tickCount - getLastHurtByMobTimestamp() < 200;
+    }
+
+    // ------------------------------------------------------------------ war phase 11D: tactics (Tactics has the plan)
+    public static final int ARROW_EVERY_KNIGHT = 18;
+    /** Until when machine-gun rounds keep it down (no arrows; a swordsman not in a fight takes cover), out on a sortie, in the breach. */
+    public long suppressedUntil = -1, sortieUntil = -1, plugUntil = -1;
+    private Vec3 sortieAt, plugSpot, tacSpot, coverFrom;
+    private long tacUntil = -1, tacFrom, tacEnd = -1000;
+    private int tacKind = -1;
+    private Entity tacThing;
+    private BlockPos high;
+    private boolean moraleNear;
+    /** Self-test: arrows held back by suppression, arrows loosed faster near a knight, defenders healed by a cleric after falling back. */
+    public static int suppressedArrows, moraleArrows, retreatsHealed, suppressCovers;
+    public int tacticKind() { return tacKind; }
+    public BlockPos highSpot() { return high; }
+    public Vec3 plugSpot() { return plugSpot; }
+
+    /** The archers' high ground: up to this wall-walk spot (when nothing to shoot), then it is its post. */
+    public void setHigh(BlockPos p) { high = p; }
+
+    /** Out on a sortie until `until`: for the army near `at`. */
+    public void sortie(Vec3 at, long until) {
+        sortieAt = at; sortieUntil = until; tacKind = -1; sortieOut = false;
+        setTarget(null);   // (the path: in its own tick, staggered: 12 long paths at once cost 20 ms)
+    }
+    private boolean sortieOut;
+    private Vec3 sortieBack;
+    private long tacPathAt = -100;
+
+    /** Stand in the breach at `spot` until `until`, fighting whoever comes within 10 of it. */
+    public void plug(Vec3 spot, long until) {
+        plugSpot = spot; plugUntil = until; tacKind = -1;
+        setTarget(null);   // (the path: in its own tick, staggered)
+    }
+
+    /** Machine-gun rounds land round it (Tactics.suppress): no arrows for 2 s; a swordsman not at grips with anyone ducks into cover. */
+    public void suppress(Entity gunner, long now) {
+        boolean fresh = suppressedUntil < now;
+        suppressedUntil = now + 40;
+        if (!fresh || tacKind >= 0 || sortieUntil >= 0 || plugUntil >= 0 || keepGuard() || !(level() instanceof ServerLevel l)) return;
+        LivingEntity t = getTarget();
+        if (t != null && distanceToSqr(t) < 36) return;
+        Vec3 c = ethan.warmachines.Tactics.coverSpot(l, this, gunner.getEyePosition(), 4.5, 0, null);
+        if (c == null) return;
+        coverFrom = position();
+        start(ethan.warmachines.Tactics.SUPPRESS, c, now + 40, now, null);
+        suppressCovers++;
+        if (!archer()) setTarget(null);
+    }
+
+    /** A shell, boulder or bomb lands near `at` in about 2 s (Tactics.incoming): run out of the blast. */
+    public void incoming(Vec3 at, double radius, long now) {
+        if (tacKind == ethan.warmachines.Tactics.SHELL || !(level() instanceof ServerLevel l)) return;
+        Vec3 away = new Vec3(getX() - at.x, 0, getZ() - at.z);
+        double d = away.horizontalDistance();
+        away = d < 0.3 ? Vec3.directionFromRotation(0, getYRot()) : away.scale(1 / d);
+        double need = Math.max(3, radius + 2.5 - d);
+        for (int a : new int[]{0, 40, -40, 80, -80}) {
+            Vec3 to = position().add(ethan.warmachines.Tactics.turn(away, a).scale(need));
+            BlockPos b = ethan.warmachines.Tactics.stand(l, to.x, to.z, getBlockY());
+            if (b == null) continue;
+            if (coverFrom == null && archer()) coverFrom = position();
+            start(ethan.warmachines.Tactics.SHELL, Vec3.atBottomCenterOf(b), now + 50, now, null);
+            return;
+        }
+    }
+
+    private void start(int k, Vec3 spot, long until, long now, Entity thing) {
+        tacKind = k; tacSpot = spot; tacUntil = until; tacFrom = now; tacThing = thing;
+        getNavigation().stop();   // the path in its own next tick (a shell warning starts many at once)
+    }
+
+    private void end(long now) {
+        int k = tacKind;
+        tacKind = -1; tacSpot = null; tacThing = null; tacEnd = now;
+        getNavigation().stop();
+        // an archer goes back to where it stood (it shot from there: the lean out of cover)
+        if (archer() && coverFrom != null && (k == ethan.warmachines.Tactics.COVER || k == ethan.warmachines.Tactics.SUPPRESS || k == ethan.warmachines.Tactics.SHELL))
+            ethan.warmachines.Tactics.path(this, coverFrom.x, coverFrom.y, coverFrom.z, 1.0, now);
+        coverFrom = null;
+    }
+
+    private String rankName() { return rank().name().toLowerCase(java.util.Locale.ROOT); }
+
+    /** The tactics (every tick in a war); true when one of them moves it this tick (the rest of think is skipped). */
+    private boolean tactics(ServerLevel level, long now) {
+        if (!War.active() && !ethan.warmachines.Tactics.testOn) {
+            if (tacKind >= 0 || sortieUntil >= 0 || plugUntil >= 0 || high != null) { tacKind = -1; sortieUntil = -1; plugUntil = -1; high = null; sortieBack = null; sortieOut = false; coverFrom = null; }
+            return false;
+        }
+        long t0 = System.nanoTime();
+        ethan.warmachines.Tactics.ctx = "a city fighter's tactics";
+        try {
+            var nav = getNavigation();
+            if (tacKind >= 0) {
+                boolean healed = tacKind == ethan.warmachines.Tactics.RETREAT && getHealth() >= getMaxHealth() * 0.8f;
+                if (now >= tacUntil || healed) {
+                    if (healed) {
+                        retreatsHealed++;
+                        if (retreatsHealed <= ethan.warmachines.Tactics.LOG_MAX)
+                            ethan.warmachines.Tactics.out("[war] tactic: retreat " + rankName() + " " + ethan.warmachines.Tactics.at(this) + " back to the fight, healed by a cleric to "
+                                    + Math.round(getHealth()) + "/" + Math.round(getMaxHealth()) + " in " + (now - tacFrom) / 20 + " s");
+                    }
+                    end(now);
+                    return false;
+                }
+                if (tacKind == ethan.warmachines.Tactics.RETREAT && (now + getId()) % 20 == 0) {
+                    if (tacThing == null || !tacThing.isAlive()) { end(now); return false; }
+                    tacSpot = tacThing.position();
+                }
+                if (tacSpot != null && distanceToSqr(tacSpot.x, getY(), tacSpot.z) > (tacKind == ethan.warmachines.Tactics.RETREAT ? 9 : 0.5)) {
+                    if (nav.isDone() && now - tacPathAt >= 5 || (now + getId()) % 10 == 0) { tacPathAt = now; ethan.warmachines.Tactics.path(this, tacSpot.x, tacSpot.y, tacSpot.z, tacKind == ethan.warmachines.Tactics.SHELL ? 1.4 : 1.2, now); }
+                } else nav.stop();
+                if (getTarget() != null && tacKind != ethan.warmachines.Tactics.SHELL && distanceToSqr(getTarget()) < 9) return false;   // at grips: it fights
+                return true;
+            }
+            if (plugUntil >= 0) {
+                if (now > plugUntil) { plugUntil = -1; plugSpot = null; return false; }
+                if ((now + getId()) % 10 == 0) {
+                    LivingEntity m = Golems.nearestMilitary(level, this, 14);
+                    if (m != null && m.distanceToSqr(plugSpot) > 100) m = null;
+                    if (m != null) { if (getTarget() != m) setTarget(m); }
+                    else {
+                        if (getTarget() != null) setTarget(null);
+                        if (distanceToSqr(plugSpot) > 2) ethan.warmachines.Tactics.path(this, plugSpot.x, plugSpot.y, plugSpot.z, 1.2, now);
+                    }
+                }
+                return true;
+            }
+            if (sortieUntil >= 0) {
+                if (now > sortieUntil) {
+                    // the way back in: to its muster spot inside the gate (only someone at arm's length stops it), 30 s at most
+                    if (sortieBack == null) {
+                        setTarget(null);
+                        BlockPos c = War.cityCentre(), g = War.cityGate();
+                        sortieBack = c != null && g != null ? Vec3.atBottomCenterOf(muster(c, g, getId())) : position();
+                    }
+                    if (ethan.warmachines.Tactics.cityLocal(position())[1] < 98 || distanceToSqr(sortieBack) < 16 || now > sortieUntil + 600) {
+                        sortieUntil = -1; sortieBack = null; sortieOut = false;
+                        return false;
+                    }
+                    if ((now + getId()) % 10 == 0) {
+                        LivingEntity m = Golems.nearestMilitary(level, this, 3);
+                        if (m != null) { if (getTarget() != m) setTarget(m); }
+                        else { if (getTarget() != null) setTarget(null); ethan.warmachines.Tactics.path(this, sortieBack.x, sortieBack.y, sortieBack.z, 1.2, now); }
+                    }
+                    return true;
+                }
+                if ((now + getId()) % 10 == 0) {
+                    // out through the gate first (only someone at arm's length stops it), then at the army near the gate
+                    if (!sortieOut && ethan.warmachines.Tactics.cityLocal(position())[1] > 108) { sortieOut = true; sortieUntil = now + ethan.warmachines.Tactics.SORTIE_TICKS; }
+                    LivingEntity m = Golems.nearestMilitary(level, this, sortieOut ? 24 : 3);
+                    if (m != null) { if (getTarget() != m) setTarget(m); }
+                    else {
+                        if (getTarget() != null) setTarget(null);
+                        Vec3 to = sortieOut ? sortieAt : ethan.warmachines.Tactics.gateOut();
+                        if (distanceToSqr(to) > 9) ethan.warmachines.Tactics.path(this, to.x, to.y, to.z, 1.25, now);
+                    }
+                }
+                return true;
+            }
+            if (keepGuard()) return false;
+            // the cleric: a swordsman or knight under 30% falls back to the nearest cleric within 60, back at 80%
+            if (!archer() && (now + getId()) % 20 == 11 && getHealth() < getMaxHealth() * 0.3f && now - tacEnd > 400) {
+                VillageCleric c = ethan.warmachines.Tactics.clericFor(level, this, 60);
+                if (c != null) {
+                    start(ethan.warmachines.Tactics.RETREAT, c.position(), now + 600, now, c);
+                    setTarget(null);
+                    ethan.warmachines.Tactics.log(ethan.warmachines.Tactics.RETREAT, rankName() + " " + ethan.warmachines.Tactics.at(this),
+                            "falls back to a cleric " + ethan.warmachines.Tactics.at(c) + " at " + Math.round(getHealth()) + "/" + Math.round(getMaxHealth()) + " health", position(), now);
+                    return true;
+                }
+            }
+            if (!archer()) return false;
+            // an archer hit in the last 1.5 s: into cover within 5, then back out to where it stood
+            LivingEntity h = getLastHurtByMob();
+            if (h != null && Side.of(h) == Side.Team.MILITARY && tickCount - getLastHurtByMobTimestamp() < 30 && now - tacEnd > 100 && (now + getId()) % 10 == 0) {
+                Vec3 c = ethan.warmachines.Tactics.coverSpot(level, this, h.getEyePosition(), 5, 0, null);
+                if (c != null) {
+                    coverFrom = position();
+                    start(ethan.warmachines.Tactics.COVER, c, now + 60, now, null);
+                    ethan.warmachines.Tactics.log(ethan.warmachines.Tactics.COVER, "archer " + ethan.warmachines.Tactics.at(this),
+                            "ducks behind the wall " + ethan.warmachines.Tactics.at(c) + ", shot at by a " + h.getType().toShortString() + " " + ethan.warmachines.Tactics.at(h), c, now);
+                    return true;
+                }
+            }
+            // a knight within 12: 10% faster
+            if ((now + getId()) % 40 == 3) {
+                boolean k = ethan.warmachines.Tactics.knightNear(level, this);
+                if (k && !moraleNear && ethan.warmachines.Tactics.first(ethan.warmachines.Tactics.MORALE, this))
+                    ethan.warmachines.Tactics.log(ethan.warmachines.Tactics.MORALE, "archer " + ethan.warmachines.Tactics.at(this), "shoots 10% faster: a knight within 12", position(), now);
+                moraleNear = k;
+            }
+            // the high ground: up onto the wall-walk while there is nothing to shoot
+            if (high != null) {
+                double d = distanceToSqr(high.getX() + 0.5, high.getY(), high.getZ() + 0.5);
+                if (d < 2.5) { post = high; high = null; }
+                else if (shootAt == null) {
+                    if (nav.isDone() || (now + getId()) % 20 == 0) nav.moveTo(high.getX() + 0.5, high.getY(), high.getZ() + 0.5, 1.0);
+                    return true;
+                }
+            }
+            return false;
+        } finally {
+            ethan.warmachines.Tactics.cost(ethan.warmachines.Tactics.C_DEFEND, t0, now);
+        }
     }
 }

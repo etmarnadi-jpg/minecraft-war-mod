@@ -50,6 +50,8 @@ public final class WarTests {
     static String f1(double d) { return String.format(Locale.ROOT, "%.1f", d); }
 
     private static int step = 0, t = 0;
+    /** Debug runs only (phase 11D): BCTEST_ONLY=tactics runs just the staged tactics checks (T-S2, T-S3). */
+    static final boolean ONLY_TAC = "tactics".equals(System.getenv("BCTEST_ONLY"));
     private static boolean fair;
     private static long launchedAt = -1;
 
@@ -62,12 +64,13 @@ public final class WarTests {
             if (fair) return fairTick(mc);
             switch (step) {
                 case 0 -> { if (setup(mc)) next(); }
-                case 1 -> { if (triggers(mc)) next(); }
+                case 1 -> { if (ONLY_TAC) { step = 3; t = 0; } else if (triggers(mc)) next(); }
                 case 2 -> { if (settle(mc, 1800)) next(); }
-                case 3 -> { if (bigWar(mc)) next(); }
-                case 4 -> { if (callOff(mc)) next(); }
-                case 5 -> { if (victory(mc)) next(); }
-                case 6 -> { if (finish(mc)) { next(); return true; } }
+                case 3 -> { if (TacticsTests.staged(mc)) { next(); if (ONLY_TAC) return true; } }   // phase 11D: T-S2 cover, T-S3 the medic
+                case 4 -> { if (bigWar(mc)) next(); }
+                case 5 -> { if (callOff(mc)) next(); }
+                case 6 -> { if (victory(mc)) next(); }
+                case 7 -> { if (finish(mc)) { next(); return true; } }
                 default -> { return true; }
             }
         } catch (RuntimeException e) {
@@ -82,7 +85,7 @@ public final class WarTests {
 
     // ------------------------------------------------------------------ the camera
     private static Vec3 lookAt;
-    private static void face(Minecraft mc, Vec3 from, Vec3 to, GameType mode) {
+    static void face(Minecraft mc, Vec3 from, Vec3 to, GameType mode) {
         lookAt = to;
         run(mc, () -> {
             ServerPlayer p = gp(mc);
@@ -98,7 +101,7 @@ public final class WarTests {
         mc.player.lookAt(net.minecraft.commands.arguments.EntityAnchorArgument.Anchor.EYES, lookAt);
     }
     /** The watcher's place: over the road, between the base and the city, 130 up (an invulnerable spectator). */
-    private static void observe(Minecraft mc) {
+    static void observe(Minecraft mc) {
         face(mc, WarBuild.world(false, 0, 130, 230), WarBuild.world(false, 0, 10, 60), GameType.SPECTATOR);
     }
 
@@ -106,10 +109,12 @@ public final class WarTests {
     private record Pic(String name, Vec3 from, Vec3 to, int delay, boolean hud) {}
     private static final ArrayDeque<Pic> PICS = new ArrayDeque<>();
     private static final List<String> taken = new ArrayList<>();
-    private static final Set<String> asked = new HashSet<>();
+    static final Set<String> asked = new HashSet<>();
     private static Pic cur;
     private static int picT;
-    private static void pic(String name, Vec3 from, Vec3 to, int wait, boolean hud) {
+    /** No picture being taken or waiting. */
+    static boolean picIdle() { return cur == null && PICS.isEmpty(); }
+    static void pic(String name, Vec3 from, Vec3 to, int wait, boolean hud) {
         if (!asked.add(name)) return;
         PICS.add(new Pic(name, from, to, wait, hud));
     }
@@ -123,7 +128,8 @@ public final class WarTests {
                     && e.getY() > p.to.y - 9 && e.getY() < p.to.y + 9) n++;
         return n;
     }
-    private static boolean ropeAimed;
+    private static boolean ropeAimed, tacAimed, tacAsked;
+    private static int tacHeld;
     /** A man 2.5 to 8 under a gunship on its rope (the client's view) within r of c: the camera 18 in front of that gunship, level with it, looking at the middle of the ropes. */
     private static Vec3[] ropeView(Minecraft mc, Vec3 c, double r) {
         if (mc.level == null) return null;
@@ -198,8 +204,27 @@ public final class WarTests {
         if (cur.name.startsWith("phase11-paratroopers") && picT == cur.delay + 3) log("dbg picture " + cur.name + ": " + ropeMenInView(mc, cur) + " men half way down a rope near the view (held " + ropeHeld / 20 + " s)");
         // phase 11C: the wave's pictures wait (up to 10 s) while a helicopter is within 12 of the camera (one filled the view in fair run 9)
         if (cur.name.startsWith("phase11c-") && picT == cur.delay - 1 && heliNear(mc, cur.from) && waveHeld++ < 200) picT--;
+        // phase 11D: a tactic's picture moves to a unit doing that tactic right now, on its open side (TacticsTests.liveView);
+        // none doing it: it waits (up to 10 s; the sortie's men getting out of the gate and the wave on its two routes 60 s)
+        if (cur.name.startsWith("phase11d-") && !cur.name.startsWith("phase11d-staged") && !cur.name.startsWith("phase11d-scout") && picT == cur.delay - 1 && !tacAimed) {
+            // the search runs on the server thread: ask, hold the picture until the answer is in, then aim
+            if (!tacAsked) { tacAsked = true; TacticsTests.liveAsk(mc, cur.name); picT--; tacHeld++; return; }
+            if (!TacticsTests.liveDone) { picT--; tacHeld++; return; }
+            tacAsked = false;
+            Vec3[] v = TacticsTests.liveView(mc);
+            int cap = cur.name.startsWith("phase11d-sortie") || cur.name.startsWith("phase11d-pincer") || cur.name.startsWith("phase11d-high-ground") ? 1200 : 200;
+            if (v != null) {
+                tacAimed = true;
+                boolean far = v[0].distanceTo(cur.from) > 24;   // a new place: its chunks and the units in them need 3 s to be drawn
+                cur = new Pic(cur.name, v[0], v[1], cur.delay, cur.hud);
+                face(mc, v[0], v[1], GameType.SPECTATOR);
+                picT = cur.delay - (far ? 60 : 10);
+                log("dbg picture " + cur.name + ": aimed at a unit doing it now, the camera at " + f1(v[0].x) + " " + f1(v[0].y) + " " + f1(v[0].z) + " (waited " + tacHeld / 20 + " s)");
+            } else if (tacHeld++ < cap) picT--;
+            else { tacAimed = true; log("dbg picture " + cur.name + ": nobody doing it now after " + tacHeld / 20 + " s, the first view"); }
+        }
         if (picT == cur.delay && !cur.hud) JetViewTests.hideHud(mc, true);
-        if (picT == cur.delay + 4) { JetViewTests.shot(mc, cur.name + ".png"); taken.add(cur.name); }
+        if (picT == cur.delay + 4) { JetViewTests.shot(mc, cur.name + ".png"); taken.add(cur.name); tacAimed = false; tacHeld = 0; }
         if (picT == cur.delay + 30) {
             JetViewTests.hideHud(mc, false);
             cur = null;
@@ -219,7 +244,7 @@ public final class WarTests {
 
     static final String[] WAR_SYSTEMS = {"warmanager", "soldier", "defender", "golems", "militia", "cannon", "ballista", "catapult", "trebuchet", "cleric",
             "howitzer", "artillery", "transport", "bigtank", "bigtank-inside", "bigtank-hit", "jet", "jet-flight", "heli", "heli-flight", "parachute",
-            "flag", "war-scoreboard", "war-sounds", "radar", "radar-wall", "smoke", "flares", "sandbags"};
+            "flag", "war-scoreboard", "war-sounds", "radar", "radar-wall", "smoke", "flares", "sandbags", "shell-warning"};
     static double warCost(StringBuilder sb) {
         double sum = 0;
         for (String k : WAR_SYSTEMS) {
@@ -346,7 +371,8 @@ public final class WarTests {
             heapBase = heapNow(true);   // before the war: what the heap holds already (the world, the earlier tests)
             log("dbg heap before the war " + String.format(Locale.ROOT, "%.0f", heapBase) + "% of " + Runtime.getRuntime().maxMemory() / 1048576 + " MB after a full GC");
         }
-        if (t == 20) { cmd(mc, "war launch"); launchedAt = now(mc); }
+        if (t == 20) { cmd(mc, "war launch"); launchedAt = now(mc); TacticsTests.newWar(""); }
+        if (t > 20) TacticsTests.warTick(mc, true);
         if (t == 140) { city0 = WarManager.citySeenMax; cityMin = city0; log("dbg the war is on: " + WarManager.lastLine + "; city fighters " + city0); }
         if (t > 140 && t % 20 == 0) {
             if (WarManager.cityFighters >= 0) cityMin = Math.min(cityMin, WarManager.cityFighters);
@@ -429,7 +455,7 @@ public final class WarTests {
         if (t > 140 && t % 20 == 0) reinfPicTick("phase11c-reinforcements");
         // the war goes on to 8 minutes (the paratroopers, the gate), then it is called off
         boolean fin = t >= 20 + 9600 && !picBusy() || !War.active() && t > 200;
-        if (fin) reinfWarCheck("the war", (now(mc) - launchedAt) / 20);
+        if (fin) { reinfWarCheck("the war", (now(mc) - launchedAt) / 20); TacticsTests.warEnd("the big war", true); }
         return fin;
     }
 
@@ -501,7 +527,8 @@ public final class WarTests {
 
     /** The worst "Can't keep up" (ms) and the exceptions in the log since the war started. */
     private static int[] lagAndExceptions(Minecraft mc) {
-        int worst = 0, ex = 0;
+        int worst = 0, ex = 0, minimized = 0;
+        boolean inMin = false;
         try {
             List<String> lines = Files.readAllLines(mc.gameDirectory.toPath().resolve("logs/latest.log"));
             boolean on = false;
@@ -512,8 +539,14 @@ public final class WarTests {
                 if (s.contains("Can't keep up") && k >= 0) {
                     try { worst = Math.max(worst, Integer.parseInt(s.substring(k + 8, s.indexOf("ms", k)).trim())); } catch (RuntimeException ignored) {}
                 }
+                // the game's window being minimized on the Mac (the renderer's "Cannot acquire minimized window", with its stack) is
+                // not the war's: written down, not counted (quick war run 9 of phase 11D: 10 such lines, nothing else)
+                if (s.contains("Cannot acquire minimized window")) { inMin = true; minimized++; continue; }
+                if (inMin && s.contains("\tat ")) continue;
+                inMin = false;
                 if ((s.contains("Exception") || s.contains("\tat ")) && !s.contains("[BCTEST]")) { ex++; if (ex <= 3) log("dbg log exception line: " + s.substring(0, Math.min(200, s.length()))); }
             }
+            if (minimized > 0) log("dbg the game's window was minimized " + minimized + " time(s) in the war (the renderer's exception, not counted)");
         } catch (Exception e) { log("dbg the log could not be read: " + e); }
         return new int[]{worst, ex};
     }
@@ -656,7 +689,7 @@ public final class WarTests {
                 run(mc, () -> { var p = gp(mc); p.setPermanentlyInvulnerable(true); p.getInventory().clearContent(); });
                 observe(mc);
             }
-            if (t == 60) { cmd(mc, "war launch"); launchedAt = now(mc); fStep = 1; t = 0; heapMax = 0; costMax = 0; }
+            if (t == 60) { cmd(mc, "war launch"); launchedAt = now(mc); fStep = 1; t = 0; heapMax = 0; costMax = 0; TacticsTests.newWar("-fair"); }
             return false;
         }
         if (fStep == 1) {
@@ -674,6 +707,7 @@ public final class WarTests {
             }
             if (t == 3600) { attMin3 = WarManager.attackers; cityAt3 = WarManager.cityFighters; }
             if (WAVE_PIC) return waveShot(mc);
+            TacticsTests.warTick(mc, false);
             if (t % 20 == 0) {
                 if (WarManager.breached) pic("phase11-gate-battle-fair", WarBuild.world(false, 34, 16, 152), WarBuild.world(false, 0, 4, 106), 120, false);
                 if (Flag.progress > 0 && War.flag() != null) { Vec3 f = Vec3.atCenterOf(War.flag()); pic("phase11-capture", f.add(12, 8, 12), f, 80, false); }
@@ -697,6 +731,7 @@ public final class WarTests {
                 boolean early = attMin3 >= 0 && att0 > 0 && attMin3 * 10 < att0 || cityAt3 >= 0 && c0 > 0 && cityAt3 * 10 < c0;
                 pass(!early, "T-F6 seed " + WarManager.seed + ": no side lost more than 90% in the first 3 minutes (military " + att0 + " -> " + attMin3 + ", city " + c0 + " -> " + cityAt3 + ")");
                 reinfWarCheck("seed " + WarManager.seed, secs);
+                TacticsTests.warEnd("seed " + WarManager.seed, false);
                 if (milWin) { victoryPic = t; JetViewTests.hideHud(mc, false); }
                 fStep = 2; t = 0;
             }

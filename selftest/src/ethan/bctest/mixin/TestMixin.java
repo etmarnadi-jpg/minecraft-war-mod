@@ -49,7 +49,10 @@ public abstract class TestMixin implements ethan.bctest.Acc {
     private static final boolean ONLY_WARFEEL = "warfeel".equals(System.getenv("BCTEST_ONLY"));
     private static final boolean ONLY_WARBUILD = "warbuild".equals(System.getenv("BCTEST_ONLY")), ONLY_WARBUILD2 = "warbuild2".equals(System.getenv("BCTEST_ONLY"));
     /** Debug runs only (phase 11): BCTEST_ONLY=war runs just the war checks T-F1..T-F5, =fair one AI-only fairness war (BCTEST_SEED). */
-    private static final boolean ONLY_WAR = "war".equals(System.getenv("BCTEST_ONLY")), ONLY_FAIR = "fair".equals(System.getenv("BCTEST_ONLY"));
+    private static final boolean ONLY_WAR = "war".equals(System.getenv("BCTEST_ONLY")) || "tactics".equals(System.getenv("BCTEST_ONLY")), ONLY_FAIR = "fair".equals(System.getenv("BCTEST_ONLY"));
+    /** Debug runs only (phase 11D): BCTEST_ONLY=vis runs just the view-from-every-seat checks (T-VIS). */
+    private static final boolean ONLY_VIS = "vis".equals(System.getenv("BCTEST_ONLY"));
+    private static boolean visDone;
     private static final boolean FULL_RUN = System.getenv("BCTEST_ONLY") == null || System.getenv("BCTEST_ONLY").isEmpty();
 
     private static void log(String s) { System.out.println("[BCTEST] " + s); }
@@ -80,7 +83,7 @@ public abstract class TestMixin implements ethan.bctest.Acc {
                 n--;
                 return;
             }
-            if ((ONLY_BIG || ONLY_SOLDIERS || ONLY_CITY || ONLY_HELI || ONLY_MORE || ONLY_JV || ONLY_OPEN || ONLY_JET || ONLY_WALK || ONLY_WARFEEL || ONLY_WARBUILD || ONLY_WARBUILD2 || ONLY_WAR || ONLY_FAIR) && n >= 40) { if (n == 40) { mc.options.keyShift.setDown(false); log("BCTEST_ONLY=" + System.getenv("BCTEST_ONLY") + ": only those checks run (a quick debug run, not the full suite)"); gTest = 8; vStage = 0; vT = 0; } vehicleTests(mc); return; }
+            if ((ONLY_BIG || ONLY_SOLDIERS || ONLY_CITY || ONLY_HELI || ONLY_MORE || ONLY_JV || ONLY_OPEN || ONLY_JET || ONLY_WALK || ONLY_WARFEEL || ONLY_WARBUILD || ONLY_WARBUILD2 || ONLY_WAR || ONLY_FAIR || ONLY_VIS) && n >= 40) { if (n == 40) { mc.options.keyShift.setDown(false); log("BCTEST_ONLY=" + System.getenv("BCTEST_ONLY") + ": only those checks run (a quick debug run, not the full suite)"); gTest = 8; vStage = 0; vT = 0; } vehicleTests(mc); return; }
             // phase 11C: the tank and car checks (10-14) post server work at n 190/240/262/270 and judge it a few client ticks
             // later; in the 11C full run the server ran 14+ client ticks behind just after the world loaded (check 12's server
             // line came after check 14's), so 12 and 14 failed on a race. Hold the count here until the server has run
@@ -1144,7 +1147,7 @@ public abstract class TestMixin implements ethan.bctest.Acc {
             });
             // the jet quick run starts where the full run has already taken the saved player's Mask of Doom off (13 Oct: T-J6 and T-J10a failed with it on)
             if (vT == 2 && ONLY_JET) mc.getSingleplayerServer().execute(() -> { var np = gp(mc); if (ethan.warmachines.Doom.isDoom(np)) { ethan.warmachines.Doom.deactivate(np, false); log("dbg jet quick run: the Mask of Doom was on, taken off"); } });
-            if (vT == 3) { vStage = ONLY_WAR || ONLY_FAIR ? CLIMB.length + 15 : ONLY_WARBUILD || ONLY_WARBUILD2 ? CLIMB.length + 14 : ONLY_WARFEEL ? CLIMB.length + 13 : ONLY_WALK ? CLIMB.length + 12 : ONLY_JV ? CLIMB.length + 10 : ONLY_OPEN ? CLIMB.length + 11 : ONLY_JET ? CLIMB.length + 4 : ONLY_MORE ? CLIMB.length + 9 : ONLY_HELI ? CLIMB.length + 8 : ONLY_CITY ? CLIMB.length + 7 : ONLY_SOLDIERS ? CLIMB.length + 6 : ONLY_BIG ? CLIMB.length + 5 : 1; vT = 0; }
+            if (vT == 3) { vStage = ONLY_WAR || ONLY_FAIR ? CLIMB.length + 15 : ONLY_WARBUILD || ONLY_WARBUILD2 ? CLIMB.length + 14 : ONLY_WARFEEL ? CLIMB.length + 13 : ONLY_WALK ? CLIMB.length + 12 : ONLY_VIS ? CLIMB.length + 11 : ONLY_JV ? CLIMB.length + 10 : ONLY_OPEN ? CLIMB.length + 11 : ONLY_JET ? CLIMB.length + 4 : ONLY_MORE ? CLIMB.length + 9 : ONLY_HELI ? CLIMB.length + 8 : ONLY_CITY ? CLIMB.length + 7 : ONLY_SOLDIERS ? CLIMB.length + 6 : ONLY_BIG ? CLIMB.length + 5 : 1; vT = 0; }
             return;
         }
         if (va == null) return;
@@ -1160,6 +1163,7 @@ public abstract class TestMixin implements ethan.bctest.Acc {
         if (vStage == CLIMB.length + 8) { heliTests(mc); return; }
         if (vStage == CLIMB.length + 9) { moreTests(mc); return; }
         if (vStage == CLIMB.length + 10) { if (ethan.bctest.JetViewTests.tick(mc, va)) { nextStage(mc); if (ONLY_JV) vStage = CLIMB.length + 16; } return; }
+        if (vStage == CLIMB.length + 11 && !visDone && (FULL_RUN || ONLY_VIS || ONLY_JET)) { if (ethan.bctest.VisTests.tick(mc, va)) { visDone = true; vT = 0; if (ONLY_VIS) vStage = CLIMB.length + 16; } return; }
         if (vStage == CLIMB.length + 11) { if (ethan.bctest.OpenTests.tick(mc, va)) nextStage(mc); return; }
         if (vStage == CLIMB.length + 12) { if (ethan.bctest.BigTankWalkTests.tick(mc, va)) nextStage(mc); return; }
         if (vStage == CLIMB.length + 13) { if (ethan.bctest.WarFeelTests.tick(mc, va)) nextStage(mc); return; }

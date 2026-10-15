@@ -28,7 +28,7 @@ public final class RadarHud {
     public static volatile long dotsAt;
     public static volatile RadioPayload radio;
     // self-test
-    public static int kPresses, radarFrames, payloadsReceived, lastDotsDrawn, radioFrames;
+    public static int kPresses, radarFrames, payloadsReceived, lastDotsDrawn, radioFrames, spottedDrawn;
     public static volatile String radioText = "";
     public static volatile int lastSize;
 
@@ -109,11 +109,13 @@ public final class RadarHud {
             byte[] b = d.dots();
             double k = R / 127.0;
             for (int i = 0; i + 2 < b.length; i += 3) {
-                int c = b[i];
+                int c = b[i] & 0x0f;
+                boolean spotted = (b[i] & Radar.REVEALED) != 0;
                 double dx = b[i + 1], dz = b[i + 2];
                 double f = dx * fx + dz * fz, r = dx * rx + dz * rz;
                 int sx = cx + (int) Math.round(r * k), sy = cy - (int) Math.round(f * k);
                 if ((sx - cx) * (sx - cx) + (sy - cy) * (sy - cy) > (R - 1) * (R - 1)) continue;
+                if (spotted) { g.outline(sx - 3, sy - 3, 7, 7, 0xFFFFA020); spottedDrawn++; }   // phase 11D: spotted by a jet, sniper or flare
                 dot(g, c, sx, sy);
                 drawn++;
             }

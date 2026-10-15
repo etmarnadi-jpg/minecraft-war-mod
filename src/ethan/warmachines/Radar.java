@@ -36,6 +36,10 @@ public final class Radar {
     public static final int MAX_DOTS = 300, EVERY = 10, WALL_EVERY = 40;
     /** Dot classes. */
     public static final byte SOLDIER = 0, VEHICLE = 1, BIG_VEHICLE = 2, DEFENDER = 3, GOLEM = 4, ENGINE = 5, FLAG = 6, PLAYER = 7;
+    /** Phase 11D: or'd into a dot's class when the unit is spotted (Tactics.revealed); the HUD rings it, the wall paints it orange. */
+    public static final byte REVEALED = 0x10;
+    /** Self-test: spotted dots in the last snapshot, and on the wall's last paint. */
+    public static volatile int lastRevealed, wallRevealed;
     public static final String[] CLASS_NAMES = {"soldier", "vehicle", "big vehicle", "defender", "golem", "engine", "flag", "player"};
 
     private static final Set<UUID> ON = ConcurrentHashMap.newKeySet();
@@ -103,11 +107,16 @@ public final class Radar {
         java.util.Arrays.fill(lastCounts, 0);
         BlockPos flag = War.flag();
         if (flag != null) add(out, FLAG, flag.getX() + 0.5 - p.getX(), flag.getZ() + 0.5 - p.getZ());
+        long now = l.getGameTime();
+        lastRevealed = 0;
         for (Entity e : l.getEntities((Entity) null, new AABB(p.position(), p.position()).inflate(RANGE, 120, RANGE), e -> e != p)) {
             if (out.size() >= MAX_DOTS) break;
             int c = classOf(e);
             if (c < 0) continue;
-            add(out, (byte) c, e.getX() - p.getX(), e.getZ() - p.getZ());
+            // phase 11D: a city unit a jet, a sniper or a flare has spotted is marked (the HUD rings it)
+            boolean rev = (c == DEFENDER || c == GOLEM || c == ENGINE) && Tactics.revealed(e, now);
+            if (rev) lastRevealed++;
+            add(out, (byte) (c | (rev ? REVEALED : 0)), e.getX() - p.getX(), e.getZ() - p.getZ());
         }
         byte[] b = new byte[out.size() * 3];
         for (int i = 0; i < out.size(); i++) System.arraycopy(out.get(i), 0, b, i * 3, 3);
@@ -117,7 +126,7 @@ public final class Radar {
     private static void add(List<byte[]> out, byte c, double dx, double dz) {
         if (dx * dx + dz * dz > RANGE * RANGE) return;
         out.add(new byte[]{c, (byte) Math.round(dx * 127 / RANGE), (byte) Math.round(dz * 127 / RANGE)});
-        lastCounts[c]++;
+        lastCounts[c & 0x0f]++;
     }
 
     // ------------------------------------------------------------------ the command centre's map wall
@@ -162,6 +171,8 @@ public final class Radar {
         }
         byte[] img = BG.clone();
         double scale = W / (2 * half);
+        long now = l.getGameTime();
+        int rev = 0;
         for (Entity e : l.getEntities((Entity) null, new AABB(centre, centre).inflate(half, 160, half), e -> e instanceof LivingEntity)) {
             int c = classOf(e);
             if (c < 0) continue;
@@ -172,8 +183,11 @@ public final class Radar {
                 default -> col(MapColor.COLOR_RED, 2);
             };
             int size = c == BIG_VEHICLE || c == GOLEM ? 3 : c == VEHICLE || c == ENGINE ? 2 : 1;
+            // phase 11D: spotted by a jet, a sniper or a flare: an orange ring round the red dot
+            if ((c == DEFENDER || c == GOLEM || c == ENGINE) && Tactics.revealed(e, now)) { dot(img, W, px, py, size + 1, col(MapColor.COLOR_ORANGE, 2)); rev++; }
             dot(img, W, px, py, size, color);
         }
+        wallRevealed = rev;
         if (War.flag() != null)
             dot(img, W, (int) ((War.flag().getX() - centre.x) * scale) + W / 2, (int) ((War.flag().getZ() - centre.z) * scale) + W / 2, 3, col(MapColor.COLOR_YELLOW, 2));
         int changed = 0;
