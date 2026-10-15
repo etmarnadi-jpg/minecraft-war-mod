@@ -32,10 +32,11 @@ public final class JetViewTests {
     }
 
     // ------------------------------------------------------------------ frame capture and comparison
-    /** The frames captured for the current pose: 0 new view, 1 new view without the jet, 2 old view, 3 old view without the jet. */
-    static final int[][] frames = new int[5][];
+    /** The frames captured for the current pose: 0 new view, 1 new view without the jet, 2 old view, 3 old view without the
+     *  jet, 4 new view again, 5 new view without the jet again. */
+    static final int[][] frames = new int[6][];
     static volatile int fw, fh;
-    static final boolean[] got = new boolean[5];
+    static final boolean[] got = new boolean[6];
 
     static void capture(Minecraft mc, int slot) {
         got[slot] = false;
@@ -78,6 +79,30 @@ public final class JetViewTests {
         }
         return all == 0 ? -1 : diff / (double) all;
     }
+
+    /**
+     * Phase 11B: share of the middle box that is the jet, from two frames with it (a, a2) and two without (b, b2), taken
+     * in turn: a pixel counts when both frames with the jet agree, both frames without it agree, and the two pairs differ.
+     * Smoke, particles or a chunk that changes between the frames does not count (the phase 11 run counted 4.01% for the
+     * right-hand look: a war smoke cloud drifting past). lastBox: where the counted pixels are (x0..x1, y0..y1 in the box).
+     */
+    static double share4(int[] a, int[] a2, int[] b, int[] b2, double f) {
+        if (a == null || a2 == null || b == null || b2 == null || a.length != b.length || a2.length != b.length || b2.length != b.length) return -1;
+        int x0 = (int) (fw * (0.5 - f / 2)), x1 = (int) (fw * (0.5 + f / 2)), y0 = (int) (fh * (0.5 - f / 2)), y1 = (int) (fh * (0.5 + f / 2));
+        long diff = 0, all = 0;
+        int bx0 = Integer.MAX_VALUE, bx1 = -1, by0 = Integer.MAX_VALUE, by1 = -1;
+        for (int y = y0; y < y1; y++) for (int x = x0; x < x1; x++) {
+            int i = y * fw + x;
+            if (d3(a[i], a2[i]) <= 48 && d3(b[i], b2[i]) <= 48 && d3(a[i], b[i]) > 48 && d3(a2[i], b2[i]) > 48) {
+                diff++;
+                bx0 = Math.min(bx0, x - x0); bx1 = Math.max(bx1, x - x0); by0 = Math.min(by0, y - y0); by1 = Math.max(by1, y - y0);
+            }
+            all++;
+        }
+        lastBox = diff == 0 ? "none" : bx0 + ".." + bx1 + " x " + by0 + ".." + by1 + " of " + (x1 - x0) + " x " + (y1 - y0);
+        return all == 0 ? -1 : diff / (double) all;
+    }
+    static String lastBox = "";
 
     // ------------------------------------------------------------------ the poses
     /** name, jet offset from the runway centre (x, y, z), jet pitch (+ = nose down), bank, speed, gear, look pitch (+ = down), look yaw offset. */
@@ -198,24 +223,27 @@ public final class JetViewTests {
             if (t == 46) capture(mc, 1);
             if (t == 50) JetView.hideForTest = false;
             if (t == 58) capture(mc, 4);
-            if (t == 62) JetView.classicView = true;
-            if (t == 70) capture(mc, 2);
-            if (t == 74) JetView.hideForTest = true;
-            if (t == 82) capture(mc, 3);
-            if (t == 88) { JetView.hideForTest = false; JetView.classicView = false; JetView.instantForTest = false; hideHud(mc, false); }
-            if (t == 94 && p.name.equals("jet_fp_level")) fovFast = mc.gameRenderer.mainCamera().getFov();
-            if (t == 94 && p.name.equals("jet_fp_runway")) fovParked = mc.gameRenderer.mainCamera().getFov();
-            if (t == 100) { shot(mc, "phase8b-" + p.name + ".png"); pics.add(p.name); }
-            if (t == 104) {
-                if (!(got[0] && got[1] && got[2] && got[3] && got[4])) {
-                    log("FAIL T-JV1 frames for " + p.name + " not captured (" + got[0] + got[1] + got[2] + got[3] + got[4] + ")");
+            if (t == 60) JetView.hideForTest = true;
+            if (t == 70) capture(mc, 5);
+            if (t == 72) { JetView.hideForTest = false; JetView.classicView = true; }
+            if (t == 80) capture(mc, 2);
+            if (t == 84) JetView.hideForTest = true;
+            if (t == 92) capture(mc, 3);
+            if (t == 98) { JetView.hideForTest = false; JetView.classicView = false; JetView.instantForTest = false; hideHud(mc, false); }
+            if (t == 104 && p.name.equals("jet_fp_level")) fovFast = mc.gameRenderer.mainCamera().getFov();
+            if (t == 104 && p.name.equals("jet_fp_runway")) fovParked = mc.gameRenderer.mainCamera().getFov();
+            if (t == 110) { shot(mc, "phase8b-" + p.name + ".png"); pics.add(p.name); }
+            if (t == 114) {
+                if (!(got[0] && got[1] && got[2] && got[3] && got[4] && got[5])) {
+                    log("FAIL T-JV1 frames for " + p.name + " not captured (" + got[0] + got[1] + got[2] + got[3] + got[4] + got[5] + ")");
                     maxNew = Math.max(maxNew, 1.0);
                 } else {
-                    // the new view: pixels that differ with and without the jet in BOTH new-view frames (taken before and after
-                    // the frame without it) and are the same in those two: the world's own changes (chunks, water) do not count
-                    double sNew = share3(frames[0], frames[4], frames[1], 0.6), sOld = share(frames[2], frames[3], 0.6);
+                    // the new view: with, without, with, without the jet in turn; a pixel is the jet's when both frames with it
+                    // agree, both without it agree, and the pairs differ (the world's own changes: chunks, water, war smoke,
+                    // do not count). The phase 8B measure (with, without, with) is logged beside it.
+                    double sNew = share4(frames[0], frames[4], frames[1], frames[5], 0.6), sNew3 = share3(frames[0], frames[4], frames[1], 0.6), sOld = share(frames[2], frames[3], 0.6);
                     maxNew = Math.max(maxNew, sNew); maxOld = Math.max(maxOld, sOld);
-                    shares.append(String.format(" %s new %.2f%% old %.1f%%;", p.name.substring(7), sNew * 100, sOld * 100));
+                    shares.append(String.format(" %s new %.2f%% (3-frame %.2f%%, where: %s) old %.1f%%;", p.name.substring(7), sNew * 100, sNew3 * 100, lastBox, sOld * 100));
                 }
                 stage++; t = 0;
             }

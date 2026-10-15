@@ -43,7 +43,7 @@ import java.util.*;
  *     10 degrees from 45 up, 40 rounds at most, pull up at 25 above the ground), a missile at engines and golems;</li>
  * <li>the 10 gunships scramble one a second, fly to 80 from the city and circle points of it (radius 40, 30-45 up) where
  *     the fewest ballistae are; once the gate is breached and 7 minutes have passed, one gunship a minute drops its 2
- *     paratroopers on the keep's flag; below 40% health a gunship goes home, is patched up there and comes back.</li>
+ *     paratroopers in front of the keep's door (phase 11B; they go in for the hall); below 40% health a gunship goes home, is patched up there and comes back.</li>
  * </ul>
  * The war ends in VICTORY when no city fighter is left within 250 of the centre (or the flag is taken: {@link Flag}),
  * in DEFEAT when every ground unit of the attack is dead and no player is fighting near the city. After the end or a call
@@ -84,6 +84,9 @@ public final class WarManager {
         float backYaw;
         int maxStuckTicks;
         long blockedSince = -1;
+        // phase 11B: the last driveTo call (a gap restarts the stuck clock), the deep-water detour (worked out every 10 ticks)
+        long lastDrive = -1, waterAt = -1;
+        float waterOff;
         // fighting
         Vec3 slot, sendTo, lastOrder;
         Entity target;
@@ -196,6 +199,7 @@ public final class WarManager {
                 if ((now - t0) % 1200 == 0 && now > t0) minuteLine(l, now);
                 if (tickets != null) cityTickets(l, tickets);
                 if (!roadDone) roadworks(l);
+                KeepDefence.tick(l, now);
             }
             if (tickets != null) { Vec3 bc = Vec3.atCenterOf(WarBuild.baseCentre); ticket(l, bc.x, bc.z, 9, tickets); }
             for (int i = 0; i < UNITS.size(); i++) {
@@ -258,6 +262,7 @@ public final class WarManager {
     private static void start(ServerLevel l, long now) {
         running = true;
         t0 = now;
+        KeepDefence.newWar();
         warLevel = l;
         COL_TOP.clear();
         Shooting.keepBlock = WarManager::keepBelow;
@@ -265,7 +270,7 @@ public final class WarManager {
         breached = false; breachAt = -1; breachedBy = "";
         jetPasses = 0; maxJetPasses = 0; tanksInside = 0; chargesBlown = 0; unloads = 0; baysLaunched = 0; paraDrops = 0; retiredHelis = 0; repairedHelis = 0; lastDrop = -100000;
         cityFighters = -1; citySeenMax = 0; bigTankMaxStuck = 0; maxStuckTicks = 0;
-        errors = 0; lastError = ""; hops = 0;
+        errors = 0; lastError = ""; hops = 0; farHops = 0; waterTurns = 0; routeSkips = 0; sideHops = 0; maxStuckRole = "";
         minutes.clear();
         KILLS.clear();
         CITY.clear(); cityAt = -1;
@@ -548,6 +553,15 @@ public final class WarManager {
         return new Vec3(f.getX() + 0.5, WarBuild.cityCentre.getY() + 1, f.getZ() + 0.5);
     }
 
+    /** In front of the keep's door (the keep: x -20..19, z -90..-51 of the city, its door on the gate's side at z -51):
+     *  the paratroopers' drop point. */
+    static Vec3 keepDoor() {
+        BlockPos f = War.flag();
+        if (f == null) return city(0, 1, -45);
+        double[] lf = local(false, Vec3.atCenterOf(f));
+        return city(Math.floor(lf[0]), 1, -45);
+    }
+
     private static Vec3 tankSlot(int k) { return city(-55 + 22 * (k % 6), 1, 159 + 8 * (k / 6)); }
     private static Vec3 lineSpot(int k) { return city(-15 + 3.3 * (k % 10), 1, 140 + 3 * (k / 10)); }
 
@@ -574,24 +588,35 @@ public final class WarManager {
         if (hasPlayer(m)) return false;
         Vec3 d = p.subtract(m.position());
         double dist = d.horizontalDistance();
-        if (dist < tol) { m.autopilot(m.getYRot(), 0f); u.stuckSince = -1; return true; }
+        boolean gap = u.lastDrive < 0 || now - u.lastDrive > 40;
+        u.lastDrive = now;
+        // there: the stuck clock starts again (phase 11B: a tank that sat at its place for two minutes and then had to move
+        // on a little was counted as stuck for all that time)
+        if (dist < tol) { m.autopilot(m.getYRot(), 0f); u.stuckSince = -1; u.progTarget = p; u.progBest = dist; u.progAt = now; return true; }
         if (now < u.backUntil) { m.autopilot(u.backYaw, -1f); return false; }
-        // progress toward this point (the honest "stuck" clock: waiting behind others and backing up count as no progress)
-        if (u.progTarget == null || u.progTarget.distanceToSqr(p) > 1) { u.progTarget = p; u.progBest = dist; u.progAt = now; }
+        // progress toward this point (the honest "stuck" clock: waiting behind others and backing up count as no progress;
+        // a pause in driving, when the unit was doing something else, does not)
+        if (gap || u.progTarget == null || u.progTarget.distanceToSqr(p) > 1) { u.progTarget = p; u.progBest = dist; u.progAt = now; }
         else if (dist < u.progBest - 1) { u.progBest = dist; u.progAt = now; }
         int noProg = (int) (now - u.progAt);
         if (noProg > u.maxStuckTicks) {
             u.maxStuckTicks = noProg;
-            maxStuckTicks = Math.max(maxStuckTicks, noProg);
+            if (noProg > maxStuckTicks) { maxStuckTicks = noProg; maxStuckRole = u.role.name().toLowerCase(Locale.ROOT) + " at " + m.blockPosition().toShortString(); }
             if (u.role == Role.BIG_TANK) bigTankMaxStuck = Math.max(bigTankMaxStuck, noProg);
         }
         if (noProg >= 200 && noProg % 200 == 0)
             System.out.println("[war] stuck: " + u.role + " at " + m.blockPosition().toShortString() + " for " + noProg / 20 + " s, going to " + BlockPos.containing(p).toShortString()
                     + " (" + (int) dist + " away, route point " + u.wp + "/" + u.route.size() + "), blocked " + (u.blockedSince >= 0) + ", stage " + u.stage);
         float yaw = yawTo(d);
+        if (dist > 10) yaw = avoidWater((ServerLevel) m.level(), u, m, yaw, now);
         // the last resort (no unit sits stuck forever): 30 s without getting closer, it hops a few blocks on toward the
-        // point, to the first free spot with ground under it (then 10 s more before the next hop)
-        if (noProg >= 600 && noProg % 100 == 0 && m.getVehicle() == null && hop((ServerLevel) m.level(), u, m, d, dist, noProg)) { u.progAt = now - 400; return false; }
+        // point, to the first free spot with ground under it (then 10 s more before the next hop); from 35 s (nothing
+        // near was free: water, a cliff) a longer hop, up to 30 blocks on, onto dry ground
+        // (phase 11B: the far hop from 35 s, and at 40 s, when nothing on toward the point is free (a tank among the city's
+        // houses was stuck 50 s), any free dry spot round it within 12, nearest to the point first)
+        if (noProg >= 600 && noProg % 100 == 0 && m.getVehicle() == null
+                && (hop((ServerLevel) m.level(), u, m, d, dist, noProg) || noProg >= 700 && hopFar((ServerLevel) m.level(), u, m, d, dist, noProg)
+                    || noProg >= 800 && hopAround((ServerLevel) m.level(), u, m, p, noProg))) { u.progAt = now - 400; return false; }
         float t = dist < 12 ? Math.min(thr, 0.45f) : thr;
         boolean blocked = blockedAhead(u, m, now);
         if (blocked) t = 0f;
@@ -640,6 +665,99 @@ public final class WarManager {
         return false;
     }
 
+    /** The far hop: on toward the point, 6 to 30 blocks, onto dry ground (the top block there not water or lava). */
+    private static boolean hopFar(ServerLevel l, Unit u, Machine m, Vec3 d, double dist, int noProg) {
+        Vec3 f = new Vec3(d.x, 0, d.z).normalize(), side = new Vec3(-f.z, 0, f.x);
+        AABB box = m.getBoundingBox();
+        for (double k = 6; k <= Math.min(30, dist - 1); k += 3) {
+            for (double sd : new double[]{0, 4, -4, 8, -8}) {
+                Vec3 a = m.position().add(f.scale(k)).add(side.scale(sd));
+                BlockPos c = BlockPos.containing(a.x, 0, a.z);
+                if (!l.hasChunkAt(c)) continue;
+                int top = l.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, c.getX(), c.getZ());
+                BlockPos under = new BlockPos(c.getX(), top - 1, c.getZ());
+                if (!l.getFluidState(under).isEmpty() || Math.abs(top - m.getY()) > 12) continue;
+                Vec3 to = new Vec3(a.x, top, a.z);
+                AABB b = box.move(to.subtract(m.position()));
+                if (!l.noCollision(m, b)) continue;
+                System.out.println("[war] far hop: " + u.role + " stuck " + (noProg / 20) + " s at " + m.blockPosition().toShortString() + ", moved to " + BlockPos.containing(to).toShortString());
+                m.snapTo(to.x, to.y, to.z, yawTo(d), 0f);
+                m.setDeltaMovement(Vec3.ZERO);
+                hops++;
+                farHops++;
+                return true;
+            }
+        }
+        return false;
+    }
+    /** The last resort at 40 s: any free spot on dry ground 3 to 12 blocks round the machine (16 ways), the one nearest to
+     *  the point first, no more than 6 up or down. */
+    private static boolean hopAround(ServerLevel l, Unit u, Machine m, Vec3 p, int noProg) {
+        AABB box = m.getBoundingBox();
+        List<Vec3> spots = new ArrayList<>();
+        for (int r = 3; r <= 12; r += 3)
+            for (int k = 0; k < 16; k++) {
+                double a = k * Math.PI / 8;
+                spots.add(m.position().add(Math.cos(a) * r, 0, Math.sin(a) * r));
+            }
+        spots.sort(Comparator.comparingDouble(v -> v.distanceToSqr(p.x, v.y, p.z)));
+        for (Vec3 a : spots) {
+            BlockPos c = BlockPos.containing(a.x, 0, a.z);
+            if (!l.hasChunkAt(c)) continue;
+            int top = l.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, c.getX(), c.getZ());
+            if (!l.getFluidState(new BlockPos(c.getX(), top - 1, c.getZ())).isEmpty() || Math.abs(top - m.getY()) > 6) continue;
+            Vec3 to = new Vec3(a.x, top, a.z);
+            if (!l.noCollision(m, box.move(to.subtract(m.position())))) continue;
+            System.out.println("[war] side hop: " + u.role + " stuck " + (noProg / 20) + " s at " + m.blockPosition().toShortString() + ", moved to " + BlockPos.containing(to).toShortString());
+            m.snapTo(to.x, to.y, to.z, yawTo(p.subtract(to)), 0f);
+            m.setDeltaMovement(Vec3.ZERO);
+            hops++;
+            sideHops++;
+            return true;
+        }
+        return false;
+    }
+    public static int farHops, waterTurns, routeSkips, sideHops;
+    public static volatile String maxStuckRole = "";
+
+    /** Deep water (2 or more blocks) at x, z: the top block there and the one under it are water. */
+    static boolean deepWater(ServerLevel l, double x, double z) {
+        BlockPos c = BlockPos.containing(x, 0, z);
+        if (!l.hasChunkAt(c)) return false;
+        int top = l.getHeight(Heightmap.Types.MOTION_BLOCKING, c.getX(), c.getZ());
+        BlockPos w = new BlockPos(c.getX(), top - 1, c.getZ());
+        return !l.getFluidState(w).isEmpty() && !l.getFluidState(w.below()).isEmpty();
+    }
+
+    private static boolean wetAhead(ServerLevel l, Machine m, float yaw) {
+        Vec3 f = Vec3.directionFromRotation(0, yaw);
+        for (int k = 4; k <= 12; k += 4) if (deepWater(l, m.getX() + f.x * k, m.getZ() + f.z * k)) return true;
+        return false;
+    }
+
+    /**
+     * Phase 11B: ground machines steer round deep water. Every 10 ticks it looks 4, 8 and 12 blocks ahead on the way to
+     * its point; if any is deep water it turns 15, 30 ... 90 degrees (the side that worked last time first) to the first
+     * dry heading. Already in the water, or no dry heading: straight on (the stuck rule and the hops sort it out).
+     */
+    private static float avoidWater(ServerLevel l, Unit u, Machine m, float yaw, long now) {
+        if (now - u.waterAt >= 10 || u.waterAt < 0) {
+            u.waterAt = now;
+            float was = u.waterOff;
+            u.waterOff = 0;
+            if (!m.isInWater() && wetAhead(l, m, yaw)) {
+                int first = was < 0 ? -1 : 1;
+                search:
+                for (int k = 1; k <= 6; k++) for (int sg : new int[]{first, -first}) {
+                    float o = sg * 15f * k;
+                    if (!wetAhead(l, m, yaw + o)) { u.waterOff = o; break search; }
+                }
+                if (u.waterOff != 0 && was == 0) waterTurns++;
+            }
+        }
+        return yaw + u.waterOff;
+    }
+
     /** Another machine of ours close ahead: wait (but not for more than 6 s: then push on, the stuck rule sorts it out). */
     private static boolean blockedAhead(Unit u, Machine m, long now) {
         if ((now + u.idx) % 4 != 0) return u.blockedSince >= 0 && now - u.blockedSince < 120;
@@ -665,6 +783,22 @@ public final class WarManager {
             Vec3 p = u.route.get(u.wp);
             double tol = u.wp == u.route.size() - 1 ? 4 : m instanceof BigTank ? 6 : 4;
             if (hdist(m.position(), p) < tol) { u.wp++; continue; }
+            // phase 11B: far off the route's height (fallen off the base's edge) and already nearer a later point than
+            // this one is: skip on to it (a Humvee that fell 29 blocks off the base kept trying to climb back to its yard).
+            // (Skipping when merely stuck was tried and dropped: inside the base it cut corners into the walls.)
+            boolean stuck = false;
+            if (Math.abs(p.y - m.getY()) > 12 && u.wp + 1 < u.route.size()) {
+                int skip = -1;
+                for (int j = u.wp + 1; j < Math.min(u.route.size(), u.wp + 5); j++)
+                    if (hdist(m.position(), u.route.get(j)) < hdist(p, u.route.get(j))) skip = j;
+                if (skip > 0) {
+                    System.out.println("[war] route: " + u.role + " at " + m.blockPosition().toShortString() + " skips to route point " + skip + "/" + u.route.size()
+                            + " (" + (stuck ? "stuck " + (now - u.progAt) / 20 + " s" : (int) Math.abs(p.y - m.getY()) + " blocks off the point's height") + ")");
+                    u.wp = skip;
+                    routeSkips++;
+                    continue;
+                }
+            }
             driveTo(u, m, p, tol, thr, now);
             return false;
         }
@@ -1203,7 +1337,10 @@ public final class WarManager {
                     u.dropped = true;
                     lastDrop = now;
                     paraDrops++;
-                    h.drop(Vec3.atBottomCenterOf(War.flag()));
+                    // phase 11B: in front of the keep's door, not on its roof. Up on the roof they held the flag tower
+                    // while the hall's guards 32 blocks below held the hall: neither side could reach the other and the
+                    // keep stayed "contested" to the end; now they land, go in and fight for the hall
+                    h.drop(keepDoor());
                     System.out.println("[war] a gunship goes in to drop its paratroopers on the keep");
                     stage(u, 4, now);
                 } else if ((now - u.stageAt) % 600 < 10) orbit(u, h);   // every 30 s: the quietest place to circle
@@ -1339,7 +1476,8 @@ public final class WarManager {
             if (Math.abs(lc[0]) < 99 && Math.abs(lc[1]) < 99) inside++;
             if (fl != null) nearest = Math.min(nearest, hdist(u.e.position(), fl));
         }
-        s += String.format(Locale.ROOT, " | troops inside %d, nearest to the flag %.0f, at the flag ours %d / city %d, hops %d", inside, nearest > 1e8 ? -1 : nearest, Flag.lastMil, Flag.lastCity, hops);
+        s += String.format(Locale.ROOT, " | troops inside %d, nearest to the flag %.0f, at the flag ours %d / city %d, hops %d, keep guards %d (rallies %d)", inside, nearest > 1e8 ? -1 : nearest, Flag.lastMil, Flag.lastCity, hops,
+                KeepDefence.guardsNow, KeepDefence.rallies);
         // where the first 6 troops on foot are (city frame) and what they do: for tuning the push into the city
         StringBuilder w = new StringBuilder();
         int shown = 0;
@@ -1400,6 +1538,7 @@ public final class WarManager {
     // ------------------------------------------------------------------ the end: everyone home
     private static void end(ServerLevel l, long now) {
         running = false;
+        KeepDefence.reset();
         System.out.println("[war] the war is over (" + War.lastResult + "): everyone goes home");
         for (Unit u : UNITS) {
             u.target = null;

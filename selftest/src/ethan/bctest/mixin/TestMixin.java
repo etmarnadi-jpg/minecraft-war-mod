@@ -22,7 +22,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 public abstract class TestMixin implements ethan.bctest.Acc {
     @org.spongepowered.asm.mixin.Shadow protected int missTime;
     public int bctest$miss() { return missTime; }
-    private static int n = -1, waiting = 0, syncWait = 0, groundWait = 0;
+    private static int n = -1, waiting = 0, syncWait = 0, groundWait = 0, hitWait = 0, jShiftUp = -1;
     private static Zombie z;
     private static ServerPlayer sp;
     private static float zStartHp;
@@ -121,8 +121,11 @@ public abstract class TestMixin implements ethan.bctest.Acc {
             if (n == 39) log("dbg hit=" + mc.hitResult + " type=" + (mc.hitResult==null?null:mc.hitResult.getType()) + " player=" + mc.player.position() + " rot=" + mc.player.getXRot() + "/" + mc.player.getYRot() + " zombie=" + z.position() + " zHurt=" + z.hurtTime + " missTime=" + ((ethan.bctest.Acc) mc).bctest$miss() + " strength=" + mc.player.getAttackStrengthScale(0f) + " main=" + mc.player.getMainHandItem());
             if (n == 40) { KeyMapping.click(F); }
             if (n >= 40 && n <= 46) log("dbg n=" + n + " strength=" + mc.player.getAttackStrengthScale(0f) + " zRemoved=" + z.isRemoved() + " zHp=" + z.getHealth() + " hurt=" + z.hurtTime + " diff=" + mc.getSingleplayerServer().getWorldData().getDifficulty() + " zInv=" + z.isInvulnerable());
+            // phase 11B: a busy server takes the hit a few ticks late (phase 11's full run: 20 -> 20 at n 46, and the zombie
+            // had 18 when check 5 began): wait up to 100 more ticks for it, Shift still held, before judging
+            if (n == 46 && z.getHealth() >= zStartHp && hitWait < 100) { hitWait++; n--; return; }
             if (n == 46) {
-                log((z.getHealth() < zStartHp ? "PASS" : "FAIL") + " 2: F hit the zombie while Shift held (hp " + zStartHp + " -> " + z.getHealth() + ")");
+                log((z.getHealth() < zStartHp ? "PASS" : "FAIL") + " 2: F hit the zombie while Shift held (hp " + zStartHp + " -> " + z.getHealth() + (hitWait > 0 ? ", the hit landed " + hitWait + " ticks late" : "") + ")");
                 log((mc.player.isUsingItem() ? "PASS" : "FAIL") + " 3: shield still up after the hit (using=" + mc.player.isUsingItem() + ")");
             }
             if (n == 50) mc.options.keyShift.setDown(false);
@@ -1702,9 +1705,11 @@ public abstract class TestMixin implements ethan.bctest.Acc {
                 var j = cj(mc);
                 if (!jFlag && j != null) { jFlag = true; j.spd = 0.9; j.throttle = 0.3f; }
                 if (j != null) { mc.player.setYRot(-90f); mc.player.setXRot(0f); }
-                if (jT == 20) mc.options.keyShift.setDown(true);
-                if (jT == 24) mc.options.keyShift.setDown(false);
-                if (jT == 28) server.execute(() -> {
+                // phase 11B: Shift held until the server has the pilot out (at most 40 ticks): a 4-tick tap on a busy server
+                // came in as press and release in the same server tick and never ejected (phase 11's full run)
+                if (jT == 20) { mc.options.keyShift.setDown(true); jShiftUp = -1; }
+                if (jT > 20 && jShiftUp < 0 && (jT >= 60 || jT >= 24 && gp(mc).getVehicle() == null)) { mc.options.keyShift.setDown(false); jShiftUp = jT; }
+                if (jShiftUp > 0 && jT == jShiftUp + 4) server.execute(() -> {
                     var np = gp(mc);
                     boolean out = np.getVehicle() == null, slow = np.hasEffect(net.minecraft.world.effect.MobEffects.SLOW_FALLING);
                     jFlag2 = out && slow && ethan.warmachines.entity.FighterJet.ejects == jEj0 + 1;
@@ -1716,7 +1721,7 @@ public abstract class TestMixin implements ethan.bctest.Acc {
                     if (jv != null && !jv.isRemoved() && np.onGround() && np.distanceTo(jv) > 40) np.teleportTo(jv.getX() - 20, jR.getY(), jR.getZ() + 0.5);
                 });
                 if (jT > 30 && jT % 20 == 0) server.execute(() -> log("dbg T-J6 t=" + jT + " jet " + (jv == null || jv.isRemoved() ? "gone" : String.format("x+%.1f height %.1f pitch %.1f ", jv.getX() - jR.getX(), jv.getY() - jR.getY(), -jv.getXRot()) + ((ethan.warmachines.entity.FighterJet) jv).debugState()) + " player hp " + gp(mc).getHealth()));
-                if (jT >= 30 && (jT >= 400 || (jv != null && jv.isRemoved() && gp(mc).onGround()))) {
+                if (jT >= 30 && jShiftUp > 0 && jT > jShiftUp + 8 && (jT >= 400 || (jv != null && jv.isRemoved() && gp(mc).onGround()))) {
                     final boolean ejectedOk = jFlag2;
                     server.execute(() -> {
                         var np = gp(mc);
@@ -4487,6 +4492,9 @@ public abstract class TestMixin implements ethan.bctest.Acc {
     private static final java.util.List<net.minecraft.world.entity.Entity> mUnits = new java.util.concurrent.CopyOnWriteArrayList<>();
     private static volatile net.minecraft.world.entity.LivingEntity mA, mB, mC;
     private static volatile String mMsg, mMsg2;
+    /** T-M4b (phase 11B): the server tick the troops boarded on, and whether the benches were measured (-1 = not yet). */
+    private static volatile long mBoardAt = -1;
+    private static volatile boolean mBenched;
     private static volatile boolean mBusy, mFlag;
     private static volatile int mI0, mI1, mI2, mI3, mSectors;
     private static volatile float mF0, mF1, mF2, mF3;
@@ -4931,8 +4939,10 @@ public abstract class TestMixin implements ethan.bctest.Acc {
                 if (t > 80 && t <= 100) { mc.player.setYRot(yaw0); mc.player.setXRot(-80f); }   // past the top stop: held at 60 up
                 if (t > 100 && t <= 120) mc.player.setXRot(30f);                                   // past the bottom stop: held at 10 down
                 if (t == 121) { mc.player.setXRot(-8f); mc.player.setYRot(yaw0 + 30f); mc.options.keyUse.setDown(true); }
+                // phase 11B: the drawn angle 4 ticks apart, or (a busy server shows the firing late; a slow client runs
+                // several ticks in one frame) the first different one drawn up to 14 ticks later, the use key still held
                 if (t == 135) mF2 = ethan.warmachines.client.TransportRenderer.lastSpin;
-                if (t == 139) mF3 = ethan.warmachines.client.TransportRenderer.lastSpin;
+                if (t >= 139 && t <= 149 && (t == 139 || Math.abs(mF2 - mF3) <= 0.05f)) mF3 = ethan.warmachines.client.TransportRenderer.lastSpin;
                 if (t == 137) { mc.options.setCameraType(net.minecraft.client.CameraType.THIRD_PERSON_BACK); }
                 if (t == 142) shot(mc, "more_humvee_player_gun.png");
                 if (t == 150) {
@@ -4944,7 +4954,7 @@ public abstract class TestMixin implements ethan.bctest.Acc {
                     boolean spun = Math.abs(mF2 - mF3) > 0.05f;
                     log((all && tilt && shots > 0 && spun ? "PASS" : "FAIL") + " T-M4a: the player at the gun Humvee's gun: it turned through all 8 compass sectors: " + all
                             + " (" + Integer.toBinaryString(mSectors) + "); tilt held between " + f1(-mF0) + " up and " + f1(mF1) + " down (want 60 and 10); the use key fired "
-                            + shots + " rounds; the barrels' drawn angle " + f2(mF2) + " then " + f2(mF3) + " 4 ticks later (want different: spinning)");
+                            + shots + " rounds; the barrels' drawn angle " + f2(mF2) + " then " + f2(mF3) + " 4 to 14 ticks later (want different: spinning)");
                     server.execute(() -> { dropVehicle(gp(mc)); mClear(gp(mc).level()); });
                     mNext(mc);
                 }
@@ -4990,7 +5000,7 @@ public abstract class TestMixin implements ethan.bctest.Acc {
                     if (mT >= 10 && mT < 16) aim(mc, mv(-31.6, 1.2, 0));
                     if (mT == 14) mc.options.keyUse.setDown(true);
                     if (mT == 16) mc.options.keyUse.setDown(false);
-                    if (mT == 26) server.execute(() -> {
+                    if (mT == 26) { mBoardAt = -1; mBenched = false; mMsg = null; server.execute(() -> {
                         var np = gp(mc);
                         var h = (ethan.warmachines.entity.Humvee) mA;
                         int s = h.seatOf(np);
@@ -5000,9 +5010,12 @@ public abstract class TestMixin implements ethan.bctest.Acc {
                         java.util.List<ethan.warmachines.entity.Soldier> troops = new java.util.ArrayList<>();
                         for (int i = 0; i < 5; i++) troops.add(mSoldier(np.level(), mv(-34, 0, 3), ethan.warmachines.entity.Soldier.Kind.RIFLEMAN, -90f, false));
                         mI1 = h.load(troops);
-                    });
-                    // the benches measured a few ticks later: on the boarding tick they still stand where they were made
-                    if (mT == 30) server.execute(() -> {
+                        mBoardAt = np.level().getGameTime();
+                    }); }
+                    // the benches measured 4 server ticks after boarding: on the boarding tick they still stand where they were made
+                    // (phase 11B: this was "4 client frames later", and under load both ran in the same server tick: all four
+                    // benches read x 2.50, the very spot the riflemen were made at)
+                    if (mT >= 30 && !mBenched && mBoardAt >= 0 && server.overworld().getGameTime() >= mBoardAt + 4) { mBenched = true; server.execute(() -> {
                         var np = gp(mc);
                         var h = (ethan.warmachines.entity.Humvee) mA;
                         int s = mI0, n = mI1;
@@ -5022,14 +5035,17 @@ public abstract class TestMixin implements ethan.bctest.Acc {
                         mMsg = "use from behind put the player in seat " + s + " (want a bench seat 2..5: in from the open back); then 5 riflemen loaded " + n + ", "
                                 + mI2 + " aboard with the player driving; benches: " + left + " left, " + right + " right (want 2 + 2, against the walls):" + sb;
                         mD0 = h.getX();
-                    });
-                    if (mT == 32) {
+                    }); }
+                    if (!mBenched || mMsg == null) { if (mT > 300) { mMsg = "the benches were never measured (boarded at " + mBoardAt + ")"; mFlag = false; mBenched = true; } else return; }
+                    if (mMark < 0 || mMark < 26) mMark = mT;   // the picture and the drive follow the measurement
+                    int bt = mT - mMark;
+                    if (bt == 2) {
                         hideHud(mc, true);
                         mc.options.setCameraType(net.minecraft.client.CameraType.THIRD_PERSON_BACK);
                         mc.player.setYRot(90f); mc.player.setXRot(18f);
                     }
-                    if (mT == 38) shot(mc, "more_humvee_troop_loaded.png");
-                    if (mT == 40) { hideHud(mc, false); mc.options.setCameraType(net.minecraft.client.CameraType.FIRST_PERSON); mPhase = 1; mMark = mT; mc.player.setYRot(-90f); mc.player.setXRot(10f); mc.options.keyUp.setDown(true); }
+                    if (bt == 8) shot(mc, "more_humvee_troop_loaded.png");
+                    if (bt == 10) { hideHud(mc, false); mc.options.setCameraType(net.minecraft.client.CameraType.FIRST_PERSON); mPhase = 1; mMark = mT; mc.player.setYRot(-90f); mc.player.setXRot(10f); mc.options.keyUp.setDown(true); }
                     return;
                 }
                 if (mPhase == 1) {

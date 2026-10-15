@@ -339,6 +339,9 @@ public final class WarTests {
             pass(bt != null && WarManager.bigTankStage() >= 1 && WarManager.bigTankMaxStuck <= 200, "T-F3 the big tank with its crew drove from the base to the city's gate, never stuck more than 10 s: "
                     + (bt == null ? "no big tank" : "stage " + WarManager.bigTankStage() + ", " + f1(Math.hypot(bt.getX() - WarBuild.world(false, 0, 0, 118).x, bt.getZ() - WarBuild.world(false, 0, 0, 118).z)) + " from the gate")
                     + ", the longest stop " + WarManager.bigTankMaxStuck / 20.0 + " s (any machine: " + WarManager.maxStuckTicks / 20.0 + " s), bay tanks out " + WarManager.baysLaunched);
+            // phase 11B: no machine sits stuck (driving and not getting closer) for more than 45 s: it hops on at 30 s, far at 40
+            pass(WarManager.maxStuckTicks <= 820, "T-F3b no machine stuck more than 40 s before it got going again: the longest " + WarManager.maxStuckTicks / 20.0 + " s ("
+                    + WarManager.maxStuckRole + "); hops " + WarManager.hops + " (far " + WarManager.farHops + ", side " + WarManager.sideHops + "), route skips " + WarManager.routeSkips + ", turns round deep water " + WarManager.waterTurns);
         }
         // the war goes on to 8 minutes (the paratroopers, the gate), then it is called off
         return t >= 20 + 9600 && !picBusy() || !War.active() && t > 200;

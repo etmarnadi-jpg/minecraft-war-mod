@@ -97,7 +97,8 @@ public final class Golems {
                 WAR_TARGET.put(g, best);
                 warTargets++;
             } else if (cur == null || !cur.isAlive()) {
-                // nothing to fight: walk to the gate and wait there
+                // nothing to fight: walk to the gate and wait there (phase 11B tried waiting inside with the swordsmen: the
+                // golems then met every soldier coming through the breach, and the city won 3 of 3 wars)
                 BlockPos gate = War.cityGate();
                 if (gate != null && (now + g.getId()) % 40 == 0 && g.distanceToSqr(gate.getX() + 0.5, gate.getY(), gate.getZ() + 0.5) > 36) {
                     g.getNavigation().moveTo(gate.getX() + 0.5, gate.getY(), gate.getZ() + 0.5, 1.0);

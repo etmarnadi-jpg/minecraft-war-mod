@@ -146,6 +146,33 @@ public class VillageDefender extends PathfinderMob implements Side.Sided {
     public int face() { return entityData.get(DATA_FACE); }
     public BlockPos post() { return post; }
     public void setPost(BlockPos p) { post = p; }
+
+    /**
+     * War phase 11B: a keep guard holds a spot in the keep's hall: it goes only for invaders within {@link #GUARD_SEEK} of
+     * itself that are also within {@link #GUARD_REACH} of its spot, and otherwise walks back to the spot. Set and cleared
+     * by the keep defence ({@code ethan.warmachines.KeepDefence}); not saved, so its own post is never changed and a
+     * restart in the middle of a war leaves nothing behind.
+     */
+    private BlockPos guardSpot;
+    public static final double GUARD_SEEK = 24, GUARD_REACH = 30;
+    public boolean keepGuard() { return guardSpot != null; }
+    public BlockPos guardSpot() { return guardSpot; }
+    public void setGuardSpot(BlockPos p) { guardSpot = p; }
+
+    /**
+     * War phase 11B: where a swordsman with nothing to fight waits: just inside the gate, a quarter of the way from the
+     * gate to the centre, behind the wall and spread across the street (before, they all waited in a crowd in the gateway,
+     * in the tanks' sights, and the tanks' shells and rockets killed most of the city's fighters in the first two minutes
+     * of every war; half way to the centre, tried first, kept them out of the fight so long that the city won 3 of 3).
+     */
+    public static final double MUSTER = 0.25;
+    public static BlockPos muster(BlockPos centre, BlockPos gate, int id) {
+        double gx = gate.getX() + 0.5, gz = gate.getZ() + 0.5, cx = centre.getX() + 0.5, cz = centre.getZ() + 0.5;
+        double dx = cx - gx, dz = cz - gz, len = Math.max(1e-3, Math.sqrt(dx * dx + dz * dz));
+        double side = (Math.floorMod(id, 7) - 3) * 4.0;
+        double x = gx + dx * MUSTER + (-dz / len) * side, z = gz + dz * MUSTER + (dx / len) * side;
+        return BlockPos.containing(x, gate.getY(), z);
+    }
     /** The wall-walk waypoints it walks in peace, in order and back to the first (empty = wander near its post). */
     public void setPatrol(List<BlockPos> path) { patrol.clear(); if (path != null) patrol.addAll(path); patrolAt = 0; }
     public List<BlockPos> patrol() { return patrol; }
@@ -274,6 +301,19 @@ public class VillageDefender extends PathfinderMob implements Side.Sided {
             cur = null;
         }
         if ((now + getId()) % 10 != 0) return;
+        BlockPos gs = guardSpot;
+        if (war && gs != null) {
+            // the keep's hall: whoever comes in (near me and near my spot), else back to my spot
+            double gx = gs.getX() + 0.5, gz = gs.getZ() + 0.5, reach2 = GUARD_REACH * GUARD_REACH;
+            LivingEntity m = Golems.nearestMilitary(level, this, GUARD_SEEK);
+            if (m != null && m.distanceToSqr(gx, m.getY(), gz) > reach2) m = null;
+            if (m != null && (cur == null || Side.of(cur) != Side.Team.MILITARY || distanceToSqr(m) + 9 < distanceToSqr(cur))) { setTarget(m); cur = m; }
+            if (cur != null && Side.of(cur) == Side.Team.MILITARY && cur.distanceToSqr(gx, cur.getY(), gz) > reach2) { setTarget(null); cur = null; }
+            if (cur == null && distanceToSqr(gx, gs.getY(), gz) > 4 && (now + getId()) % 20 == 0)
+                getNavigation().moveTo(gx, gs.getY(), gz, 1.1);
+            return;
+        }
+        if (!war && gs != null) guardSpot = null;
         if (war) {
             BlockPos centre = War.cityCentre() != null ? War.cityCentre() : post;
             LivingEntity best = null;
@@ -294,7 +334,7 @@ public class VillageDefender extends PathfinderMob implements Side.Sided {
                 if (m != null && m.distanceToSqr(centre.getX() + 0.5, m.getY(), centre.getZ() + 0.5) <= RUSH_RADIUS * RUSH_RADIUS) setTarget(m);
             }
             if (getTarget() == null) {
-                BlockPos to = knight() || War.cityGate() == null ? post : War.cityGate();
+                BlockPos to = knight() || War.cityGate() == null ? post : muster(centre, War.cityGate(), getId());
                 if (to != null && distanceToSqr(to.getX() + 0.5, to.getY(), to.getZ() + 0.5) > 9 && (now + getId()) % 40 == 0)
                     getNavigation().moveTo(to.getX() + 0.5, to.getY(), to.getZ() + 0.5, 1.0);
             }
@@ -385,7 +425,11 @@ public class VillageDefender extends PathfinderMob implements Side.Sided {
                     && !(hitBy(e, now) && fair(e))) continue;
             if (distanceToSqr(t) <= ARCHER_RANGE * ARCHER_RANGE && !found.contains(t)) found.add(t);
         }
-        found.sort(java.util.Comparator.comparingDouble(this::distanceToSqr));
+        // men first: an arrow does next to nothing to armour, so a tank or a Humvee counts as 40 blocks farther off
+        found.sort(java.util.Comparator.comparingDouble(e -> {
+            double d = Math.sqrt(distanceToSqr(e));
+            return e instanceof Machine && !(e instanceof Helicopter) ? d + 40 : d;
+        }));
         int rays = 0;
         for (LivingEntity e : found) {
             if (rays++ >= 3) break;
