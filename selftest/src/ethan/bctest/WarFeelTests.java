@@ -609,7 +609,9 @@ public final class WarFeelTests {
         }
         if (phase == 1 && t > 600) { pass(false, "T-W9f: the contested capture did not fall back (" + contestP0 + " -> " + Flag.progress + ")"); phase = 2; run(mc, () -> { if (guard != null) guard.discard(); Flag.reset(); cleanFrom = now(mc); }); }
         if (phase == 2 && Flag.progress >= 140 && Flag.progress < 160 && !shotFlag) { shotFlag = true; JetViewTests.shot(mc, "phase9-flag.png"); }
-        if (phase == 2 && Flag.captured && vicAt < 0) {
+        // phase 11C: Flag.captured is set on the server thread just before War.victory ends the war; the 11C full run read
+        // the result in between ("the war ended in ," empty). Judge once the war is over, or 40 ticks after the capture.
+        if (phase == 2 && Flag.captured && vicAt < 0 && (!War.active() || now(mc) - Flag.capturedAt > 40)) {
             vicAt = now(mc);
             long took = Flag.capturedAt - cleanFrom;
             pass(took >= 190 && took <= 215 && "VICTORY".equals(War.lastResult) && !War.active() && barSeen,

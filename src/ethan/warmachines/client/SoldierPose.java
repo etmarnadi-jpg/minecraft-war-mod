@@ -210,6 +210,17 @@ public final class SoldierPose {
         p.headPitch = 25f;
     }
 
+    /** Phase 11C, on the fast-rope: both fists on the rope in front of his face, one above the other, looking down past them. */
+    static void rope(P p) {
+        p.stance = 0f;
+        set(p.f, 0, 0, -1);
+        set(p.u, 0, 1, 0);
+        set(p.hr, -0.4f, -10.0f, -4.6f);
+        set(p.hl, 0.4f, -4.5f, -4.6f);
+        set(p.o, 0, 0, 0);
+        p.headPitch = 35f;
+    }
+
     /** The Humvee roof gun's turning point ahead of and above the gunner's feet (blocks) and its scale. */
     static final float HV_FWD = (float) (ethan.warmachines.entity.Humvee.PIVOT_FWD + ethan.warmachines.entity.Humvee.GUNNER_BACK),
             HV_UP = (float) (ethan.warmachines.entity.Humvee.PIVOT_Y - ethan.warmachines.entity.Humvee.GUNNER_FEET);
@@ -288,10 +299,11 @@ public final class SoldierPose {
             set(s.poleL, 0.6f, out ? 0.5f : 1f, out ? 0.6f : 0.2f);
             return;
         }
-        if (s.chute || s.heliPilot || s.kind == Soldier.Kind.PILOT) {
+        if (s.chute || s.rope || s.heliPilot || s.kind == Soldier.Kind.PILOT) {
             // no gun: the pilot never carries one (SPEC-07); a paratrooper's rifle is slung while he hangs under the canopy
-            if (!s.chute && !s.heliPilot) { s.posed = false; s.noGun = true; return; }
-            if (s.chute) chute(base); else heliPilot(base);
+            // or slides down a fast-rope
+            if (!s.chute && !s.rope && !s.heliPilot) { s.posed = false; s.noGun = true; return; }
+            if (s.rope) rope(base); else if (s.chute) chute(base); else heliPilot(base);
             s.posed = true;
             s.noGun = true;
             s.stance = base.stance; s.lean = base.lean; s.headPitch = base.headPitch; s.headRoll = 0f; s.leftFree = false;

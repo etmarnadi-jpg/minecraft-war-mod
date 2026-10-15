@@ -60,12 +60,31 @@ public class Soldier extends PathfinderMob implements Side.Sided {
     private static final EntityDataAccessor<Byte> DATA_FLAGS = SynchedEntityData.defineId(Soldier.class, EntityDataSerializers.BYTE);
     private static final EntityDataAccessor<Integer> DATA_SHOTS = SynchedEntityData.defineId(Soldier.class, EntityDataSerializers.INT);
 
-    public static final int AIMING = 1, FIRING = 2, RELOADING = 4;
+    public static final int AIMING = 1, FIRING = 2, RELOADING = 4, ROPING = 8;
     public static final int CAMO = 0, BLACK = 1, GOLD = 2, FACES = 6;
     /** A helicopter door gunner sees and fires this far (SPEC-07); his round flies a little further. */
     public static final double HELI_RANGE = 120, HELI_SHOT = 130;
     /** Self-test: when this paratrooper left the helicopter (game time), and when he landed. */
     public long jumpedAt = -1, landedAt = -1;
+    /**
+     * Phase 11C, the fast-rope: the helicopter whose rope he is on, its side (-1 left, +1 right), the rope's line (x, z)
+     * and when he took it. On the rope he slides down at ROPE_SPEED (with a short grip-on at the top and a brake at the
+     * foot), facing the helicopter, both hands on the rope, never hurt by the drop.
+     */
+    private Helicopter ropeHeli;
+    private int ropeSide;
+    private double ropeX, ropeZ;
+    private float ropeYaw;
+    private long ropeFrom = -1;
+    public static final double ROPE_SPEED = 0.35, ROPE_START = 0.12, ROPE_BRAKE = 0.15;
+    /** Phase 11C: in a war the paratroopers are the army's picked men: their rounds do the gun's damage x this (the others x
+     *  ModItems.SOLDIER_DAMAGE 0.45). Fair runs 1-4: squads of 8-12 died at the keep's door to 6 knights and swordsmen (an AK
+     *  round did 1.7 through a knight's plate), the flag never moved and the city held every war; at 0.8 the army won
+     *  fair runs 5-6 (8:18, 6:37), so 0.6. */
+    public static final float PARA_WAR_DAMAGE = 0.6f;
+    /** Self-test: men down a rope, the fastest slide speed seen (blocks a tick), falls taken after a rope (want 0). */
+    public static int ropeLanded, ropeFallHurt;
+    public static double ropeTopSpeed;
     /** Self-test: paratroopers landed, and how many of them were hurt on the way down. */
     public static int paraLanded, paraHurt;
     /** How far a soldier's round flies (they fight within 50 blocks; a shorter ray is a cheaper shot). */
@@ -168,6 +187,61 @@ public class Soldier extends PathfinderMob implements Side.Sided {
     public boolean aiming() { return (flags() & AIMING) != 0; }
     public boolean firing() { return (flags() & FIRING) != 0; }
     public boolean reloading() { return (flags() & RELOADING) != 0; }
+    /** Phase 11C: sliding down a fast-rope (server: the rope state; client: the synced flag). */
+    public boolean onRope() { return level().isClientSide() ? (flags() & ROPING) != 0 : ropeFrom >= 0; }
+
+    /** Takes the rope on this side of the helicopter (he has just left his cabin seat). */
+    public void startRope(Helicopter h, int side, long now) {
+        ropeHeli = h;
+        ropeSide = side;
+        Vec3 a = h.ropeAnchor(side);
+        Vec3 out = h.meshDir(side, 0, 0).normalize();   // outward from the door
+        ropeX = a.x; ropeZ = a.z;
+        // he faces the helicopter, the rope in front of his chest
+        ropeYaw = (float) (Mth.atan2(-out.z, -out.x) * Mth.RAD_TO_DEG) - 90f;
+        snapTo(a.x + out.x * 0.3, a.y - 1.9, a.z + out.z * 0.3, ropeYaw, 30f);
+        setDeltaMovement(Vec3.ZERO);
+        setNoGravity(true);
+        resetFallDistance();
+        getNavigation().stop();
+        jumpedAt = now;
+        ropeFrom = now;
+        entityData.set(DATA_FLAGS, (byte) ROPING);
+    }
+
+    /** The helicopter has to go: he keeps sliding down the line where the rope was. */
+    public void ropeLetGo() { ropeHeli = null; }
+
+    /** One tick on the rope: down the line, then on the ground he is landed (and marches like a paratrooper under a canopy did). */
+    private void ropeStep(ServerLevel level, long now) {
+        if (ropeHeli != null && (!ropeHeli.isAlive() || ropeHeli.isRemoved() || !ropeHeli.ropesOut())) ropeHeli = null;
+        Vec3 out = Vec3.directionFromRotation(0, ropeYaw).scale(-0.3);   // from the rope to his body (behind his front)
+        if (ropeHeli != null) { Vec3 a = ropeHeli.ropeAnchor(ropeSide); ropeX = a.x; ropeZ = a.z; }
+        double gx = ropeX + out.x, gz = ropeZ + out.z;
+        int gy = level.getHeight(net.minecraft.world.level.levelgen.Heightmap.Types.MOTION_BLOCKING, Mth.floor(gx), Mth.floor(gz));
+        double left = getY() - gy;
+        if ((onGround() && now - ropeFrom > 3) || left <= 0.05 || isInWater() || now - ropeFrom > 400) {
+            ropeFrom = -1;
+            ropeHeli = null;
+            setNoGravity(false);
+            setDeltaMovement(Vec3.ZERO);
+            resetFallDistance();
+            entityData.set(DATA_FLAGS, (byte) 0);
+            ropeLanded++;
+            landed(level, now);
+            return;
+        }
+        long t = now - ropeFrom;
+        double v = t < 4 ? ROPE_START : left < 2.5 ? ROPE_BRAKE : ROPE_SPEED;
+        v = Math.min(v, left);
+        ropeTopSpeed = Math.max(ropeTopSpeed, v);
+        setDeltaMovement((gx - getX()) * 0.5, -v, (gz - getZ()) * 0.5);
+        setYRot(ropeYaw); setYBodyRot(ropeYaw); setYHeadRot(ropeYaw);
+        setXRot(30f);
+        resetFallDistance();
+        getNavigation().stop();
+        if (flags() != ROPING) entityData.set(DATA_FLAGS, (byte) ROPING);
+    }
     public int shotsSynced() { return entityData.get(DATA_SHOTS); }
 
     public void setMode(Mode m) {
@@ -254,6 +328,8 @@ public class Soldier extends PathfinderMob implements Side.Sided {
         // helicopter crew: safe while the helicopter is at 25% health or more (SPEC-07)
         if (getVehicle() instanceof Helicopter h && h.shields(this, source)) return false;
         if (getVehicle() instanceof Parachute && source.is(net.minecraft.tags.DamageTypeTags.IS_FALL)) return false;
+        // phase 11C: never hurt by the fast-rope drop (on the rope, or the first second after it)
+        if (source.is(net.minecraft.tags.DamageTypeTags.IS_FALL) && (ropeFrom >= 0 || landedAt >= 0 && level.getGameTime() - landedAt < 20 && jumpedAt >= 0)) { ropeFallHurt++; return false; }
         boolean hurt = super.hurtServer(level, source, amount);
         if (hurt && kind() == Kind.PARATROOPER && jumpedAt >= 0 && landedAt < 0) paraHurt++;
         return hurt;
@@ -373,6 +449,8 @@ public class Soldier extends PathfinderMob implements Side.Sided {
             reloadDoneCount++;
             level.playSound(null, getX(), getY(), getZ(), SoundEvents.CROSSBOW_LOADING_END, SoundSource.HOSTILE, 0.7f, 1.2f);
         }
+        // phase 11C: on a fast-rope he does nothing else (no aim, no walking: both hands on the rope)
+        if (ropeFrom >= 0) { target = null; candidates.clear(); ropeStep(level, now); return; }
         Entity veh = getVehicle();
         boolean heli = veh instanceof Helicopter;
         boolean gunSeat = veh instanceof GunMount gm && gm.isGunSeat(this);
@@ -536,7 +614,7 @@ public class Soldier extends PathfinderMob implements Side.Sided {
         long t0 = System.nanoTime();
         if (sniper) { Shooting.whiteTracer = true; sniperShots++; }
         float hpBefore = target instanceof LivingEntity tl ? tl.getHealth() + tl.getAbsorptionAmount() : 0f;
-        Shooting.shoot(this, from, dir, range, sniper ? 0f : mounted ? 1.0f : gun.spreadDeg + ModItems.SOLDIER_EXTRA_SPREAD, mounted ? ModItems.MOUNT_GUN_DAMAGE : gun.damage * ModItems.SOLDIER_DAMAGE,
+        Shooting.shoot(this, from, dir, range, sniper ? 0f : mounted ? 1.0f : gun.spreadDeg + ModItems.SOLDIER_EXTRA_SPREAD, mounted ? ModItems.MOUNT_GUN_DAMAGE : gun.damage * (kind() == Kind.PARATROOPER && ethan.warmachines.War.active() ? PARA_WAR_DAMAGE : ModItems.SOLDIER_DAMAGE),
                 Math.max(0f, gun.blastPower), gun.sound, gun.pitch, 1.1f, gun.flash);   // never the pistol's block breaking: see PROGRESS.md
         Shooting.whiteTracer = false;
         if (sniper && target instanceof LivingEntity tl2) {

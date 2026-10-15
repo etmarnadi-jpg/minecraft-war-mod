@@ -53,6 +53,15 @@ public abstract class TestMixin implements ethan.bctest.Acc {
     private static final boolean FULL_RUN = System.getenv("BCTEST_ONLY") == null || System.getenv("BCTEST_ONLY").isEmpty();
 
     private static void log(String s) { System.out.println("[BCTEST] " + s); }
+    private static volatile int srvAck = -1;
+    private static int barrierAt = -1, barrierWait = 0;
+    /** True while the server has not yet run the tasks posted before this client tick (then n is held). */
+    private static boolean serverBehind(Minecraft mc) {
+        if (barrierAt != n) { barrierAt = n; barrierWait = 0; final int k = n; mc.getSingleplayerServer().execute(() -> srvAck = k); }
+        if (srvAck != n && barrierWait++ < 200) { n--; return true; }
+        if (barrierWait > 2) log("dbg the server was behind at n=" + n + ": waited " + barrierWait + " ticks");
+        return false;
+    }
 
     @Inject(method = "tick", at = @At("TAIL"))
     private void bctest$tick(CallbackInfo ci) {
@@ -72,6 +81,11 @@ public abstract class TestMixin implements ethan.bctest.Acc {
                 return;
             }
             if ((ONLY_BIG || ONLY_SOLDIERS || ONLY_CITY || ONLY_HELI || ONLY_MORE || ONLY_JV || ONLY_OPEN || ONLY_JET || ONLY_WALK || ONLY_WARFEEL || ONLY_WARBUILD || ONLY_WARBUILD2 || ONLY_WAR || ONLY_FAIR) && n >= 40) { if (n == 40) { mc.options.keyShift.setDown(false); log("BCTEST_ONLY=" + System.getenv("BCTEST_ONLY") + ": only those checks run (a quick debug run, not the full suite)"); gTest = 8; vStage = 0; vT = 0; } vehicleTests(mc); return; }
+            // phase 11C: the tank and car checks (10-14) post server work at n 190/240/262/270 and judge it a few client ticks
+            // later; in the 11C full run the server ran 14+ client ticks behind just after the world loaded (check 12's server
+            // line came after check 14's), so 12 and 14 failed on a race. Hold the count here until the server has run
+            // everything posted before (at most 200 ticks).
+            if ((n == 192 || n == 241 || n == 263 || n == 271) && serverBehind(mc)) return;
             if (n == 0) {
                 var server = mc.getSingleplayerServer();
                 server.execute(() -> {
@@ -4133,7 +4147,7 @@ public abstract class TestMixin implements ethan.bctest.Acc {
                     hNext(mc);
                 }
             }
-            case 5 -> {   // T-H5: 20 paratroopers out of 5 helicopters 70 up: all down alive in 30 s, no fall damage, canopies seen, then they march
+            case 5 -> {   // T-H5 (phase 11C, Ethan's fast-rope): 20 paratroopers out of 5 helicopters down ropes: all down alive, no fall damage, the ropes out and in again, then they march
                 if (hT == 1) server.execute(() -> {
                     var np = gp(mc);
                     var l = np.level();
@@ -4141,8 +4155,14 @@ public abstract class TestMixin implements ethan.bctest.Acc {
                     ethan.warmachines.War.setActive(false);
                     ethan.warmachines.entity.Soldier.paraHurt = 0;
                     ethan.warmachines.entity.Soldier.paraLanded = 0;
+                    ethan.warmachines.entity.Soldier.ropeLanded = 0;
+                    ethan.warmachines.entity.Soldier.ropeFallHurt = 0;
+                    ethan.warmachines.entity.Soldier.ropeTopSpeed = 0;
                     ethan.warmachines.entity.Parachute.opened = 0;
                     ethan.warmachines.entity.Helicopter.drops = 0;
+                    ethan.warmachines.entity.Helicopter.ropesOut = 0;
+                    ethan.warmachines.entity.Helicopter.ropesIn = 0;
+                    ethan.warmachines.entity.Helicopter.ropeSlides = 0;
                     var g = net.minecraft.world.entity.EntityTypes.IRON_GOLEM.create(l, EntitySpawnReason.COMMAND);
                     Vec3 gp = hv(70, 0, -30);
                     g.snapTo(gp.x, gp.y, gp.z, 0f, 0f); g.setNoAi(true); g.setPersistenceRequired(); l.addFreshEntity(g); hUnits.add(g);
@@ -4159,49 +4179,74 @@ public abstract class TestMixin implements ethan.bctest.Acc {
                     }
                     np.setGameMode(net.minecraft.world.level.GameType.CREATIVE);
                     np.getAbilities().flying = true; np.onUpdateAbilities();
-                    np.teleportTo(hv(50, 42, 78).x, hv(50, 42, 78).y, hv(50, 42, 78).z);
-                    log("dbg T-H5 " + hParas.size() + " paratroopers aboard 5 helicopters 70 up");
+                    np.teleportTo(hv(50, 22, 62).x, hv(50, 22, 62).y, hv(50, 22, 62).z);
+                    log("dbg T-H5 " + hParas.size() + " paratroopers aboard 5 helicopters 70 up, to fast-rope down");
                     hG0 = l.getGameTime();
+                    hMinY = 1e9; hMaxY = 0; hTop = 0;
                 });
-                if (hT > 6) { mc.player.getAbilities().flying = true; if (!hShot2) aim(mc, hv(50, 40, 20)); }
-                if (hT > 20 && !hShot1) {
-                    long open = java.util.stream.StreamSupport.stream(mc.level.entitiesForRendering().spliterator(), false)
-                            .filter(e -> e instanceof ethan.warmachines.entity.Parachute p && p.landedFor() < 0 && p.tickCount > 14).count();
-                    if (open >= 8) { hideHud(mc, true); hShot1 = true; hMark = hT; }
+                if (hT > 6) { mc.player.getAbilities().flying = true; if (!hShot2) aim(mc, hv(50, 10, 20)); }
+                // the most ropes out at once and the most men on them (what the camera sees), and whether every rope went in again
+                if (hT > 20 && hT % 2 == 0) {
+                    int out = 0, men = 0, mid = 0;
+                    for (var e : mc.level.entitiesForRendering()) {
+                        if (e instanceof ethan.warmachines.entity.Helicopter h && h.ropeShown > 0.99f) out++;
+                        if (e instanceof ethan.warmachines.entity.Soldier so && so.onRope()) { men++; if (e.getY() > ha.getY() + 3 && e.getY() < ha.getY() + 10) mid++; }
+                    }
+                    hMaxY = Math.max(hMaxY, out);
+                    hTop = Math.max(hTop, men);
+                    if (hT % 10 == 0 && men > 0) {   // where the men on the ropes are, the client's and the server's (phase 11C)
+                        StringBuilder sb = new StringBuilder();
+                        int n = 0;
+                        for (var e : mc.level.entitiesForRendering()) if (e instanceof ethan.warmachines.entity.Soldier so && so.onRope() && n++ < 3) {
+                            var se = server.overworld().getEntity(e.getId());
+                            sb.append(" | id ").append(e.getId()).append(" client y ").append(f1(e.getY() - ha.getY())).append(" passenger ").append(e.isPassenger())
+                                    .append(" server y ").append(se == null ? "-" : f1(se.getY() - ha.getY())).append(" passenger ").append(se != null && se.isPassenger());
+                        }
+                        log("dbg T-H5 t" + hT + " ropes out " + out + ", men on ropes " + men + sb);
+                    }
+                    // the picture once 4 men are half way down (the first run took it as they left the doors: ropes, nobody on them)
+                    if (!hShot1 && out >= 3 && mid >= 4) { hideHud(mc, true); hShot1 = true; hMark = hT; log("dbg T-H5 picture: " + out + " helicopters with ropes out, " + men + " men on ropes, " + mid + " half way down"); }
                 }
-                if (hShot1 && hMark > 0 && hT == hMark + 3) shot(mc, "heli_paratroopers.png");
+                if (hShot1 && hMark > 0 && hT == hMark + 3) shot(mc, "heli_fastrope.png");
                 if (hShot1 && hMark > 0 && hT == hMark + 5) {
-                    // close to one canopy
+                    // close to one man on a rope
                     var p = java.util.stream.StreamSupport.stream(mc.level.entitiesForRendering().spliterator(), false)
-                            .filter(e -> e instanceof ethan.warmachines.entity.Parachute q && q.landedFor() < 0 && e.getY() > ha.getY() + 12).findFirst().orElse(null);
-                    if (p != null) { hShot2 = true; hX0 = p.getX(); hY0 = p.getY(); hZ0 = p.getZ(); mc.player.setPos(p.getX() + 6.5, p.getY() + 1.5, p.getZ() + 7.5); }
+                            .filter(e -> e instanceof ethan.warmachines.entity.Soldier so && so.onRope() && e.getY() > ha.getY() + 4 && e.getY() < ha.getY() + 10).findFirst().orElse(null);
+                    if (p != null) { hShot2 = true; hX0 = p.getX(); hY0 = p.getY(); hZ0 = p.getZ(); mc.player.setPos(p.getX() + 4.5, p.getY() + 1.0, p.getZ() + 5.5); }
                 }
-                if (hShot2 && hT > hMark + 5 && hT < hMark + 12) aim(mc, new Vec3(hX0, hY0 + 2.0, hZ0));
-                if (hShot2 && hT == hMark + 9) shot(mc, "heli_canopy_close.png");
+                if (hShot2 && hT > hMark + 5 && hT < hMark + 12) aim(mc, new Vec3(hX0, hY0 + 1.5, hZ0));
+                if (hShot2 && hT == hMark + 8) shot(mc, "heli_fastrope_close.png");
                 if (hT == hMark + 12 && hShot1) hideHud(mc, false);
-                if (hT >= 3 && !hBusy && (gt >= 1000 || (ethan.warmachines.entity.Soldier.paraLanded >= 20 && gt >= 200))) {
+                if (hT >= 3 && !hBusy && (gt >= 1200 || (ethan.warmachines.entity.Soldier.paraLanded >= 20 && gt >= 200))) {
                     hBusy = true;
                     hMark2 = hT;
                 }
                 if (hBusy && hT == hMark2 + 2) server.execute(() -> { hLandPos.clear(); for (var s : hParas) hLandPos.add(s.position()); });
                 if (hBusy && hT == hMark2 + 122) {
                     final boolean picOk = hShot1;   // hNext resets the flag before the server runs the check
+                    final double mostOut = hMaxY, mostMen = hTop;
                     server.execute(() -> {
-                        int alive = 0, landed = 0, slow = 0, moved = 0, chute = 0;
+                        int alive = 0, landed = 0, slow = 0, moved = 0, full = 0, ropesNow = 0;
                         long worst = 0;
                         for (int i = 0; i < hParas.size(); i++) {
                             var s = hParas.get(i);
                             if (s.isAlive()) alive++;
-                            if (s.landedAt >= 0) { landed++; worst = Math.max(worst, s.landedAt - s.jumpedAt); if (s.landedAt - s.jumpedAt > 600) slow++; }
+                            if (s.isAlive() && s.getHealth() >= s.getMaxHealth() - 0.01f) full++;
+                            if (s.landedAt >= 0) { landed++; worst = Math.max(worst, s.landedAt - s.jumpedAt); if (s.landedAt - s.jumpedAt > 120) slow++; }
                             if (i < hLandPos.size() && s.position().distanceTo(hLandPos.get(i)) > 2.0) moved++;
                         }
-                        boolean ok = hParas.size() == 20 && alive == 20 && landed == 20 && slow == 0 && ethan.warmachines.entity.Soldier.paraHurt == 0
-                                && ethan.warmachines.entity.Parachute.opened >= 20 && moved >= 18 && picOk;
-                        log((ok ? "PASS" : "FAIL") + " T-H5: " + ethan.warmachines.entity.Helicopter.drops + " jumped from 70 up, " + ethan.warmachines.entity.Parachute.opened + " canopies opened, "
-                                + landed + " of " + hParas.size() + " down (slowest " + f1(worst / 20.0) + " s from the door, want 30 or less), alive " + alive + ", hurt while coming down "
-                                + ethan.warmachines.entity.Soldier.paraHurt + " (want 0), sink speed " + f2(ethan.warmachines.entity.Parachute.lastSink) + " blocks/tick; marching 6 s after: "
-                                + moved + " moved 2+ blocks (want 18+); canopies in the picture: " + picOk);
-                        log("dbg T-H5 free-fall ticks " + ethan.warmachines.entity.Soldier.freeFallCalls + "; canopy refused " + ethan.warmachines.entity.Parachute.openFails + "; last: " + ethan.warmachines.entity.Soldier.lastFreeFall);
+                        for (var h : hFleet) if (h.isAlive() && h.ropesOut()) ropesNow++;
+                        double speed = ethan.warmachines.entity.Soldier.ropeTopSpeed * 20;
+                        boolean ok = hParas.size() == 20 && alive == 20 && full == 20 && landed == 20 && ethan.warmachines.entity.Soldier.ropeLanded == 20 && slow == 0
+                                && ethan.warmachines.entity.Soldier.paraHurt == 0 && ethan.warmachines.entity.Parachute.opened == 0
+                                && ethan.warmachines.entity.Helicopter.ropesOut == 5 && ethan.warmachines.entity.Helicopter.ropesIn == 5 && ropesNow == 0
+                                && speed >= 6 && speed <= 8 && moved >= 18 && picOk;
+                        log((ok ? "PASS" : "FAIL") + " T-H5: " + ethan.warmachines.entity.Helicopter.ropeSlides + " took a fast-rope (want 20), " + ethan.warmachines.entity.Soldier.ropeLanded
+                                + " down a rope and " + landed + " of " + hParas.size() + " landed (the slowest " + f1(worst / 20.0) + " s from the door to the ground, want 6 or less), alive " + alive
+                                + ", unhurt " + full + " (want 20; hurt on the way down " + ethan.warmachines.entity.Soldier.paraHurt + ", falls the rope took off " + ethan.warmachines.entity.Soldier.ropeFallHurt
+                                + "), parachutes " + ethan.warmachines.entity.Parachute.opened + " (want 0); ropes out " + ethan.warmachines.entity.Helicopter.ropesOut + " and in again "
+                                + ethan.warmachines.entity.Helicopter.ropesIn + " (want 5 and 5), still out now " + ropesNow + ", seen at once " + (int) mostOut + " helicopters with ropes and " + (int) mostMen
+                                + " men on them; slide speed " + f1(speed) + " blocks a second (want 6 to 8); marching 6 s after: " + moved + " moved 2+ blocks (want 18+); the picture: " + picOk);
                         hClear(gp(mc).level());
                     });
                     hNext(mc);
@@ -4359,7 +4404,7 @@ public abstract class TestMixin implements ethan.bctest.Acc {
                 if (sPic >= sPics.size()) {
                     StringBuilder b = new StringBuilder();
                     for (var p : sPics) b.append(p[0]).append(' ');
-                    log("PASS T-H8: helicopter pictures taken (" + b.toString().trim() + " + heli_door_guns_firing.png heli_fleet_far.png heli_fleet_near.png heli_paratroopers.png heli_canopy_close.png heli_crash_spin.png heli_captain_arrives.png): the builder reads each one");
+                    log("PASS T-H8: helicopter pictures taken (" + b.toString().trim() + " + heli_door_guns_firing.png heli_fleet_far.png heli_fleet_near.png heli_fastrope.png heli_fastrope_close.png heli_crash_spin.png heli_captain_arrives.png): the builder reads each one");
                     log("dbg T-H perf: server heli avg " + String.format(java.util.Locale.ROOT, "%.3f", ethan.warmachines.PerfStats.SERVER.avgMs("heli")) + " ms, parachute avg "
                             + String.format(java.util.Locale.ROOT, "%.3f", ethan.warmachines.PerfStats.SERVER.avgMs("parachute")) + " ms; client heli-render avg "
                             + String.format(java.util.Locale.ROOT, "%.3f", ethan.warmachines.PerfStats.CLIENT.avgMs("heli-render")) + " ms, chute-render avg "

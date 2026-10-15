@@ -101,7 +101,7 @@ public final class WarManager {
         int line;
         boolean done, lostLogged;
         LivingEntity chase;
-        long nearAt;
+        long nearAt, musterUntil = -1;
         String why = "";
         final java.util.Set<Integer> skip = new java.util.HashSet<>();
 
@@ -125,7 +125,19 @@ public final class WarManager {
     public static volatile String breachedBy = "";
     /** Seconds into the war before the first paratrooper drop on the keep. */
     public static final int DROP_FROM = 420;
+    /** Phase 11C: gunships that drop together each minute (was 1: 2 paratroopers a minute died at the keep's door). */
+    public static final int DROP_TOGETHER = 3;
+    /** Phase 11C: fresh paratroopers a gunship takes on at home (its whole cabin; 2 died one by one at the keep's door in fair runs 1-2). */
+    public static final int PARA_RELOAD = 4;
+    /** Phase 11C: landed paratroopers wait where they landed until this many stand together (or PARA_MUSTER ticks), then go in as one. */
+    public static final int PARA_SQUAD = 8, PARA_MUSTER = 400;
+    public static int squadsIn;
     private static long lastDrop;
+    private static int dropLeft;
+    /** Phase 11C: where each paratrooper of a drop belongs (his gunship's pad), so he walks home after the war. */
+    private static final Map<UUID, Vec3> PARA_HOME = new HashMap<>();
+    /** Self-test and the minute line: paratroopers who landed and joined the attack this war. */
+    public static int parasJoined, paraReloads, paraLanded0, paraHurt0, jumps0;
     public static int jetPasses, maxJetPasses, tanksInside, landed, writtenOff, chargesBlown, unloads, baysLaunched, paraDrops, retiredHelis, repairedHelis;
     public static volatile int cityFighters = -1, citySeenMax, attackers, militaryAlive;
     public static volatile int bigTankMaxStuck, maxStuckTicks;
@@ -195,6 +207,8 @@ public final class WarManager {
             if (running) {
                 if (now % 40 == 3) refreshCity(l, now);
                 if (now % 40 == 23) checkEnd(server, l, now);
+                if (now % 40 == 33) checkReinforce(l, now);
+                reinfSpawn(l, now);
                 if (now % 40 == 13) checkBreach(l, now);
                 if ((now - t0) % 1200 == 0 && now > t0) minuteLine(l, now);
                 if (tickets != null) cityTickets(l, tickets);
@@ -238,6 +252,7 @@ public final class WarManager {
                     }
                 }
             }
+            if (!running && now % 20 == 0) reinfGoHome(l);
             if (!running && now % 100 == 0) {
                 boolean any = false;
                 for (Unit u : UNITS) if (!u.done && u.alive()) { any = true; break; }
@@ -268,7 +283,10 @@ public final class WarManager {
         Shooting.keepBlock = WarManager::keepBelow;
         rnd = seed >= 0 ? new Random(seed) : new Random();
         breached = false; breachAt = -1; breachedBy = "";
-        jetPasses = 0; maxJetPasses = 0; tanksInside = 0; chargesBlown = 0; unloads = 0; baysLaunched = 0; paraDrops = 0; retiredHelis = 0; repairedHelis = 0; lastDrop = -100000;
+        jetPasses = 0; maxJetPasses = 0; tanksInside = 0; chargesBlown = 0; unloads = 0; baysLaunched = 0; paraDrops = 0; retiredHelis = 0; repairedHelis = 0; lastDrop = -100000; dropLeft = 0; parasJoined = 0; paraReloads = 0; squadsIn = 0; paraLanded0 = Soldier.paraLanded; paraHurt0 = Soldier.paraHurt; jumps0 = Helicopter.drops;
+        PARA_HOME.clear();
+        reinfAt = -1; reinfAtSecs = -1; reinfWhy = ""; reinfCalls = 0; reinfSpawned = 0; reinfArrived = 0; reinfKills = 0; attStart = 0; reinfNext = 0; reinfArmyShare = -1; reinfCityShare = -1; reinfFlagPct = -1;
+        REINF_SEEN.clear();
         cityFighters = -1; citySeenMax = 0; bigTankMaxStuck = 0; maxStuckTicks = 0;
         errors = 0; lastError = ""; hops = 0; farHops = 0; waterTurns = 0; routeSkips = 0; sideHops = 0; maxStuckRole = "";
         minutes.clear();
@@ -282,7 +300,10 @@ public final class WarManager {
         AABB box = new AABB(Vec3.atCenterOf(WarBuild.baseCentre), Vec3.atCenterOf(WarBuild.baseCentre)).inflate(120, 70, 130);
         List<Entity> found = new ArrayList<>(l.getEntities((Entity) null, box, e -> e.isAlive() && isOurs(e)));
         for (Entity e : seen) if (!found.contains(e)) found.add(e);
-        for (Entity e : l.getAllEntities()) if (e.isAlive() && e.entityTags().contains("war_unit") && !found.contains(e) && isOurs(e)) found.add(e);
+        // phase 11C: an earlier war's reinforcement wave never stays on at the base (the army would grow every war)
+        for (Entity e : l.getAllEntities()) if (e.isAlive() && e.entityTags().contains(REINF_TAG)) { found.remove(e); reinfRemove(e); }
+        for (Entity e : l.getAllEntities()) if (e.isAlive() && e.entityTags().contains("war_unit") && !found.contains(e) && isOurs(e) && !e.entityTags().contains(REINF_TAG)) found.add(e);
+        found.removeIf(e -> e.isRemoved() || e.entityTags().contains(REINF_TAG));
         // a player's machine (he rides it, or drives a docked tank) is his: the AI never takes it
         found.removeIf(e -> e.getRootVehicle() != e && !(e instanceof Soldier) || hasPlayer(e) || e instanceof Helicopter h && h.isCaptain());
         // sort: the order things leave in
@@ -555,6 +576,14 @@ public final class WarManager {
 
     /** In front of the keep's door (the keep: x -20..19, z -90..-51 of the city, its door on the gate's side at z -51):
      *  the paratroopers' drop point. */
+    /** Phase 11C: the k-th fast-rope spot of a drop, on the main street in front of the keep (12 apart). */
+    public static Vec3 ropeSpot(int k) {
+        BlockPos f = War.flag();
+        double fx = f == null ? 0 : Math.floor(local(false, Vec3.atCenterOf(f))[0]);
+        // 12 apart from 9 in front of the door (20 apart from 11 in fair runs 1-2: the men reached the door one group at a time)
+        return city(fx, 1, -42 + 12 * k);
+    }
+
     static Vec3 keepDoor() {
         BlockPos f = War.flag();
         if (f == null) return city(0, 1, -45);
@@ -994,8 +1023,20 @@ public final class WarManager {
         if (s.kind() == Soldier.Kind.PILOT) { walkHome(u, s); return; }
         Vec3 want;
         if (s.kind() == Soldier.Kind.PARATROOPER && War.flag() != null && hdist(s.position(), Vec3.atCenterOf(War.flag())) < 120) {
-            // landed up on the keep: to the flag itself; landed below: into the hall under it
+            // landed up on the keep: to the flag itself; landed below: into the hall under it; phase 11C: first they gather
+            // where they landed until PARA_SQUAD of them stand together or PARA_MUSTER ticks have gone (fair runs 1-3: they
+            // walked in one by one and the hall's guards cut them down at the door, 2 to 4 at a time)
             want = s.getY() > War.flag().getY() - 12 ? Vec3.atBottomCenterOf(War.flag()) : keepHall(); u.why = "flag";
+            if (u.musterUntil > 0) {
+                int near = 0;
+                for (Unit o : UNITS)
+                    if (o.role == Role.TROOP && o.alive() && o.e.getVehicle() == null && o.e instanceof Soldier so && so.kind() == Soldier.Kind.PARATROOPER && o.e.distanceTo(s) < 24) near++;
+                if (near >= PARA_SQUAD || now >= u.musterUntil) {
+                    if (near >= PARA_SQUAD) for (Unit o : UNITS) if (o.musterUntil > 0 && o.alive() && o.e.distanceTo(s) < 24) o.musterUntil = 0;   // the whole squad goes
+                    u.musterUntil = 0;
+                    squadsIn++;
+                } else { want = s.position(); u.why = "muster"; }
+            }
         } else if (u.role == Role.SNIPER) {
             if (u.slot == null) u.slot = perch(l, u.line);
             want = u.slot; u.why = "perch";
@@ -1310,6 +1351,11 @@ public final class WarManager {
                 if ((now + u.idx) % 20 == 0) h.heal(4f);
                 if (h.getHealth() >= h.getMaxHealth() * 0.9f) {
                     u.retired = false; repairedHelis++;
+                    // phase 11C: sent home in the middle of a drop (men still aboard) or after it: ready for another drop
+                    if (u.dropped) {
+                        if (!h.hasParatroopers() && h.reloadParatroopers(l, PARA_RELOAD) > 0) paraReloads++;
+                        u.dropped = !h.hasParatroopers();
+                    }
                     System.out.println("[war] a gunship is repaired and flies back to the fight");
                     stage(u, 0, now);
                 }
@@ -1333,20 +1379,52 @@ public final class WarManager {
                 // the air assault on the keep: from 7 minutes on, one gunship a minute with its paratroopers still aboard
                 // (phase 11 round 2: was every third gunship from 5:30; the 3 chosen ones were often shot down first,
                 // and a win at 5:57 broke the 6-minute rule)
-                if (!u.dropped && breached && now - t0 > 20 * DROP_FROM && now - lastDrop >= 1200 && War.flag() != null && h.hasParatroopers()) {
+                // phase 11C: DROP_TOGETHER gunships go in together each minute (the first that is ready opens the minute,
+                // the next ready ones within 10 s join it)
+                boolean ready = !u.dropped && breached && now - t0 > 20 * DROP_FROM && War.flag() != null && h.hasParatroopers();
+                // phase 11C: a gunship whose paratroopers were shot in its cabin goes home for fresh ones a minute before the
+                // drops start (fair run 1 of the rope version: 3 gunships went in with 3 men between them)
+                if (!u.dropped && !h.hasParatroopers() && now - t0 > 20 * (DROP_FROM - 60)) {
                     u.dropped = true;
-                    lastDrop = now;
+                    h.returnBase();
+                    System.out.println("[war] a gunship has lost its paratroopers and goes home for more");
+                    stage(u, 4, now);
+                    break;
+                }
+                if (ready && now - lastDrop >= 1200) { lastDrop = now; dropLeft = DROP_TOGETHER; }
+                if (ready && dropLeft > 0 && now - lastDrop < 200) {
+                    int k = DROP_TOGETHER - dropLeft;   // 0, 1, 2: down the main street from the keep's door
+                    dropLeft--;
+                    u.dropped = true;
                     paraDrops++;
+                    for (Entity p : h.getPassengers())
+                        if (p instanceof Soldier so && so.kind() == Soldier.Kind.PARATROOPER) PARA_HOME.put(so.getUUID(), h.home() != null ? h.home() : u.home);
                     // phase 11B: in front of the keep's door, not on its roof. Up on the roof they held the flag tower
                     // while the hall's guards 32 blocks below held the hall: neither side could reach the other and the
                     // keep stayed "contested" to the end; now they land, go in and fight for the hall
-                    h.drop(keepDoor());
-                    System.out.println("[war] a gunship goes in to drop its paratroopers on the keep");
+                    // phase 11C: each gunship of a drop has its own spot (round 1 sent two to the same point: they pushed
+                    // each other off it and hardly ever stood still long enough to drop; 2 of 16 men came down). The spots
+                    // are 20 apart: gunships keep 16 from each other (Helicopter's separation push, and one climbs 9 while
+                    // the other sinks 9), so 9 apart (round 3) still kept all but one from hovering still at the drop
+                    // height. With Ethan's fast-ropes (the gunship hovers 13 up) they are on the open main street that
+                    // runs from the keep's door to the crossroads, 11, 31 and 51 from the door
+                    h.drop(ropeSpot(k));
+                    System.out.println("[war] a gunship goes in to drop its paratroopers on the keep (spot " + k + ")");
                     stage(u, 4, now);
                 } else if ((now - u.stageAt) % 600 < 10) orbit(u, h);   // every 30 s: the quietest place to circle
             }
             case 4 -> { if (m == Helicopter.Mode.PARKED || m == Helicopter.Mode.LAND) stage(u, 5, now); }
-            default -> { if (m == Helicopter.Mode.PARKED) stage(u, 0, now); }   // home again: back to the fight
+            default -> {
+                if (m == Helicopter.Mode.PARKED) {
+                    // home again: back to the fight; phase 11C: with a full cabin of fresh paratroopers from the base for another drop
+                    // (before, each gunship dropped once: 16 men for the whole war; 2 a gunship died one by one at the keep's door)
+                    if (u.dropped && !h.hasParatroopers()) {
+                        int n = h.reloadParatroopers(l, PARA_RELOAD);
+                        if (n > 0) { u.dropped = false; paraReloads++; System.out.println("[war] a gunship takes " + n + " fresh paratroopers on board at the base"); }
+                    }
+                    stage(u, 0, now);
+                }
+            }
         }
     }
 
@@ -1364,6 +1442,275 @@ public final class WarManager {
         if (u.orbitCentre != null && hdist(u.orbitCentre, best) < 1 && h.mode() == Helicopter.Mode.ORBIT) return;
         u.orbitCentre = best;
         h.orbit(best, 40, 30 + (u.idx % 4) * 5, u.idx * Math.PI * 2 / 10.0);
+    }
+
+    // ------------------------------------------------------------------ phase 11C: the reinforcement wave
+    /*
+     * Ethan's story arc (phase 11C): the army goes in strong, the city's engines, golems and walls turn it, and when the
+     * army is really losing a big second wave comes from the base: two jets first, then two gunships whose paratroopers
+     * fast-rope down outside the gate, then a column down the road (tanks, gun Humvees, troop trucks with 10 soldiers
+     * each), with a horn call and "Reinforcements are coming in!" for everyone. Never before minute 3, at most once a
+     * war, never for an army that is doing as well as the city or better.
+     */
+    public static final String REINF_TAG = "war_reinf";
+    /** Not before this many seconds into the war. */
+    public static final int REINF_FROM = 180;
+    /** The army is losing when its attackers are under this share of its start and under the city's own share. */
+    public static final double REINF_RATIO = 0.45;
+    /** The wave in the order it leaves the base: j jet, h gunship (4 paratroopers), t tank, g gun Humvee, r troop truck (10 soldiers). */
+    public static final String REINF_PLAN = "jjhhtgrtgr";
+    public static final int REINF_TRUCK = 10;
+    public static volatile long reinfAt = -1, reinfAtSecs = -1;
+    public static volatile String reinfWhy = "";
+    public static volatile int reinfCalls, reinfSpawned, reinfArrived, reinfKills, attStart, reinfRemoved;
+    public static volatile double reinfArmyShare = -1, reinfCityShare = -1;
+    public static volatile int reinfFlagPct = -1;
+    private static int reinfNext;
+    private static long reinfLast;
+    private static final Set<UUID> REINF_SEEN = new HashSet<>();
+
+    /** Below this share of its own start the city is all but beaten: the army is winning and gets no help. */
+    public static final double REINF_CITY_BEATEN = 0.10;
+
+    /**
+     * Why the army gets its reinforcements now, or null (no help): a pure rule, so the self-test can try it on numbers.
+     * Winning (no help): the flag half taken or more, or the city down to a tenth of its fighters. Losing: the army's
+     * attackers under REINF_RATIO of its start, or the gate still standing after 5 minutes. (Fair run 1 of the rope
+     * version: the army fell to 36% but the city to 6%, so a rule that compared the two shares never called the wave,
+     * and the city still held the keep to 12:00 with 7 men; how many are left is not who is winning.)
+     */
+    public static String reinforceWhy(long secs, int att, int start, int city, int cityMax, boolean breached, int flagPct) {
+        if (secs < REINF_FROM || start <= 0 || cityMax <= 0 || att < 0 || city < 0) return null;
+        double a = att / (double) start, c = city / (double) cityMax;
+        if (flagPct >= 50 || c <= REINF_CITY_BEATEN) return null;   // winning: no help
+        if (a < REINF_RATIO)
+            return String.format(Locale.ROOT, "the army is down to %d of its %d attackers (%.0f%%) and the city holds (%d of %d fighters, the flag %d%%)", att, start, a * 100, city, cityMax, flagPct);
+        if (secs >= 300 && !breached)
+            return String.format(Locale.ROOT, "the gate still stands after %d s (the army at %.0f%%, the city at %.0f%%)", secs, a * 100, c * 100);
+        return null;
+    }
+
+    /** Phase 11C, the self-test's wave picture only (BCTEST_WAVE=1): call the wave now, whatever the numbers (once a war). */
+    public static void forceReinforcements(net.minecraft.server.MinecraftServer server, String why) {
+        ServerLevel l = server.overworld();
+        long now = l.getGameTime();
+        if (reinfCalls > 0 || WarBuild.baseCentre == null || !War.active()) return;
+        reinfCalls++;
+        reinfAt = now;
+        reinfAtSecs = (now - t0) / 20;
+        reinfWhy = why;
+        reinfLast = now - 1000;
+        System.out.println("[war] reinforcements: " + why + " (called by the self-test)");
+        server.getPlayerList().broadcastSystemMessage(net.minecraft.network.chat.Component.literal("Reinforcements are coming in!")
+                .withStyle(net.minecraft.ChatFormatting.RED, net.minecraft.ChatFormatting.BOLD), false);
+        WarSounds.reinforcements(server, Vec3.atCenterOf(WarBuild.baseCentre));
+    }
+
+    private static void checkReinforce(ServerLevel l, long now) {
+        long secs = (now - t0) / 20;
+        if (secs <= 60) { attStart = Math.max(attStart, attackers); return; }   // the army's start: the most attackers in its first minute
+        if (reinfCalls > 0 || cityFighters < 0 || WarBuild.baseCentre == null) return;
+        int flagPct = Flag.progress * 100 / Flag.FULL;
+        String why = reinforceWhy(secs, attackers, attStart, cityFighters, citySeenMax, breached, flagPct);
+        if (why == null) return;
+        reinfCalls++;
+        reinfAt = now;
+        reinfAtSecs = secs;
+        reinfWhy = why;
+        reinfArmyShare = attackers / (double) attStart;
+        reinfCityShare = cityFighters / (double) citySeenMax;
+        reinfFlagPct = flagPct;
+        reinfNext = 0;
+        reinfLast = now - 1000;
+        System.out.println("[war] reinforcements: " + why + " (" + secs / 60 + ":" + String.format(Locale.ROOT, "%02d", secs % 60) + " into the war)");
+        l.getServer().getPlayerList().broadcastSystemMessage(net.minecraft.network.chat.Component.literal("Reinforcements are coming in!")
+                .withStyle(net.minecraft.ChatFormatting.RED, net.minecraft.ChatFormatting.BOLD), false);
+        WarSounds.reinforcements(l.getServer(), Vec3.atCenterOf(WarBuild.baseCentre));
+    }
+
+    /** The wave leaves the base one machine every 2.5 s (the road's start must be clear of the one before, up to 20 s). */
+    private static void reinfSpawn(ServerLevel l, long now) {
+        if (reinfAt < 0 || reinfNext >= REINF_PLAN.length() || now - reinfLast < 50) return;
+        char c = REINF_PLAN.charAt(reinfNext);
+        Vec3 gate = base(-40, 1, -114);
+        double gy = ground(l, gate.x, gate.z);
+        if (Double.isNaN(gy)) return;
+        Vec3 first = road().get(0);
+        Vec3 dir = flat(first.subtract(gate));
+        dir = dir.lengthSqr() < 1e-4 ? new Vec3(0, 0, 1) : dir.normalize();
+        float yaw = yawTo(dir);
+        Vec3 at = new Vec3(gate.x, gy + 0.1, gate.z);
+        boolean air = c == 'j' || c == 'h';
+        if (!air && now - reinfLast < 400)
+            for (Unit u : UNITS) if (u.alive() && isGround(u) && hdist(u.e.position(), gate) < 9) return;   // the last one still at the start
+        int k = 0;
+        for (int i = 0; i < reinfNext; i++) if (REINF_PLAN.charAt(i) == c) k++;   // the k-th of its kind in the wave
+        Vec3 side = new Vec3(-dir.z, 0, dir.x).scale(k % 2 == 0 ? -14 : 14);
+        double floor = WarBuild.cityCentre.getY();
+        switch (c) {
+            case 'j' -> {
+                FighterJet j = ModEntities.FIGHTER_JET.create(l, net.minecraft.world.entity.EntitySpawnReason.COMMAND);
+                if (j == null) break;
+                Vec3 p = at.add(side).add(dir.scale(-30));
+                j.snapTo(p.x, Math.max(gy + 50, floor + 70), p.z, yaw, 0f);
+                j.setYBodyRot(yaw); j.setYHeadRot(yaw);
+                l.addFreshEntity(j);
+                pilotFor(l, j);
+                j.spd = FighterJet.CRUISE;
+                j.setDeltaMovement(dir.scale(FighterJet.CRUISE));
+                Unit u = reinfAdd(j, Role.JET);
+                stage(u, J_CLIMB, now);
+            }
+            case 'h' -> {
+                Vec3 p = at.add(side).add(0, 30, 0);
+                Helicopter h = Helicopter.spawnGunship(l, p, yaw, false, null);
+                if (h == null) break;
+                h.reloadParatroopers(l, 2);   // 4 paratroopers
+                Vec3 pad = base(k % 2 == 0 ? -9 : 11, 1, -31);   // home: the parade ground (the drill rows have gone to the war)
+                h.setHome(pad);
+                Unit u = reinfAdd(h, Role.HELI);
+                for (Entity e : h.getPassengers()) {
+                    e.addTag(REINF_TAG);
+                    if (e instanceof Soldier so && so.kind() == Soldier.Kind.PARATROOPER) PARA_HOME.put(so.getUUID(), pad);
+                }
+                // straight in: the men fast-rope down outside the gate, by the tanks' line; then home, 2 fresh men, the keep drops
+                u.dropped = true;
+                h.drop(city(k % 2 == 0 ? -25 : 25, 1, 145));
+                stage(u, 4, now);
+            }
+            case 't' -> {
+                Tank t = ModEntities.TANK.create(l, net.minecraft.world.entity.EntitySpawnReason.COMMAND);
+                if (t == null) break;
+                t.snapTo(at.x, at.y, at.z, yaw, 0f);
+                t.setYBodyRot(yaw); t.setYHeadRot(yaw);
+                l.addFreshEntity(t);
+                reinfRoad(reinfAdd(t, Role.TANK));
+            }
+            case 'g' -> {
+                Humvee hv = Humvee.spawn(l, at, yaw, true, k % 2 == 0 ? Humvee.TAN : Humvee.OLIVE, true, 0);
+                if (hv == null) break;
+                reinfRoad(reinfAdd(hv, Role.GUN_HUMVEE));
+                for (Entity e : hv.getPassengers()) if (e instanceof Soldier so) reinfAdd(so, Role.TROOP);
+            }
+            case 'r' -> {
+                TroopTruck tr = TroopTruck.spawn(l, at, yaw, 0);
+                if (tr == null) break;
+                Soldier.Kind[] kinds = {Soldier.Kind.RIFLEMAN, Soldier.Kind.GUNNER, Soldier.Kind.RIFLEMAN, Soldier.Kind.RIFLEMAN, Soldier.Kind.GUNNER,
+                        Soldier.Kind.RIFLEMAN, Soldier.Kind.MEDIC, Soldier.Kind.RIFLEMAN, Soldier.Kind.GUNNER, Soldier.Kind.ENGINEER};
+                List<Soldier> men = new ArrayList<>();
+                for (int i = 0; i < REINF_TRUCK; i++) {
+                    Soldier so = Soldier.spawn(l, at, kinds[i % kinds.length], BlockPos.containing(at));
+                    if (so != null) men.add(so);
+                }
+                tr.load(men);
+                reinfRoad(reinfAdd(tr, Role.TRANSPORT));
+                for (Soldier so : men) { if (so.getVehicle() == null) so.discard(); else reinfAdd(so, Role.TROOP); }
+            }
+            default -> {}
+        }
+        reinfNext++;
+        reinfLast = now;
+        if (reinfNext == REINF_PLAN.length()) System.out.println("[war] reinforcements: the whole wave is out (" + reinfSpawned + " units)");
+    }
+
+    private static Unit reinfAdd(Entity e, Role r) {
+        e.addTag(REINF_TAG);
+        Unit u = add(e, r);
+        reinfSpawned++;
+        return u;
+    }
+
+    /** A machine of the wave starts at the base's gate: straight down the road. */
+    private static void reinfRoad(Unit u) {
+        u.route.clear();
+        u.route.addAll(road());
+        u.wp = 0;
+        u.stage = 0;
+    }
+
+    /** After the war the wave goes back where it came from: each of its units is taken off once no player is within 64. */
+    private static void reinfGoHome(ServerLevel l) {
+        for (Unit u : UNITS) {
+            if (u.done || !u.alive() || !u.e.entityTags().contains(REINF_TAG)) continue;
+            Entity root = u.e.getRootVehicle();
+            if (l.getNearestPlayer(root.getX(), root.getY(), root.getZ(), 64, false) != null) continue;
+            reinfRemove(root);
+            u.done = true;
+        }
+    }
+
+    private static void reinfRemove(Entity e) {
+        List<Entity> ps = new ArrayList<>();
+        for (Entity p : e.getIndirectPassengers()) ps.add(p);
+        for (Entity p : ps) if (!(p instanceof Player)) { p.discard(); reinfRemoved++; }
+        if (!(e instanceof Player)) { e.discard(); reinfRemoved++; }
+    }
+
+    /** The wave's first machine on the road (for the self-test's picture), or null. */
+    public static Entity reinfLead() {
+        // a machine of the wave (tank, Humvee, truck) still on the road, more than 120 from the gate: the one with the most of the wave around it
+        Entity best = null;
+        int bn = -1;
+        Vec3 go = gateOut();
+        for (Unit u : UNITS) {
+            if (!u.alive() || u.done || !(u.role == Role.TANK || u.role == Role.GUN_HUMVEE || u.role == Role.TRANSPORT) || !u.e.entityTags().contains(REINF_TAG)) continue;
+            if (hdist(u.e.position(), go) < 120) continue;
+            int n = 0;
+            for (Unit o : UNITS) if (o != u && o.alive() && o.e.getVehicle() == null && o.e.entityTags().contains(REINF_TAG) && o.e.distanceTo(u.e) < 35) n++;
+            if (n > bn) { bn = n; best = u.e; }
+        }
+        return best;
+    }
+
+    /** Phase 11C (the self-test's picture of the wave arriving): {middle, (count, machines, 0)} of the wave's machines and men on foot
+     *  within 80 of the gate's outside (a man in a truck counts as his truck), or null if none. */
+    public static Vec3[] reinfAtGate() {
+        Vec3 go = gateOut(), m = Vec3.ZERO;
+        int n = 0, mach = 0;
+        for (Unit u : UNITS)
+            if (u.alive() && !u.done && u.e.getVehicle() == null && u.e.entityTags().contains(REINF_TAG) && u.role != Role.JET && u.role != Role.HELI
+                    && hdist(u.e.position(), go) < 80) { m = m.add(u.e.position()); n++; if (isGround(u)) mach++; }
+        return n == 0 ? null : new Vec3[]{m.scale(1.0 / n), new Vec3(n, mach, 0)};
+    }
+
+    /** Phase 11C (the self-test's picture of the wave): {camera, look-at, (machines in clear view, 0, 0)}. Around each machine
+     *  of the wave on the road (more than 120 from the gate), cameras 30 and 45 to either side of the road, 15 or 25 up (in
+     *  the open air): the one that sees the most of the wave's machines within 70 (a clear line to each), looking at the
+     *  middle of those; null if none of it is on the road. */
+    public static Vec3[] reinfView(ServerLevel l) {
+        List<Vec3> r = road();
+        Vec3 go = gateOut();
+        List<Entity> ms = new ArrayList<>();
+        for (Unit u : UNITS)
+            if (u.alive() && !u.done && u.e.getVehicle() == null && isGround(u) && u.e.entityTags().contains(REINF_TAG) && hdist(u.e.position(), go) >= 120) ms.add(u.e);
+        if (ms.isEmpty()) return null;
+        Vec3[] best = null;
+        int bn = -1;
+        for (Entity c : ms) {
+            int bi = 0;
+            for (int i = 1; i < r.size(); i++) if (hdist(r.get(i), c.position()) < hdist(r.get(bi), c.position())) bi = i;
+            Vec3 dir = flat(r.get(Math.min(r.size() - 1, bi + 1)).subtract(r.get(Math.max(0, bi - 1))));
+            dir = dir.lengthSqr() < 1e-4 ? new Vec3(0, 0, 1) : dir.normalize();
+            Vec3 side = new Vec3(-dir.z, 0, dir.x);
+            for (int sgn : new int[]{1, -1}) for (int off : new int[]{30, 45}) for (int up : new int[]{15, 25}) {
+                Vec3 h = c.position().add(side.scale(off * sgn)).add(dir.scale(10));
+                double g = ground(l, h.x, h.z);
+                Vec3 cam = new Vec3(h.x, Math.max(c.getY() + up, Double.isNaN(g) ? 0 : g + 6), h.z);
+                if (!l.getBlockState(BlockPos.containing(cam)).isAir()) continue;
+                Vec3 m = Vec3.ZERO;
+                int n = 0;
+                for (Entity o : ms) {
+                    if (o.distanceTo(c) > 70) continue;
+                    Vec3 tp = o.position().add(0, o.getBbHeight() * 0.6, 0);
+                    if (l.clip(new net.minecraft.world.level.ClipContext(cam, tp, net.minecraft.world.level.ClipContext.Block.VISUAL, net.minecraft.world.level.ClipContext.Fluid.NONE, o)).getType()
+                            != net.minecraft.world.phys.HitResult.Type.MISS) continue;
+                    m = m.add(tp); n++;
+                }
+                if (n > bn) { bn = n; best = new Vec3[]{cam, m.scale(1.0 / Math.max(1, n)), new Vec3(n, 0, 0)}; }
+            }
+        }
+        if (best != null && bn == 0) best[1] = ms.get(0).position().add(0, 1.5, 0);
+        return best;
     }
 
     // ------------------------------------------------------------------ the city's fighters, targets, the end
@@ -1431,9 +1778,11 @@ public final class WarManager {
 
     private static void checkEnd(MinecraftServer server, ServerLevel l, long now) {
         int att = 0, mil = 0;
+        Vec3 go = reinfAt >= 0 ? gateOut() : null;
         for (Unit u : UNITS) {
             if (!u.alive()) continue;
             mil++;
+            if (go != null && hdist(u.e.position(), go) < 150 && u.e.entityTags().contains(REINF_TAG) && REINF_SEEN.add(u.id)) reinfArrived = REINF_SEEN.size();
             switch (u.role) {
                 case TANK, BAY_TANK, BIG_TANK -> att++;
                 case TROOP, SNIPER -> att++;
@@ -1445,7 +1794,12 @@ public final class WarManager {
         // soldiers that joined later (paratroopers, the big tank's crew on foot, reinforcements by radio)
         Vec3 c = Vec3.atCenterOf(WarBuild.cityCentre);
         for (Soldier s : l.getEntitiesOfClass(Soldier.class, new AABB(c, c).inflate(300, 120, 300), s -> s.isAlive() && s.kind() != Soldier.Kind.PILOT))
-            if (!BY_ID.containsKey(s.getUUID()) && !(s.getVehicle() instanceof Helicopter)) att++;
+            if (!BY_ID.containsKey(s.getUUID()) && !(s.getVehicle() instanceof Helicopter)) {
+                att++;
+                // phase 11C: a paratrooper of a drop who is down joins the attack (before, nobody led him after landing:
+                // he walked to the city unit nearest his landing spot and stood there); the manager sends him into the hall
+                if (s.kind() == Soldier.Kind.PARATROOPER && s.landedAt >= 0 && s.getVehicle() == null && PARA_HOME.containsKey(s.getUUID())) joinAttack(s, PARA_HOME.get(s.getUUID()), now);
+            }
         attackers = att;
         militaryAlive = mil;
         lastWarSecs = (now - t0) / 20;
@@ -1459,6 +1813,23 @@ public final class WarManager {
                 if (p.isAlive() && !p.isSpectator() && !p.isCreative() && hdist(p.position(), c) < 300) playerFighting = true;
             if (!playerFighting) War.defeat(server, "The army's ground forces are destroyed.");
         }
+    }
+
+    /** Phase 11C: a landed paratrooper becomes one of the army's troops (home: his gunship's pad, where he goes after the war). */
+    private static void joinAttack(Soldier s, Vec3 home, long now) {
+        PARA_HOME.remove(s.getUUID());
+        if (home == null) home = s.position();
+        boolean tagged = false;
+        for (String tag : s.entityTags()) if (tag.startsWith("warhome:")) tagged = true;
+        if (!tagged) {
+            s.addTag("war_unit");
+            s.addTag(String.format(Locale.ROOT, "warhome:%.2f,%.2f,%.2f,%.1f,%s", home.x, home.y, home.z, 0f, "GUARD:0"));
+        }
+        Unit u = add(s, Role.TROOP);
+        u.stageAt = now;
+        u.musterUntil = now + PARA_MUSTER;
+        parasJoined++;
+        System.out.println("[war] a paratrooper is down and joins the attack on the keep (" + parasJoined + " so far) at " + s.blockPosition().toShortString());
     }
 
     private static void minuteLine(ServerLevel l, long now) {
@@ -1489,6 +1860,9 @@ public final class WarManager {
             shown++;
         }
         s += " | troops at" + w;
+        s += " | paratrooper drops " + paraDrops + ", took a rope " + (Helicopter.drops - jumps0) + ", hit on the way down " + (Soldier.paraHurt - paraHurt0) + ", down " + (Soldier.paraLanded - paraLanded0) + ", joined " + parasJoined + ", gunships reloaded " + paraReloads + ", went in after gathering " + squadsIn;
+        s += " | reinforcements " + (reinfAt < 0 ? "not called" : "called at " + (reinfAt - t0) / 1200 + ":" + String.format(Locale.ROOT, "%02d", (reinfAt - t0) / 20 % 60)
+                + ", " + reinfSpawned + " out, " + reinfArrived + " at the city, their kills " + reinfKills);
         s += " | kills " + KILLS;
         minutes.add(s);
         lastLine = s;
@@ -1504,6 +1878,7 @@ public final class WarManager {
         if (side != Side.Team.CITY && !ours) return;
         Entity k = src.getEntity() != null ? src.getEntity() : src.getDirectEntity();
         if (k != null && k.getVehicle() != null) k = k.getVehicle();
+        if (!ours && (k != null && k.entityTags().contains(REINF_TAG) || src.getEntity() != null && src.getEntity().entityTags().contains(REINF_TAG))) reinfKills++;
         String who = k == null ? src.getMsgId() : k.getType().toShortString();
         KILLS.merge((ours ? "army:" : "city:") + who, 1, Integer::sum);
     }
@@ -1569,9 +1944,11 @@ public final class WarManager {
             double bd = 1e18;
             for (int i = 0; i < r.size(); i++) { double d = hdist(r.get(i), u.e.position()); if (d < bd) { bd = d; k = i; } }
             u.route.addAll(r.subList(k, r.size()));
-            List<Vec3> in = baseExit(u.home, u.role == Role.BIG_TANK);
-            Collections.reverse(in);
-            u.route.addAll(in);
+            if (!u.e.entityTags().contains(REINF_TAG)) {   // the wave's machines came from the base's gate: back there
+                List<Vec3> in = baseExit(u.home, u.role == Role.BIG_TANK);
+                Collections.reverse(in);
+                u.route.addAll(in);
+            }
         }
         u.route.add(u.home);
         u.stage = 20;

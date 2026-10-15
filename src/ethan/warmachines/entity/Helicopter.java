@@ -65,6 +65,15 @@ public class Helicopter extends Machine implements GunMount {
     // ---- mesh-space points (spec 07B: the bigger, open cabin; HeliMesh grows the phase 7 shape to these units) ----
     public static final double PIVOT_Y = 2.4;
     /**
+     * Phase 11C, the fast-rope drop (the war manager's and any AI drop; the player's own Shift+Space jump keeps its
+     * parachute): the helicopter hovers ROPE_HOVER above the drop point (and at least ROPE_CLEAR above anything under its
+     * rotor), a rope drops from a short arm above each side door (mesh x +-ROPE_X, y ROPE_Y, z ROPE_Z), and the
+     * paratroopers slide down one after another, the next on a rope once the one before is ROPE_GAP below the door.
+     * The ropes run out and in over ROPE_TICKS (drawn growing and shrinking).
+     */
+    public static final double ROPE_HOVER = 13, ROPE_CLEAR = 6, ROPE_X = 2.1, ROPE_Y = 3.3, ROPE_Z = -0.65, ROPE_GAP = 4;
+    public static final int ROPE_TICKS = 10;
+    /**
      * Door gun mounts on open swing arms at the floor edge: left front, left rear, right front, right rear (left = -x).
      * The two on a side are 3.1 apart and nothing stands between them.
      */
@@ -96,6 +105,8 @@ public class Helicopter extends Machine implements GunMount {
     private static final EntityDataAccessor<String> DATA_SEATS = SynchedEntityData.defineId(Helicopter.class, EntityDataSerializers.STRING);
     private static final EntityDataAccessor<Boolean> DATA_CAPTAIN = SynchedEntityData.defineId(Helicopter.class, EntityDataSerializers.BOOLEAN);
     private static final EntityDataAccessor<Integer> DATA_FIRING = SynchedEntityData.defineId(Helicopter.class, EntityDataSerializers.INT);
+    /** Phase 11C: the fast-ropes are out (both side doors). */
+    private static final EntityDataAccessor<Boolean> DATA_ROPES = SynchedEntityData.defineId(Helicopter.class, EntityDataSerializers.BOOLEAN);
 
     // ---- seats: the entity id in each seat (-1 = free); the server decides, everyone reads the synced copy ----
     private final int[] seat = new int[10];
@@ -139,6 +150,14 @@ public class Helicopter extends Machine implements GunMount {
 
     // ---- self-test counters ----
     public static int landings, hardLandings, wallHits, doorShots, playerDoorShots, refusedSeats, bailouts, crashes, drops, ejected;
+    /** Phase 11C self-test: ropes put out and pulled in (per helicopter drop), men who took a rope; where the last ropes went out. */
+    public static int ropesOut, ropesIn, ropeSlides;
+    public static Vec3 lastRopeAt;
+    /** Client: how far the ropes are out (0..1), last tick's; server: when they went out, the men on them. */
+    public float ropeShown, ropeShownO;
+    private long ropeAt = -1;
+    private final List<Soldier> ropers = new ArrayList<>();
+    private final Soldier[] lastOnRope = new Soldier[2];
     public static double minSeparation = 1e9, lastTouchdownDescent;
     /** Self-test: door-gun shots by seat (soldier gunners). */
     public static final int[] seatShots = new int[10];
@@ -176,6 +195,7 @@ public class Helicopter extends Machine implements GunMount {
         b.define(DATA_SEATS, "");
         b.define(DATA_CAPTAIN, false);
         b.define(DATA_FIRING, 0);
+        b.define(DATA_ROPES, false);
     }
 
     public boolean isCaptain() { return entityData.get(DATA_CAPTAIN); }
@@ -637,6 +657,8 @@ public class Helicopter extends Machine implements GunMount {
         if (level().isClientSide()) {
             if (!auth) { roll = entityData.get(DATA_ROLL); rotor = entityData.get(DATA_ROTOR); }
             rotorAngle += rotor * 0.95f;
+            ropeShownO = ropeShown;
+            ropeShown = entityData.get(DATA_ROPES) ? Math.min(1f, ropeShown + 1f / ROPE_TICKS) : Math.max(0f, ropeShown - 1f / ROPE_TICKS);
             tailAngle += rotor * 1.6f;
             if (rotorAngle > Math.PI * 200) { rotorAngle -= (float) (Math.PI * 200); rotorAngleO -= (float) (Math.PI * 200); }
             if (tailAngle > Math.PI * 200) { tailAngle -= (float) (Math.PI * 200); tailAngleO -= (float) (Math.PI * 200); }
@@ -868,6 +890,7 @@ public class Helicopter extends Machine implements GunMount {
 
     public void setMode(Mode m) {
         if (m == mode) return;
+        if (mode == Mode.DROP && !level().isClientSide()) pullRopes();
         mode = m;
         modeSince = level().getGameTime();
         if (isCaptain()) captain("mode " + m);
@@ -956,17 +979,33 @@ public class Helicopter extends Machine implements GunMount {
                 if (dropPoint == null) { setMode(Mode.RETURN); break; }
                 Vec3 to = flat(dropPoint).subtract(flat(pos));
                 double d = to.length();
+                // phase 11C: a low hover for the fast-ropes (was 70 up for a parachute jump), clear of roofs under the rotor
                 double pg = groundAt(dropPoint.x, dropPoint.z);
-                wantY = pg + 70;
+                wantY = Math.max(pg + ROPE_HOVER, highestUnder(dropPoint, 7) + ROPE_CLEAR);
                 vel = d > 1e-3 ? to.scale(Math.min(FWD, d * 0.05) / d) : Vec3.ZERO;
                 if (d > 8) wantYaw = yawTo(to);
                 double sp = Math.sqrt(vx * vx + vz * vz);
-                if (d < 4 && sp < 0.5 && Math.abs(getY() - wantY) < 3) {
-                    if (now - lastDrop >= 20) {
-                        Soldier para = nextParatrooper();
-                        if (para != null) { jump(sl, para); lastDrop = now; }
-                        else if (now - lastDrop > 30) { dropPoint = null; setMode(Mode.RETURN); }
+                boolean steady = d < 4 && sp < 0.5 && Math.abs(getY() - wantY) < 2.5;
+                if (ropeAt < 0 && steady) {
+                    // ropes out
+                    ropeAt = now;
+                    entityData.set(DATA_ROPES, true);
+                    ropesOut++;
+                    lastRopeAt = position();
+                    sl.playSound(null, getX(), getY(), getZ(), SoundEvents.ARMOR_EQUIP_LEATHER.value(), SoundSource.HOSTILE, 1.2f, 0.6f);
+                }
+                if (ropeAt >= 0 && now - ropeAt >= ROPE_TICKS) {
+                    // one man down each rope at a time; the next goes once the one before is ROPE_GAP below the door
+                    for (int k = 0; k < 2 && now - lastDrop >= 4; k++) {
+                        Soldier prev = lastOnRope[k];
+                        if (prev != null && prev.isAlive() && prev.onRope() && ropeAnchor(k == 0 ? -1 : 1).y - prev.getY() < ROPE_GAP) continue;
+                        Soldier para = nextParatrooper(k == 0 ? -1 : 1);
+                        if (para == null) continue;
+                        fastRope(sl, para, k == 0 ? -1 : 1);
+                        lastDrop = now;
                     }
+                    ropers.removeIf(r -> !r.isAlive() || r.isRemoved() || !r.onRope());
+                    if (nextParatrooper() == null && ropers.isEmpty() && now - lastDrop > 10) { dropPoint = null; setMode(Mode.RETURN); }
                 }
             }
             case RETURN -> {
@@ -1043,6 +1082,69 @@ public class Helicopter extends Machine implements GunMount {
             }
         }
         return push;
+    }
+
+    /**
+     * Phase 11C: fresh paratroopers from the base board the cabin (up to n, in free cabin seats), for the war manager's
+     * next drop. Returns how many boarded.
+     */
+    public int reloadParatroopers(ServerLevel sl, int n) {
+        int k = 0;
+        for (int s = firstCabinSeat(); s < seats() && k < n; s++) {
+            if (occupant(s) != null) continue;
+            Soldier pa = Soldier.spawn(sl, position(), Soldier.Kind.PARATROOPER, blockPosition(), Soldier.CAMO);
+            if (pa == null) break;
+            if (board(pa, s)) k++; else pa.discard();
+        }
+        return k;
+    }
+
+    /** Phase 11C: the top of a fast-rope (side -1 left door, +1 right door), in the world. */
+    public Vec3 ropeAnchor(int side) { return meshToWorld(side * ROPE_X, ROPE_Y, ROPE_Z); }
+
+    public boolean ropesOut() { return entityData.get(DATA_ROPES); }
+
+    /** The highest ground or roof within r of p (the motion-blocking height map, every 3 blocks). */
+    private double highestUnder(Vec3 p, int r) {
+        double top = -1e9;
+        for (int dx = -r; dx <= r; dx += 3) for (int dz = -r; dz <= r; dz += 3) {
+            BlockPos b = BlockPos.containing(p.x + dx, getY(), p.z + dz);
+            if (!level().hasChunkAt(b)) continue;
+            top = Math.max(top, level().getHeight(Heightmap.Types.MOTION_BLOCKING, b.getX(), b.getZ()));
+        }
+        return top > -1e8 ? top : groundAt(p.x, p.z);
+    }
+
+    /** A paratrooper leaves his cabin seat and takes the rope on his side down. */
+    private void fastRope(ServerLevel sl, Soldier para, int side) {
+        para.stopRiding();
+        para.startRope(this, side, sl.getGameTime());
+        ropers.add(para);
+        lastOnRope[side < 0 ? 0 : 1] = para;
+        ropeSlides++;
+        drops++;
+        sl.playSound(null, para.getX(), para.getY(), para.getZ(), SoundEvents.ARMOR_EQUIP_LEATHER.value(), SoundSource.HOSTILE, 1f, 1.1f);
+    }
+
+    /** The ropes are pulled in (the drop is over, or the helicopter has to leave: anyone still on one slides the rest on his own). */
+    private void pullRopes() {
+        if (ropeAt >= 0 || entityData.get(DATA_ROPES)) ropesIn++;
+        ropeAt = -1;
+        entityData.set(DATA_ROPES, false);
+        for (Soldier r : ropers) r.ropeLetGo();
+        ropers.clear();
+        lastOnRope[0] = lastOnRope[1] = null;
+    }
+
+    /** The next paratrooper for a side (the cabin seat on that side first, else any). */
+    private Soldier nextParatrooper(int side) {
+        Soldier any = null;
+        for (int s = firstCabinSeat(); s < seats(); s++)
+            if (occupant(s) instanceof Soldier so && so.kind() == Soldier.Kind.PARATROOPER) {
+                if ((seatMesh(s, getYRot())[0] < 0 ? -1 : 1) == side) return so;
+                if (any == null) any = so;
+            }
+        return any;
     }
 
     /** True while paratroopers sit in the cabin (the war manager's drops). */

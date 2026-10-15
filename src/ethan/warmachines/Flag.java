@@ -125,9 +125,10 @@ public final class Flag {
         PerfStats.SERVER.add("flag", t0);
     }
 
-    /** Aircraft, anyone aboard one, and paratroopers still under their canopy (phase 11: a gunship circling over the keep took it at 1:08). */
+    /** Aircraft, anyone aboard one, and paratroopers still under their canopy or on a fast-rope (phase 11: a gunship circling over the keep took it at 1:08). */
     static boolean airborne(LivingEntity e) {
         Entity v = e.getRootVehicle();
+        if (e instanceof ethan.warmachines.entity.Soldier so && so.onRope()) return true;   // phase 11C: still on a fast-rope
         return e instanceof ethan.warmachines.entity.Helicopter || e instanceof ethan.warmachines.entity.FighterJet
                 || v instanceof ethan.warmachines.entity.Helicopter || v instanceof ethan.warmachines.entity.FighterJet || v instanceof ethan.warmachines.entity.Parachute;
     }

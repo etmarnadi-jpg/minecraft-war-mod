@@ -46,7 +46,12 @@ public class HeliRenderer extends EntityRenderer<Helicopter, HeliRenderer.State>
         public final boolean[] gun = new boolean[10], firing = new boolean[10];
         public final float[] gunYaw = new float[10], gunPitch = new float[10];
         public final double[][] pivot = new double[10][];
+        /** Phase 11C: the fast-ropes: how far out (0..1), and per side the top (from the drawn origin, world axes) and full length. */
+        public float ropes;
+        public final float[][] ropeTop = new float[2][3];
+        public final float[] ropeLen = new float[2];
     }
+    private static final RenderType ROPE = RenderTypes.entityCutout(Kit.TEXTURE);
 
     public HeliRenderer(EntityRendererProvider.Context ctx) {
         super(ctx);
@@ -59,7 +64,8 @@ public class HeliRenderer extends EntityRenderer<Helicopter, HeliRenderer.State>
 
     @Override
     protected AABB getBoundingBoxForCulling(Helicopter e, float partial) {
-        return e.getBoundingBox().inflate(9.0, 3.5, 9.0);
+        AABB b = e.getBoundingBox().inflate(9.0, 3.5, 9.0);
+        return e.ropeShown > 0 ? b.expandTowards(0, -40, 0) : b;   // the ropes hang down to the ground
     }
 
     @Override
@@ -77,6 +83,16 @@ public class HeliRenderer extends EntityRenderer<Helicopter, HeliRenderer.State>
         s.captain = e.isCaptain();
         s.overlay = OverlayTexture.pack(0f, e.hurtTime > 0 && e.deathTime == 0);
         s.far = s.distanceToCameraSq > DISC_ONLY * DISC_ONLY;
+        s.ropes = Mth.lerp(partial, e.ropeShownO, e.ropeShown);
+        if (s.ropes > 0) {
+            double ox = Mth.lerp(partial, e.xo, e.getX()), oy = Mth.lerp(partial, e.yo, e.getY()), oz = Mth.lerp(partial, e.zo, e.getZ());
+            for (int k = 0; k < 2; k++) {
+                net.minecraft.world.phys.Vec3 a = e.ropeAnchor(k == 0 ? -1 : 1);
+                int g = e.level().getHeight(net.minecraft.world.level.levelgen.Heightmap.Types.MOTION_BLOCKING, Mth.floor(a.x), Mth.floor(a.z));
+                s.ropeTop[k][0] = (float) (a.x - ox); s.ropeTop[k][1] = (float) (a.y - oy); s.ropeTop[k][2] = (float) (a.z - oz);
+                s.ropeLen[k] = (float) Math.max(0, a.y - g);
+            }
+        }
         int fire = e.firingShown();
         java.util.Arrays.fill(s.gun, false);
         for (int seat = 1; seat < 10; seat++) {
@@ -108,6 +124,7 @@ public class HeliRenderer extends EntityRenderer<Helicopter, HeliRenderer.State>
         out.submitCustomGeometry(pose, body, (p, vc) -> JetRenderer.draw(hull, p, vc, light, overlay));
         out.submitCustomGeometry(pose, body, (p, vc) -> JetRenderer.draw(inside, p, vc, light, overlay));
         out.submitCustomGeometry(pose, glass, (p, vc) -> SoldierGunLayer.drawTinted(HeliMesh.GLASS_PART, p, vc, light, overlay, 0x8CFFFFFF));
+        if (s.ropes > 0) out.submitCustomGeometry(pose, ROPE, (p, vc) -> JetRenderer.draw(RopeMesh.ARMS, p, vc, light, overlay));
 
         // the main rotor: the blades turning (not beyond 64 blocks at speed), and the blur disc as it speeds up
         boolean spinning = s.rotor > 0.3f;
@@ -166,6 +183,18 @@ public class HeliRenderer extends EntityRenderer<Helicopter, HeliRenderer.State>
             }
         }
         pose.popPose();
+        // phase 11C: the fast-ropes hang straight down from the arms to the ground, run out and pulled in over half a second
+        if (s.ropes > 0) {
+            for (int k = 0; k < 2; k++) {
+                float len = s.ropeLen[k] * s.ropes;
+                if (len < 0.05f) continue;
+                pose.pushPose();
+                pose.translate(s.ropeTop[k][0], s.ropeTop[k][1], s.ropeTop[k][2]);
+                pose.scale(1f, len, 1f);
+                out.submitCustomGeometry(pose, ROPE, (p, vc) -> JetRenderer.draw(RopeMesh.ROPE, p, vc, light, OverlayTexture.NO_OVERLAY));
+                pose.popPose();
+            }
+        }
         super.submit(s, pose, out, camera);
         drawn++;
         lastFar = s.far;
@@ -177,7 +206,7 @@ public class HeliRenderer extends EntityRenderer<Helicopter, HeliRenderer.State>
 
     /** Builds the mesh at start-up (not on the first frame a helicopter is seen). */
     public static void warmUp() {
-        int t = HeliMesh.triangles() + ParachuteMesh.triangles();
+        int t = HeliMesh.triangles() + ParachuteMesh.triangles() + RopeMesh.triangles();
         System.out.println("[warmachines] helicopter and parachute meshes: " + t + " triangles");
     }
 }

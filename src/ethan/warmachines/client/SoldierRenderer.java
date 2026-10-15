@@ -46,14 +46,15 @@ public class SoldierRenderer extends HumanoidMobRenderer<Soldier, SoldierRenderS
         SoldierRenderState s = new SoldierRenderState();
         for (Soldier.Kind k : Soldier.Kind.values())
             for (float a = 0f; a <= 1f; a += 0.25f) {
-                for (int m = 0; m < 13; m++) {
+                for (int m = 0; m < 14; m++) {
                     s.doorGunner = m == 1; s.heliPilot = m == 2; s.chute = m == 3; s.humveeGunner = m == 4; s.benchSit = m == 5;
-                    s.tankRole = m >= 6 ? m - 6 : 0;
+                    s.rope = m == 13;
+                    s.tankRole = m >= 6 && m < 13 ? m - 6 : 0;
                     s.kind = k; s.aim = a; s.reload = 0f; s.recoil = a; SoldierPose.compute(s);
                     s.reload = a; SoldierPose.compute(s);
                 }
             }
-        s.doorGunner = s.heliPilot = s.chute = s.humveeGunner = s.benchSit = false;
+        s.doorGunner = s.heliPilot = s.chute = s.humveeGunner = s.benchSit = s.rope = false;
         s.tankRole = 0;
         System.out.println("[warmachines] soldier meshes and poses ready: " + tri + " triangles in " + (System.nanoTime() - t0) / 1_000_000 + " ms");
     }
@@ -87,6 +88,7 @@ public class SoldierRenderer extends HumanoidMobRenderer<Soldier, SoldierRenderS
         s.isCrouching = false;
         // war phase 7: in a helicopter (at a door gun, flying it, in the cabin) or under a parachute
         s.doorGunner = s.heliPilot = s.aircrew = s.chute = s.humveeGunner = s.benchSit = false;
+        s.rope = (s.flags & Soldier.ROPING) != 0;
         s.tankRole = 0;
         s.tankHeld = 0;
         net.minecraft.world.entity.Entity v = e.getVehicle();

@@ -55,6 +55,15 @@ public final class WarSounds {
         AMB.clear();
     }
 
+    /** Phase 11C: the reinforcement wave is called: three long horn calls from the base's side, heard over the whole field. */
+    public static int reinfHorns;
+    private static long reinfAt = -1;
+    private static Vec3 reinfFrom;
+    public static void reinforcements(MinecraftServer server, Vec3 from) {
+        reinfFrom = from.add(0, 20, 0);
+        reinfAt = server.overworld().getGameTime();
+    }
+
     public static void fanfare(MinecraftServer server, boolean win) {
         fanfareAt = server.overworld().getGameTime();
         fanfareWin = win;
@@ -97,6 +106,15 @@ public final class WarSounds {
                     }
                     sirenListeners = Math.max(sirenListeners, heard);
                 }
+            }
+        }
+        // ---- the reinforcements' horn ----
+        if (reinfAt >= 0) {
+            long t = now - reinfAt;
+            if (t > 120) reinfAt = -1;
+            else if (t % 40 == 0) for (ServerPlayer p : server.getPlayerList().getPlayers()) {
+                send(p, SoundEvents.RAID_HORN, SoundSource.AMBIENT, reinfFrom, 1.0f, t == 80 ? 0.7f : 0.9f);
+                reinfHorns++;
             }
         }
         // ---- the end: fanfare or bell ----

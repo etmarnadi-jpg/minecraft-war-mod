@@ -27,13 +27,13 @@ import java.util.Map;
  * <li>when the war ends every guard goes back to its own post (the spots are never saved).</li>
  * </ul>
  * Tuning (phase 11B round 3): 6 and 14 held the hall in all three test wars to the 12-minute end (the army never
- * got the flag past 0%), so 4 and 10.
+ * got the flag past 0%), so 4 and 10. Phase 11C: 4 and 6 (with 10 the city still held all its fairness wars).
  * Cost: one box search of the keep and one of the city every 40 ticks, only during a war.
  */
 public final class KeepDefence {
     private KeepDefence() {}
 
-    public static final int GARRISON = 4, RALLY_MAX = 10, EVERY = 40, CALM = 600;
+    public static final int GARRISON = 4, RALLY_MAX = 6, EVERY = 40, CALM = 600;
     public static final double RALLY = 96, THREAT = 45;
 
     /** Spots round the flag's column in the city's frame (x across the hall, z along it): the carpet aisle, then the free

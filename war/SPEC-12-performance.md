@@ -33,3 +33,8 @@ T-P6 Thermal: 3 runs, FPS drop reported.
 T-P7 All earlier tests still pass (62+ ...): performance work must not break behaviour.
 
 ## Done = checks pass, installed through the stage/watcher route, report written in plain words (result, what Ethan should do: pick `/warperf` level if he wants, what is not working).
+
+
+## ZERO QUALITY LOSS RULE (Ethan, 13 Oct: "as fast as it can be without dropping a single bit of quality")
+Speed must come from doing the same work smarter (build once and reuse, cache, stagger, batch, skip what nobody can see, move pure planning to workers, better memory settings), NEVER from cutting what the player sees or feels. Forbidden as an optimization: fewer polygons or simpler models than the jet-quality meshes, removing glass, tracers, smoke, flares, muzzle flashes or shadows, lower animation rates for anything inside 64 blocks, lower AI quality or accuracy, fewer units than the spec counts, smaller sounds or effects. The only allowed distance saving is what is already invisible (beyond the entity render distance, or sub-pixel parts far away). Proof: before the first change, take 12 fixed screenshots (jet cockpit, chase view, helicopter, Humvee, big tank inside and outside, base, city, war scene) and the same 12 after the last change at the same seeds and camera positions; the builder LOOKS at each pair and the pixel difference outside moving things must be under 1 percent. Report the before/after FPS and the 12 pairs in plain words. If a change shows any visible loss, undo it.
+Also: the self-test game runs with 2 GB, muted, behind Ethan's own game and often with other jobs, so it looks slower than real play; measure the real-settings numbers (5 GB heap, his options) with only that game running and report both.

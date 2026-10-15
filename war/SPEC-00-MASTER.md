@@ -105,7 +105,8 @@ Counts built: city: 60 villagers, 40 swordsmen, 12 knights, 20+ golems, 12 canno
 10. SPEC-10 builders: the city and the base (block placement), buttons, spawns, helipads, howitzer pits, ballista towers, flag.
 11. SPEC-11 war manager: launch/stop, AI for every machine and unit, big tank and helicopter crews, paratroop drops, victory, FAIRNESS test, `/war`, scripted war test, install.
 12. SPEC-12 performance: profile the full war on the Mac, fix the top costs, heap and JVM flags, worker threads, thermal test.
-Then Astra hunt, one fix round, freeze.
+13. SPEC-13 cinematic gameplay trailer (Ethan, 14 Oct): runs after the Astra hunt, the fix round and the freeze; movie-theater style, fast, 100 to 130 s MP4 plus a 20 s teaser on the Desktop.
+Then Astra hunt, one fix round, freeze, then phase 13 (trailer) on the frozen game.
 
 ## FAIRNESS (Ethan: "make it fair for the villagers")
 The city is supposed to be able to win. Measured by the AI-only war test in SPEC-11 (no player involved, 3 runs with different random seeds): neither side may win in under 6 minutes; across the 3 runs the military wins at least 1 and at most 2; neither side loses more than 90% of its units in the first 3 minutes. Levers (in order): city militia wave size and timing, ballista accuracy and reload, trebuchet reload, cleric heal rate, cannon reload, artillery spread, helicopter HP, golem count. Change a lever only in PROGRESS.md with the reason; at most 2 tuning rounds, then report the real result honestly. With the player fighting, the military should be able to win in 6 to 15 minutes.
