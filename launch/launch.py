@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 # Starts Minecraft Java (Fabric profile "Minecraft Fast", with the Bedrock Controls mod) directly,
 # no launcher window. Used by ~/Applications/Java.app (Spotlight: "java").
+# The JVM flags live in argv.template.json. War phase 12 (15 Oct 2026): -Xms2G -Xmx5G, G1 with MaxGCPauseMillis=30, the JVM's
+# own GC thread counts (ParallelGCThreads=4 ConcGCThreads=2 made the pauses longer: war/PROGRESS.md "Phase 12");
+# UseTransparentHugePages is not accepted on macOS; StringDeduplication was not added (not measured as useful).
 import json, os, subprocess, sys
 HOME = os.path.expanduser("~")
 MC = HOME + "/Library/Application Support/minecraft"

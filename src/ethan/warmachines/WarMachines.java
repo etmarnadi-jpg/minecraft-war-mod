@@ -206,6 +206,9 @@ public class WarMachines implements ModInitializer {
         // R33: every system's tick cost, printed once a minute
         net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents.END_SERVER_TICK.register(server -> PerfStats.SERVER.endTick());
         net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents.START_SERVER_TICK.register(server -> Tactics.tickStart());   // phase 11D: the slow-call check
+        // phase 12: the helper threads' finished jobs go onto the world here, on the server thread
+        net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents.START_SERVER_TICK.register(server -> WarWorkers.applyResults());
+        net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents.SERVER_STOPPING.register(server -> WarWorkers.clear());
 
         PayloadTypeRegistry.serverboundPlay().register(FirePayload.TYPE, FirePayload.CODEC);
         PayloadTypeRegistry.serverboundPlay().register(ExitPayload.TYPE, ExitPayload.CODEC);

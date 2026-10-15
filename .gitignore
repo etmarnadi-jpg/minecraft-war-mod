@@ -14,3 +14,4 @@ testworld/
 war/install.log
 war/install-when-closed.pid
 selftest/stopped-early-*.log
+logs/

@@ -156,12 +156,18 @@ public class JetRenderer extends EntityRenderer<FighterJet, JetRenderer.State> {
         pose.popPose();
     }
 
-    /** Textured part: x y z u v nx ny nz per vertex, quads. */
+    /** Textured part: x y z u v nx ny nz per vertex, quads. Phase 12: the same position and normal maths as the game's
+     *  {@code addVertex(pose, ...)} / {@code setNormal(pose, ...)} (into two vectors reused for the whole part, not two new
+     *  ones a vertex), handed over in one call: the game's vertex buffer writes such a vertex straight to memory. The flight
+     *  recorder had this loop at a third of the render thread's own work in the war (every vehicle, soldier gun and gear). */
     static void draw(JetMesh.Part part, PoseStack.Pose p, VertexConsumer vc, int light, int overlay) {
         float[] v = part.v;
+        org.joml.Matrix4f m = p.pose();
+        org.joml.Vector3f q = new org.joml.Vector3f(), n = new org.joml.Vector3f();
         for (int i = 0; i < v.length; i += 8) {
-            vc.addVertex(p, v[i], v[i + 1], v[i + 2]).setColor(-1).setUv(v[i + 3], v[i + 4])
-                    .setOverlay(overlay).setLight(light).setNormal(p, v[i + 5], v[i + 6], v[i + 7]);
+            m.transformPosition(v[i], v[i + 1], v[i + 2], q);
+            p.transformNormal(v[i + 5], v[i + 6], v[i + 7], n);
+            vc.addVertex(q.x, q.y, q.z, -1, v[i + 3], v[i + 4], overlay, light, n.x, n.y, n.z);
         }
     }
 

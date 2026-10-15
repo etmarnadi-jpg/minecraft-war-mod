@@ -244,7 +244,7 @@ public final class WarTests {
 
     static final String[] WAR_SYSTEMS = {"warmanager", "soldier", "defender", "golems", "militia", "cannon", "ballista", "catapult", "trebuchet", "cleric",
             "howitzer", "artillery", "transport", "bigtank", "bigtank-inside", "bigtank-hit", "jet", "jet-flight", "heli", "heli-flight", "parachute",
-            "flag", "war-scoreboard", "war-sounds", "radar", "radar-wall", "smoke", "flares", "sandbags", "shell-warning"};
+            "flag", "war-scoreboard", "war-sounds", "radar", "radar-wall", "radar-wall-copy", "smoke", "flares", "sandbags", "shell-warning"};
     static double warCost(StringBuilder sb) {
         double sum = 0;
         for (String k : WAR_SYSTEMS) {

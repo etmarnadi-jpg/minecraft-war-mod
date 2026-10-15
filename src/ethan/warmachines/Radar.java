@@ -13,6 +13,7 @@ import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.decoration.ItemFrame;
 import net.minecraft.world.item.MapItem;
 import net.minecraft.world.level.material.MapColor;
+import net.minecraft.world.level.saveddata.maps.MapItemSavedData;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
@@ -160,19 +161,24 @@ public final class Radar {
         else { wallStatus = "radar wall: nothing to centre on"; return; }
         int W = 384;
         if (BG == null) {   // the scope's face is drawn once
-            BG = new byte[W * W];
+            byte[] bgImg = new byte[W * W];
             byte bg = col(MapColor.COLOR_GREEN, 0), grid = col(MapColor.COLOR_GREEN, 1), ring = col(MapColor.COLOR_LIGHT_GREEN, 0);
             for (int y = 0; y < W; y++)
                 for (int x = 0; x < W; x++) {
                     int dx = x - W / 2, dy = y - W / 2;
                     double r = Math.sqrt(dx * dx + dy * dy);
-                    BG[y * W + x] = r % 64 < 1.0 ? ring : x % 32 == 0 || y % 32 == 0 ? grid : bg;
+                    bgImg[y * W + x] = r % 64 < 1.0 ? ring : x % 32 == 0 || y % 32 == 0 ? grid : bg;
                 }
+            BG = bgImg;
         }
-        byte[] img = BG.clone();
+        // phase 12: the server thread only takes copies (the dots, the maps' current pixels); a helper thread paints the
+        // 384 x 384 picture and finds the changed pixels (WarWorkers); the changes go onto the maps back on the server thread
         double scale = W / (2 * half);
         long now = l.getGameTime();
+        long tCopy = System.nanoTime();
         int rev = 0;
+        int[] dots = new int[64 * 5];
+        int nd = 0;
         for (Entity e : l.getEntities((Entity) null, new AABB(centre, centre).inflate(half, 160, half), e -> e instanceof LivingEntity)) {
             int c = classOf(e);
             if (c < 0) continue;
@@ -184,26 +190,63 @@ public final class Radar {
             };
             int size = c == BIG_VEHICLE || c == GOLEM ? 3 : c == VEHICLE || c == ENGINE ? 2 : 1;
             // phase 11D: spotted by a jet, a sniper or a flare: an orange ring round the red dot
-            if ((c == DEFENDER || c == GOLEM || c == ENGINE) && Tactics.revealed(e, now)) { dot(img, W, px, py, size + 1, col(MapColor.COLOR_ORANGE, 2)); rev++; }
-            dot(img, W, px, py, size, color);
+            boolean ringed = (c == DEFENDER || c == GOLEM || c == ENGINE) && Tactics.revealed(e, now);
+            if (ringed) rev++;
+            if (nd + 5 > dots.length) dots = java.util.Arrays.copyOf(dots, dots.length * 2);
+            dots[nd++] = px; dots[nd++] = py; dots[nd++] = size; dots[nd++] = color; dots[nd++] = ringed ? col(MapColor.COLOR_ORANGE, 2) : 0;
         }
         wallRevealed = rev;
-        if (War.flag() != null)
-            dot(img, W, (int) ((War.flag().getX() - centre.x) * scale) + W / 2, (int) ((War.flag().getZ() - centre.z) * scale) + W / 2, 3, col(MapColor.COLOR_YELLOW, 2));
-        int changed = 0;
-        for (int i = 0; i < 9; i++) {
-            ItemFrame fr = frames.get(i);
-            var data = MapItem.getSavedData(fr.getItem(), l);
-            int ox = (i % 3) * 128, oy = (i / 3) * 128;
-            for (int y = 0; y < 128; y++)
-                for (int x = 0; x < 128; x++) {
-                    byte v = img[(oy + y) * W + ox + x];
-                    if (data.colors[x + y * 128] != v) { data.setColor(x, y, v); changed++; }
-                }
+        if (War.flag() != null) {
+            if (nd + 5 > dots.length) dots = java.util.Arrays.copyOf(dots, dots.length + 5);
+            dots[nd++] = (int) ((War.flag().getX() - centre.x) * scale) + W / 2; dots[nd++] = (int) ((War.flag().getZ() - centre.z) * scale) + W / 2;
+            dots[nd++] = 3; dots[nd++] = col(MapColor.COLOR_YELLOW, 2); dots[nd++] = 0;
         }
-        wallPaints++;
-        wallPixels = changed;
-        wallStatus = "radar wall painted (" + changed + " pixels changed)";
+        MapItemSavedData[] maps = new MapItemSavedData[9];
+        byte[][] was = new byte[9][];
+        for (int i = 0; i < 9; i++) { maps[i] = MapItem.getSavedData(frames.get(i).getItem(), l); was[i] = maps[i].colors.clone(); }
+        final int[] fd = dots; final int fn = nd; final byte[] bgImg = BG;
+        PerfStats.SERVER.add("radar-wall-copy", tCopy);   // the server thread's share before the helper (the dots and the maps' pixels)
+        WarWorkers.submit(() -> {
+            // helper thread: only the copies above
+            byte[] img = bgImg.clone();
+            for (int k = 0; k < fn; k += 5) {
+                if (fd[k + 4] != 0) dot(img, W, fd[k], fd[k + 1], fd[k + 2] + 1, (byte) fd[k + 4]);
+                dot(img, W, fd[k], fd[k + 1], fd[k + 2], (byte) fd[k + 3]);
+            }
+            int[][] changes = new int[9][];
+            for (int i = 0; i < 9; i++) {
+                int ox = (i % 3) * 128, oy = (i / 3) * 128;
+                int[] ch = new int[256];
+                int n = 0;
+                for (int y = 0; y < 128; y++)
+                    for (int x = 0; x < 128; x++) {
+                        byte v = img[(oy + y) * W + ox + x];
+                        if (was[i][x + y * 128] != v) {
+                            if (n == ch.length) ch = java.util.Arrays.copyOf(ch, ch.length * 2);
+                            ch[n++] = (x + y * 128) << 8 | (v & 0xff);
+                        }
+                    }
+                changes[i] = java.util.Arrays.copyOf(ch, n);
+            }
+            return () -> {
+                // server thread: onto the maps (each still the one in its frame)
+                long t0 = System.nanoTime();
+                int changed = 0;
+                for (int i = 0; i < 9; i++) {
+                    ItemFrame fr = frames.get(i);
+                    if (fr.isRemoved() || MapItem.getSavedData(fr.getItem(), l) != maps[i]) continue;
+                    for (int c : changes[i]) {
+                        int idx = c >>> 8;
+                        byte v = (byte) c;
+                        if (maps[i].colors[idx] != v) { maps[i].setColor(idx & 127, idx >> 7, v); changed++; }
+                    }
+                }
+                wallPaints++;
+                wallPixels = changed;
+                wallStatus = "radar wall painted (" + changed + " pixels changed)";
+                PerfStats.SERVER.add("radar-wall", t0);
+            };
+        });
     }
 
     private static void dot(byte[] img, int W, int px, int py, int r, byte c) {

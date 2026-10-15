@@ -430,8 +430,16 @@ public final class Shooting {
         }, at.x, at.y, at.z, power, false, Level.ExplosionInteraction.NONE);
         // the real blast (DESTROY = no drop decay)
         new net.minecraft.world.level.ServerExplosion(level, owner, null, new NoSelfHarm(owner, soft), at, power, false,
-                Explosion.BlockInteraction.DESTROY).explode();
+                warDropDecay && !(owner instanceof net.minecraft.world.entity.player.Player) ? Explosion.BlockInteraction.DESTROY_WITH_DECAY
+                        : Explosion.BlockInteraction.DESTROY).explode();
     }
+
+    /**
+     * Phase 12 measurement switch, OFF (the game never turns it on): when on, blasts that no player caused drop their blocks
+     * the vanilla way (a share of them, like a creeper's) instead of all of them. Only the phase 12 test turns it on, to
+     * measure what the war's thousands of dropped items cost; whether to keep it is Ethan's call.
+     */
+    public static boolean warDropDecay;
 
     /** Rocket launcher: a real missile that flies far (see Projectiles) and blows up where it lands. */
     public static void rocket(ServerPlayer p, Vec3 from, Vec3 dir) {

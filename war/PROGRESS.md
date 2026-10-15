@@ -706,3 +706,106 @@ Ethan now plays in a SEPARATE copy: gameDir ~/builds/minecraft-play (own mods, w
 
 ### Install
 - The installed jar was backed up to `backups/installed-20261015-085800.jar`; mod jar b65998f6b002 installed at 08:58 15 Oct (no game running; the Minecraft launcher was open), `cmp` the same; `installed-copies/` updated.
+
+## Phase 12: performance (SPEC-12) (15 Oct 2026, builder Claude Opus 5.5)
+
+### How it was measured
+- New quick run `BCTEST_ONLY=perf` (`selftest/.../PerfTests.java`, "War world"), started by `war/perf-run.sh <name>` (results in `logs/phase12/<name>/`: log, PERF lines, GC log, flight recordings `perf-peace.jfr` and `perf-war.jfr`, the 12 pictures; not in git). `REAL=1` (in `selftest/run.sh`) keeps the launcher's own heap and JVM flags and opens a 1920 x 1080 window (3840 x 2160 pixels on the Retina screen: 54% more pixels than his full screen of 2880 x 1864) with his options (render 8, simulation 6, entity distance 0.75, max FPS 140, particles decreased, graphics fast, biome blend 1). `TEST_JAR=<jar>` and `ARGV_TEMPLATE=<json>` measure another build or other JVM flags under the same test.
+- Steps: 5 s on an empty stone pad (the machine's own limit), the 12 pictures (frozen ticks, fixed seeds and camera), 10 s at the watcher's place before the war (city and base in view), 15 s of test-only splits of that view (no entities drawn, no war-mod entities drawn, looking at the sky), then `war launch`: the player in a jet at cruise (150 out, 62 up) over the city for 77 s, inside the walk-in big tank for 75 s, the whole war to 4.5 minutes, the call-off, the heap 60 s later.
+- Frame times come from `FrameMixin` (start of every frame), the time a frame waits to be handed to the screen from `PresentMixin`, server tick times from Fabric's tick events; a server tick over 100 ms is logged with how much of it the server thread was on a core and the GCs in it.
+- IMPORTANT, found in this phase: the game caps itself at 30 FPS after 60 s without keyboard or mouse input and at 10 FPS after 10 minutes (his option "reduce FPS when AFK"). The test game gets no input, so the first runs measured that cap (about 8-10 FPS everywhere, even looking at the sky). `PerfTests` now tells the game every tick that someone is playing (`FramerateLimitTracker.onInputReceived`), and every window logs the cap in force ("frame cap now 140 (NONE)"). Every number below is from runs with the cap off.
+- All test games run through `~/bin/mac-heavy` (low priority, utility QoS) in the background, so they are slower than his game in the foreground.
+
+### Before and after (REAL=1, his options, 1920 x 1080 window, the same war in "War world"; FPS average / slowest 1%)
+| Run | Build, JVM | Jet at cruise | Inside the big tank | Whole war | Server tick avg / median / worst (ms) | Ticks over 100 ms | GC in the war |
+|---|---|---|---|---|---|---|---|
+| before2 | phase 11D jar, old flags 1G/3G, pause 50 | 117.5 / 49.3 | 65.5 / 35.3 | 94.7 / 39.2 | 21.77 / 20.66 / 669.6 | 9 (2.0 a minute) | 392 collections, 1637 ms |
+| after t1 | phase 12 jar (no vertex change), 2G/5G, pause 30 | 119.6 / 49.5 | 61.1 / 32.5 | 95.6 / 37.1 | 23.98 / 21.92 / 118.3 | 3 (0.67 a minute) | 140, 1059 ms |
+| after t2 (right after t1) | same | 103.5 / 41.8 | 57.1 / 32.5 | 85.9 / 35.4 | 31.62 / 32.65 / 135.2 | 4 (0.89) | 150, 1172 ms |
+| after t3 (right after t2) | same | 105.7 / 40.6 | 60.7 / 29.0 | 88.7 / 34.2 | 26.53 / 26.66 / 113.4 | 1 (0.22) | 117, 1278 ms |
+| after-jr (final) | phase 12 final jar, 2G/5G, pause 30 | 88.2 / 34.2 | 57.3 / 26.1 | 80.6 / 29.2 | 38.44 / 37.77 / 259.3 | 37 (8.23 a minute) | 120, 1597 ms |
+- Every run held 20.0 TPS and no run logged "Can't keep up!". The war differs from run to run (AI): items on the ground at minute 4: before2 6509, t1 5072, t2 8669, t3 6041, after-jr 9769 (items at minutes 1-4: before2 2387/4934/5811/6509, after-jr 1564/5173/8509/9769); the server tick follows the item count. The after-jr war was the heaviest of all: our war systems took 10.18/9.39/6.07/5.89 ms a tick in minutes 1-4 (t1: 3.97/4.96/4.26/4.50), the server tick averaged 38.4 ms (19.85 TPS) and 37 ticks went over 100 ms. Its FPS is lower for that reason, not because of the vertex change (next section): the same jar cannot be compared war to war, only within the flight recorder's shares.
+- Without a war, at the watcher's place: before2 122.9 FPS, t1 120.4, t2 123.9, t3 124.6 (the city and base in view; empty stone pad 110-121). Not drawing any entity there: 129.2 (before2) / 126.8 (t1); not drawing the war mod's entities: 128.4 / 126.0; looking at the sky: 120.2 / 120.0. So the view of the city and the army costs almost nothing over an empty pad; the war's own load (items, explosions, hundreds of mobs) is what lowers FPS.
+- The slow server ticks (over 100 ms) were on a core almost the whole time (for example 113.2 of 114.1 ms, 118.3 of 118.3 ms): real work, not GC and not the Mac taking the core away. The first one each war is the `war launch` tick that spawns the whole army (114 ms in t1).
+- Throttled runs (before the AFK cap was found, kept in `logs/phase12/before-real`, `after1-real`, `exp-decay-real`, `gcdefault-real`): 9-10 FPS in every view, so their FPS says nothing; their server numbers are lower (tick avg 17.7-20.5 ms) because the 10 FPS client left the cores to the server.
+
+### Top 10 costs (flight recorder, the war, share of each thread's sampled time; before2 = phase 11D jar, t1 = phase 12 jar)
+Server thread (2335 / 2694 samples):
+| # | Cost | before2 | t1 | What it is |
+|---|---|---|---|---|
+| 1 | `ItemEntity.tick` | 29.1% | 22.0% | thousands of dropped blocks from the explosions (every block drops, README: no drop decay) moving, merging, touching blocks |
+| 2 | `Mob.serverAiStep` | 21.2% | 31.9% | every mob's brain: villagers, defenders, golems, soldiers |
+| 3 | `ServerChunkCache.tick` | 14.6% | 13.8% | the game's chunk ticking (random ticks, spawning, sending changes) |
+| 4 | `Entity.move` | 10.7% | 7.6% | collisions of everything that moves (items most) |
+| 5 | `PathFinder.findPath` | 9.7% | 20.8% | path searches: vanilla `MeleeAttackGoal` of the defenders and golems (3.6% / 9.0%), soldiers' marching paths (1.7%), villagers |
+| 6 | `Villager.tick` | 8.4% | 10.1% | the 108 villagers' brains (vanilla) |
+| 7 | `Soldier.tick` (ours) | 6.6% | 6.1% | soldiers: `think` -> `move` -> `PathNavigation.moveTo` (a new marching path every second) 3.8%, `scan` 1.1-1.8% |
+| 8 | `Entity.checkInsideBlocks` | 6.0% | 5.5% | items and mobs touching blocks |
+| 9 | `ChunkMap.tick` | 4.0% | 4.1% | entity tracking (sending positions to the player) |
+| 10 | `Machine.tick` (ours) | 3.9% | 2.6% | tanks, Humvees, jets, helicopters |
+- Also: `WarManager.tick` 1.4% / 4.3% (tank shells: each `Shooting.blast` 14-43 ms in one tick, the "slow step" lines; vanilla `ServerExplosion` with every block dropping), `ServerExplosion.explode` 1.2% / 4.2%, `Golems.tick` 0.2-0.3%, `Radar.paintWall` 0.0% after the move to the helpers.
+Render thread (Java time only; 1493 / 1586 samples; most of a frame is the GPU: the frame waits 7-7.7 ms of its 10.5-11.6 ms to be handed to the screen):
+| # | Cost | before2 | t1 |
+|---|---|---|---|
+| 1 | `JetRenderer.draw` (ours: every mesh vertex of every vehicle, soldier gun and gear, written one vertex at a time) | 34.4% | 34.0% |
+| 2 | `ClientLevel.tickEntities` | 11.3% | 12.5% |
+| 3 | `TransportRenderer` wheels (inside 1) | 8.3% | 8.2% |
+| 4 | `ItemEntity.tick` on the client | 6.5% | 8.8% |
+| 5 | `ParticleEngine.extract` | 4.3% | 4.3% |
+| 6 | `TransportRenderer` bodies (inside 1) | 2.6% | 3.7% |
+| 7 | `CombatGearLayer` (inside 1) | 1.3% | 3.0% |
+| 8 | `BigTankRenderer` parts (inside 1) | 2.1% | 1.7% |
+| 9 | `ParticleEngine.tick` | 1.7% | 2.2% |
+| 10 | `LevelRenderer.submitEntities` | 1.2% | 1.1% |
+
+### What was changed (the top real costs of our own code; everything else on the lists is the game's own work for the war's load)
+1. `JetRenderer.draw` (the render thread's biggest cost): the same position and normal maths as the game's `addVertex(pose, ...)` / `setNormal(pose, ...)`, into two vectors reused for the whole part, and each vertex handed over in one call (`VertexConsumer.addVertex(x, y, z, colour, u, v, overlay, light, nx, ny, nz)`), which the game's vertex buffer writes straight to memory. Same pixels (picture pairs below). Effect (flight recorder, render thread's own Java samples in the war): `JetRenderer.draw` 34.4% (before2) / 34.0% (t1) -> 24.5% (after-jr); the wheels inside it 8.3% -> 4.0%. The war FPS cannot show it: the after-jr war was much heavier (above).
+2. The radar map wall (`Radar.paintWall`): the 384 x 384 picture and the per-map change lists are made on a helper thread (`WarWorkers`) from copies taken on the server thread; the server thread only checks the frame and map are still there and writes the changed pixels. Server thread per paint (one paint about every 2 s in a war): before2 (all on the server thread) worst minute average 0.93 ms, worst 2.89 ms; t1 (copy + apply, the picture on a helper) 0.61 / 1.45 ms. Split in the full run (perf `radar-wall-copy` = the copies, `radar-wall` = the apply): copy 0.10-0.22 ms average, worst 0.83 ms; apply 0.11-0.43 ms average, worst 6.19 ms in one minute (0.38-1.09 in the others); T-W9 cost radar-wall 0.15 / 0.75 ms. Nothing else moved to the helpers: the AI's path searches and target scans read the live world and entities, which a helper thread may not touch (SPEC-12 item 3), so they stay on the server thread.
+3. `WarWorkers` (new): 3 daemon threads `war-worker-1..3`, a bounded queue of 32 (full: the job runs inline on the server thread, counted), results applied at the start of the next server tick (`START_SERVER_TICK`), cleared when the server stops. T-P4 evidence: every run logged "plan steps ran on [war-worker-1, war-worker-2, war-worker-3] (helpers only, never the server thread)", 172-187 jobs a war, 0 inline. Review: the helper code (`Radar.paintWall`'s job) reads only the int arrays and byte arrays copied on the server thread and writes only its own arrays; the world, entities and map data are touched only in the apply step on the server thread (checked by reading the code: the only `level`/`entity`/`MapItemSavedData` calls are before `WarWorkers.submit` and inside the returned Runnable).
+4. Golems: a golem already walking a path to the gate keeps it (it searched a new path every 2 s; the flight recorder had 4 of the 6 samples inside `Golems.tick` in `PathNavigation.createPath`). Before: golems worst 10.25 ms (before2-throttled), after 5.51-6.42 ms (t1, gcdefault).
+5. `PerfStats` notes which ticks had a GC pause (the JVM's collection count at the end of each tick) and the [perf] line adds "worst without a GC pause"; T-C perf server judges the 4 ms worst on ticks with no GC pause.
+6. JVM (launcher `launch/argv.template.json`, used by `launch/launch.py` and Java.app): see below.
+- Not changed, with the reason: drop decay for AI explosions (test-only switch `Shooting.warDropDecay`, default OFF; the README says every block drops). Measured once (exp-decay-real, throttled client): items at minute 4 3644 instead of 7805, server tick avg 14.41 ms instead of 20.51 ms. That is Ethan's call (it changes what the war leaves on the ground), not a speed fix. The soldiers' and defenders' path renewals (AI quality), the visual second explosion in `Shooting.blast` (what the player sees and feels), the army spawn at launch (one 114 ms tick).
+
+### JVM flags (T-P3)
+- The launcher's flags now: `-Xms2G -Xmx5G -XX:+UnlockExperimentalVMOptions -XX:+UseG1GC -XX:G1NewSizePercent=20 -XX:G1ReservePercent=20 -XX:MaxGCPauseMillis=30 -XX:G1HeapRegionSize=32M -XX:+DisableExplicitGC -XX:+AlwaysPreTouch` (was `-Xms1G -Xmx3G ... -XX:MaxGCPauseMillis=50 ...`). `ps` of a REAL=1 test game started from the template showed exactly these. The test game keeps -Xmx2G, -Xms256M, no AlwaysPreTouch (`selftest/run.sh`).
+- GC pauses (young/mixed/remark, whole run incl. start-up; `-Xlog:gc`): old 1G/3G pause 50 (before2): 512 pauses, avg 4.6 ms, median 4.4, p99 16.9, max 22.3. New 2G/5G pause 30: t1 205 pauses avg 10.1, median 7.6, p99 49.6, max 71.5; t3 166, avg 12.0, median 8.7, max 76.8. With `ParallelGCThreads=4 ConcGCThreads=2` (after1): avg 12.7, median 10.8, max 49.0, total 2732 ms vs 1669 ms without them (gcdefault): those two were dropped. Without `G1NewSizePercent=20` (gcnewsize): avg 10.8, median 8.3, max 59.7: no better, kept. The bigger heap means fewer but longer pauses; the frames' slowest 1% did not improve (39.2 before2, 37.1 t1). The heap after the war is 11% of 5 GB (18% of the old 3 GB): the old size was never short.
+- `-XX:+UseTransparentHugePages`: "Unrecognized VM option" on macOS, left out. `AlwaysPreTouch` with -Xms2G: the JVM is up 0.2 s later (0.27 s vs 0.06 s to the first log line), no stall, kept. `UseStringDeduplication`: not measured, left out.
+- The play copy (`~/builds/minecraft-play`) was not touched; the manager has the recommended set.
+
+### Memory (T-P5)
+- Heap after a full GC, before the war and 60 s after the call-off: before2 439.0 -> 558.0 MB (+118.9), t1 437.4 -> 556.4 (+119.0), t3 +116.8. Over the spec's 60 MB.
+- What the growth is (class histograms of the test game at the launch and after the call-off, gcnewsize run): 454.7 -> 542.6 MB; the war mod's own classes 0.35 -> 0.43 MB (+0.08 MB: 131 `WarManager$Unit` records of the last war, the units' entities); the rest is the world: 36960 more chunk sections loaded (the jet flies 150 blocks out; `PalettedContainer` x 73845, long/byte arrays +42 MB), 5176 more `ItemEntity` (the explosion drops still on the ground; they vanish after 5 minutes), 36822 path `Node`s, 106856 `BlockPos`. The war's static lists go back to their size; the heap growth is loaded chunks and items.
+
+### Thermal (T-P6): three wars back to back (t1, t2, t3, about 27 minutes of load, phase 12 jar before the vertex change)
+- Whole war FPS: 95.6 -> 85.9 -> 88.7 (run 3 is 7.2% below run 1); jet at cruise 119.6 -> 105.7 (-11.6%); inside the big tank 61.1 -> 60.7 (-0.7%). Empty pad 110.7 -> 118.4, watcher's place 120.4 -> 124.6 (no drop). Under 25%: nothing lowered.
+
+### Ethan's game while a test runs (item 6): not verified (his game was not running during this phase).
+
+### Budgets (T-P1; the spec's budget: 1 ms average, 4 ms worst tick, per system; war minutes only)
+Systems over budget (all others met it: 47 of 54 in t1). Worst minute average / worst tick / worst tick without a GC pause, ms:
+| System | t1 (normal war) | after-jr (heaviest war) |
+|---|---|---|
+| tank-crater (server) | 2.27 / 11.82 / 6.67 | 4.90 / 5.86 / 5.86 |
+| warmanager (server: tank shells, `Shooting.blast` = vanilla explosions with every block dropping) | 1.61 / 84.75 / 84.75 | 2.61 / 63.89 / 63.89 |
+| soldier (server: marching paths, scans) | 1.27 / 8.03 / 8.03 | 2.51 / 32.27 / 16.58 |
+| defender (server) | 0.47 / 13.66 / 13.66 | 0.73 / 9.50 / 9.50 |
+| jet (server) | 0.19 / 23.26 / 23.26 | 0.40 / 36.03 / 2.73 |
+| radar-wall (server; before the copy/apply split) | 0.61 / 1.45 / 1.45 | 1.02 / 13.38 / 13.38 |
+| heli, ballista, catapult, golems, trebuchet, tactic-defend, heli-flight, jet-hud (client), jet (client) | met | worst tick 4.4-73 ms (most under load, several with a GC pause in the tick) |
+- Not met: tank-crater, warmanager, soldier and defender in every war. Their cost is the game's own work they call (explosions dropping blocks, path searches), not loops of ours; making it cheaper means fewer drops (Ethan's call, above) or fewer path searches (AI quality, forbidden). Reported as missed.
+
+### Pictures (zero quality loss)
+- 12 pairs, before2 (phase 11D jar) and after-jr (final jar, same seeds, frozen ticks, same camera), each pair looked at side by side (`logs/phase12/before2-real/screens/` and `logs/phase12/after-jr-real/screens/`, `p12-*.png`): base, bigtank-inside, bigtank-outside, heli-outside, heli-cabin, humvee-driver, humvee-outside, jet-chase, jet-cockpit: 0.000% of pixels differ (jet-chase, both big tank views, heli-outside and humvee-outside are bit-identical); city 0.055%; city-street 1.204% (the mobs walking in the bottom right corner are in a different place in each picture); war-scene 1.276% (one troop Humvee: its paint is picked at random, tan in before2, olive in after-jr; `PerfTests` now forces olive, the rest of the scene is 0.000%). Everything outside moving things: under 1%. No visible loss in any pair; nothing was undone for quality.
+
+### Full run (15 Oct 10:59-12:06, "Claude world", mod jar 1203bca4e6d1, test jar before the T-G5b fix)
+- 298 PASS 3 FAIL (11D: 300 PASS 1 FAIL, the same 301 checks). 11D's FAIL, T-C perf server, PASSES now (golems avg 0.007 ms, worst 0.041 ms).
+- The 3 FAILs, none in code this phase changed:
+  - T-G5b (swap to the machine gun cancels the AK's reload): checked 5 client ticks after the swap, the server had not read it yet (reloading=true); T-G5d a few seconds later found the reload cancelled (AK still 29/45). The same race as T-G5a (fixed earlier by waiting up to 30 ticks for the server). Fixed in the selftest the same way (waits up to 30 ticks for the server); not run again (no quick run has the gun checks; a full run is 70 minutes).
+  - T-M5 (howitzer): 4 rounds landed 2.8-9.8 from the point (pass), but 157 of 216 wall blocks stood (wants 80% = 173). The known flaky wall check (phase 8: 163 and 166 in quick runs; phase 10 full runs: 166 and 168). Howitzer and shell code unchanged (`Shooting.blast` only gained the OFF switch).
+  - T-S1 (every tactic used in the big war): high-ground 0 (11D's full run: 1). The scan found 6 spots in sight of the gate; no rifleman reached one in this war. Tactics and soldier code unchanged.
+- Every other check PASS, including T-W9 cost, T-VIS, T-S2..T-S6 and every T-F.
+- Main jar rebuilt after the run (comment-only change in `WarWorkers.java`): f03ae4110ac1, unzipped and compared with the tested 1203bca4e6d1: the same content.
+
+### Install
+- The installed jar was backed up to `backups/installed-20261015-120716.jar`; mod jar f03ae4110ac1 (same content as the tested 1203bca4e6d1) installed at 12:07 15 Oct (no game used the real folder), `cmp` the same; `installed-copies/bedrockcontrols-2.0.0.jar` updated. The launcher's new JVM flags are in `launch/argv.template.json` (Java.app reads it at each start).

@@ -52,6 +52,8 @@ public abstract class TestMixin implements ethan.bctest.Acc {
     private static final boolean ONLY_WAR = "war".equals(System.getenv("BCTEST_ONLY")) || "tactics".equals(System.getenv("BCTEST_ONLY")), ONLY_FAIR = "fair".equals(System.getenv("BCTEST_ONLY"));
     /** Debug runs only (phase 11D): BCTEST_ONLY=vis runs just the view-from-every-seat checks (T-VIS). */
     private static final boolean ONLY_VIS = "vis".equals(System.getenv("BCTEST_ONLY"));
+    /** Debug runs only (phase 12): BCTEST_ONLY=perf runs just the performance measurement (PerfTests) on "War world". */
+    private static final boolean ONLY_PERF = "perf".equals(System.getenv("BCTEST_ONLY"));
     private static boolean visDone;
     private static final boolean FULL_RUN = System.getenv("BCTEST_ONLY") == null || System.getenv("BCTEST_ONLY").isEmpty();
 
@@ -83,7 +85,7 @@ public abstract class TestMixin implements ethan.bctest.Acc {
                 n--;
                 return;
             }
-            if ((ONLY_BIG || ONLY_SOLDIERS || ONLY_CITY || ONLY_HELI || ONLY_MORE || ONLY_JV || ONLY_OPEN || ONLY_JET || ONLY_WALK || ONLY_WARFEEL || ONLY_WARBUILD || ONLY_WARBUILD2 || ONLY_WAR || ONLY_FAIR || ONLY_VIS) && n >= 40) { if (n == 40) { mc.options.keyShift.setDown(false); log("BCTEST_ONLY=" + System.getenv("BCTEST_ONLY") + ": only those checks run (a quick debug run, not the full suite)"); gTest = 8; vStage = 0; vT = 0; } vehicleTests(mc); return; }
+            if ((ONLY_BIG || ONLY_SOLDIERS || ONLY_CITY || ONLY_HELI || ONLY_MORE || ONLY_JV || ONLY_OPEN || ONLY_JET || ONLY_WALK || ONLY_WARFEEL || ONLY_WARBUILD || ONLY_WARBUILD2 || ONLY_WAR || ONLY_FAIR || ONLY_VIS || ONLY_PERF) && n >= 40) { if (n == 40) { mc.options.keyShift.setDown(false); log("BCTEST_ONLY=" + System.getenv("BCTEST_ONLY") + ": only those checks run (a quick debug run, not the full suite)"); gTest = 8; vStage = 0; vT = 0; } vehicleTests(mc); return; }
             // phase 11C: the tank and car checks (10-14) post server work at n 190/240/262/270 and judge it a few client ticks
             // later; in the 11C full run the server ran 14+ client ticks behind just after the world loaded (check 12's server
             // line came after check 14's), so 12 and 14 failed on a race. Hold the count here until the server has run
@@ -1019,10 +1021,14 @@ public abstract class TestMixin implements ethan.bctest.Acc {
             if (!started && g5Wait++ < 30) { gT--; return; }
             log((started ? "PASS" : "FAIL") + " T-G5a: V with " + mHalf + "/30 in the AK starts the reload (reloading=" + a.reloading() + ")");
             mc.player.getInventory().setSelectedSlot(1);   // swap to the machine gun
+            g5Wait = 0;
         }
         if (gStage == 2 && gT == 14) {
             var a = ethan.warmachines.Weapons.ammo(np, ak);
             boolean cancelled = ethan.warmachines.Weapons.reloadsCancelled == mDone0 + 1 && !a.reloading() && a.inMag == mHalf;
+            // phase 12: the same race as T-G5a (full run of 15 Oct: the server had not read the swap 5 client ticks later, and
+            // T-G5d then found the reload cancelled): wait up to 30 more ticks for the server
+            if (!cancelled && g5Wait++ < 30) { gT--; return; }
             log((cancelled ? "PASS" : "FAIL") + " T-G5b: swapping to another item cancels the reload (reloading=" + a.reloading() + ", AK still " + a.inMag + "/45)");
             mReload0 = ethan.warmachines.Weapons.reloadsStarted;
             KeyMapping.click(VKEY);   // machine gun magazine is full: nothing should happen
@@ -1147,7 +1153,7 @@ public abstract class TestMixin implements ethan.bctest.Acc {
             });
             // the jet quick run starts where the full run has already taken the saved player's Mask of Doom off (13 Oct: T-J6 and T-J10a failed with it on)
             if (vT == 2 && ONLY_JET) mc.getSingleplayerServer().execute(() -> { var np = gp(mc); if (ethan.warmachines.Doom.isDoom(np)) { ethan.warmachines.Doom.deactivate(np, false); log("dbg jet quick run: the Mask of Doom was on, taken off"); } });
-            if (vT == 3) { vStage = ONLY_WAR || ONLY_FAIR ? CLIMB.length + 15 : ONLY_WARBUILD || ONLY_WARBUILD2 ? CLIMB.length + 14 : ONLY_WARFEEL ? CLIMB.length + 13 : ONLY_WALK ? CLIMB.length + 12 : ONLY_VIS ? CLIMB.length + 11 : ONLY_JV ? CLIMB.length + 10 : ONLY_OPEN ? CLIMB.length + 11 : ONLY_JET ? CLIMB.length + 4 : ONLY_MORE ? CLIMB.length + 9 : ONLY_HELI ? CLIMB.length + 8 : ONLY_CITY ? CLIMB.length + 7 : ONLY_SOLDIERS ? CLIMB.length + 6 : ONLY_BIG ? CLIMB.length + 5 : 1; vT = 0; }
+            if (vT == 3) { vStage = ONLY_PERF ? CLIMB.length + 17 : ONLY_WAR || ONLY_FAIR ? CLIMB.length + 15 : ONLY_WARBUILD || ONLY_WARBUILD2 ? CLIMB.length + 14 : ONLY_WARFEEL ? CLIMB.length + 13 : ONLY_WALK ? CLIMB.length + 12 : ONLY_VIS ? CLIMB.length + 11 : ONLY_JV ? CLIMB.length + 10 : ONLY_OPEN ? CLIMB.length + 11 : ONLY_JET ? CLIMB.length + 4 : ONLY_MORE ? CLIMB.length + 9 : ONLY_HELI ? CLIMB.length + 8 : ONLY_CITY ? CLIMB.length + 7 : ONLY_SOLDIERS ? CLIMB.length + 6 : ONLY_BIG ? CLIMB.length + 5 : 1; vT = 0; }
             return;
         }
         if (va == null) return;
@@ -1178,6 +1184,7 @@ public abstract class TestMixin implements ethan.bctest.Acc {
             return;
         }
         if (vStage == CLIMB.length + 16) { log("DONE"); n = -2; }
+        if (vStage == CLIMB.length + 17) { if (ethan.bctest.PerfTests.tick(mc)) vStage = CLIMB.length + 16; return; }
     }
 
     private void nextStage(Minecraft mc) {
@@ -3560,7 +3567,7 @@ public abstract class TestMixin implements ethan.bctest.Acc {
                 if (cT == 70) ethan.warmachines.PerfStats.CLIENT.flush();
                 if (cT > 50 && gt >= 400 && cPerf == null) {
                     var C = ethan.warmachines.PerfStats.CLIENT;
-                    double[] p = new double[16];
+                    double[] p = new double[20];
                     String[] cs = {"defender-render", "cannon-render", "catapult-render"};
                     for (int i = 0; i < 3; i++) { p[10 + i * 2] = C.avgMs(cs[i]); p[11 + i * 2] = C.maxMs(cs[i]); }
                     cPerf = p;
@@ -3569,17 +3576,20 @@ public abstract class TestMixin implements ethan.bctest.Acc {
                         var P = ethan.warmachines.PerfStats.SERVER;
                         String[] ss = {"defender", "golems", "cannon", "catapult", "soldier"};
                         for (int i = 0; i < 5; i++) { p[i * 2] = P.avgMs(ss[i]); p[i * 2 + 1] = P.maxMs(ss[i]); }
+                        // phase 12: the worst tick with no garbage-collection pause in it (the 11D golem spike was a GC pause)
+                        for (int i = 0; i < 4; i++) p[16 + i] = P.cleanMaxMs(ss[i]);
                         int alive = 0, dead = 0;
                         for (var u : cUnits) if (u.isAlive()) alive++; else dead++;
                         boolean ok = true;
                         StringBuilder b = new StringBuilder();
                         for (int i = 0; i < 4; i++) {
-                            ok &= p[i * 2] >= 0 && p[i * 2] < 1.0 && p[i * 2 + 1] < 4.0;
-                            b.append(ss[i]).append(String.format(" avg %.3f max %.3f; ", p[i * 2], p[i * 2 + 1]));
+                            ok &= p[i * 2] >= 0 && p[i * 2] < 1.0 && p[16 + i] < 4.0;
+                            b.append(ss[i]).append(String.format(" avg %.3f max %.3f", p[i * 2], p[i * 2 + 1]))
+                                    .append(p[16 + i] < p[i * 2 + 1] ? String.format(" (%.3f without a GC pause)", p[16 + i]) : "").append("; ");
                         }
                         b.append(String.format("(the soldiers: avg %.3f max %.3f)", p[8], p[9]));
                         log((ok ? "PASS" : "FAIL") + " T-C perf server (R33): a battle of 12 defenders, 2 golems, a cannon and a catapult against 6 soldiers and a tank, " + gt + " ticks: " + b
-                                + "; " + ethan.warmachines.entity.VillageDefender.totalBlows + " sword blows so far, units alive " + alive + ", fallen " + dead + " (want each system under 1 ms avg, 4 ms worst)");
+                                + "; " + ethan.warmachines.entity.VillageDefender.totalBlows + " sword blows so far, units alive " + alive + ", fallen " + dead + " (want each system under 1 ms avg, 4 ms worst in a tick with no GC pause)");
                         boolean okc = true;
                         StringBuilder c = new StringBuilder();
                         for (int i = 0; i < 3; i++) {

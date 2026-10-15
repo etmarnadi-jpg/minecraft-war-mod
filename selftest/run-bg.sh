@@ -15,7 +15,7 @@ python3 -I - "$OUT/argv.json" "$B" <<'PY'
 import json, os, sys
 MC = os.path.expanduser("~/Library/Application Support/minecraft")
 token = next(iter(json.load(open(MC + "/launcher_accounts.json"))["accounts"].values()))["accessToken"]
-a = [token if t == "@TOKEN@" else t for t in json.load(open(sys.argv[2] + "/launch/argv.template.json"))]
+a = [token if t == "@TOKEN@" else t for t in json.load(open(os.environ.get("ARGV_TEMPLATE") or sys.argv[2] + "/launch/argv.template.json"))]   # ARGV_TEMPLATE (phase 12): measure other JVM flags
 a += ["--quickPlaySingleplayer", "X"]
 fd = os.open(sys.argv[1], os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
 os.write(fd, json.dumps(a).encode()); os.close(fd)

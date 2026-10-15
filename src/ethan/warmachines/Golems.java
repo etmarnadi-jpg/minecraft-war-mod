@@ -101,7 +101,10 @@ public final class Golems {
                 // nothing to fight: walk to the gate and wait there (phase 11B tried waiting inside with the swordsmen: the
                 // golems then met every soldier coming through the breach, and the city won 3 of 3 wars)
                 BlockPos gate = War.cityGate();
-                if (gate != null && (now + g.getId()) % 40 == 0 && g.distanceToSqr(gate.getX() + 0.5, gate.getY(), gate.getZ() + 0.5) > 36) {
+                // phase 12: a golem already walking a path to the gate keeps it (a new path search every 2 s was the golems'
+                // worst-tick cost: the flight recorder found it inside PathNavigation.createPath); a stopped or finished one gets a new one
+                if (gate != null && (now + g.getId()) % 40 == 0 && g.distanceToSqr(gate.getX() + 0.5, gate.getY(), gate.getZ() + 0.5) > 36
+                        && !(g.getNavigation().isInProgress() && gate.equals(g.getNavigation().getTargetPos()))) {
                     g.getNavigation().moveTo(gate.getX() + 0.5, gate.getY(), gate.getZ() + 0.5, 1.0);
                     sentToGate++;
                 }

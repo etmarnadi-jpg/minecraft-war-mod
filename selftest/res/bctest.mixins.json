@@ -1,1 +1,1 @@
-{ "required": true, "package": "ethan.bctest.mixin", "compatibilityLevel": "JAVA_25", "client": ["TestMixin"], "injectors": { "defaultRequire": 1 } }
+{ "required": true, "package": "ethan.bctest.mixin", "compatibilityLevel": "JAVA_25", "client": ["TestMixin", "FrameMixin", "PerfCullMixin", "PresentMixin"], "injectors": { "defaultRequire": 1 } }

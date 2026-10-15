@@ -31,17 +31,25 @@ for attempt in 1 2 3; do
   sed -i '' 's/^pauseOnLostFocus:true/pauseOnLostFocus:false/; s/^fullscreen:true/fullscreen:false/; s/^soundCategory_master:.*/soundCategory_master:0.0/' "$T/options.txt"
   grep -q '^soundCategory_master:' "$T/options.txt" || echo 'soundCategory_master:0.0' >> "$T/options.txt"
   for j in "$M"/mods/*.jar; do case "${j:t}" in bedrockcontrols-*) ;; *) cp "$j" "$T/mods/";; esac; done
-  cp "$B/bedrockcontrols-2.0.0.jar" "$T/mods/"; cp "$B/selftest/bctest.jar" "$T/mods/"
-  echo "test: jar under test $(shasum "$B/bedrockcontrols-2.0.0.jar" | cut -c1-12) (build output), world from ${SRC#$B/}, try $attempt" >&2
+  # TEST_JAR (phase 12): measure another build, e.g. the last phase's, under the same test
+  cp "${TEST_JAR:-$B/bedrockcontrols-2.0.0.jar}" "$T/mods/bedrockcontrols-2.0.0.jar"; cp "$B/selftest/bctest.jar" "$T/mods/"
+  echo "test: jar under test $(shasum "${TEST_JAR:-$B/bedrockcontrols-2.0.0.jar}" | cut -c1-12) (${TEST_JAR:-build output}), world from ${SRC#$B/}, try $attempt" >&2
   python3 -I - "$ARGV" "$T" <<'PY'
 import json,subprocess,sys
+import os
 a=json.load(open(sys.argv[1])); T=sys.argv[2]
-# light on memory next to Ethan's game: 2 GB cap, small start heap, no pre-touching of the heap
-a=["-Xmx2G" if x.startswith("-Xmx") else "-Xms256M" if x.startswith("-Xms") else x for x in a if x != "-XX:+AlwaysPreTouch"]
-if "-Xmx2G" not in a: a.insert(1,"-Xmx2G")
+real=os.environ.get("REAL")=="1"
+if not real:
+    # light on memory next to Ethan's game: 2 GB cap, small start heap, no pre-touching of the heap
+    a=["-Xmx2G" if x.startswith("-Xmx") else "-Xms256M" if x.startswith("-Xms") else x for x in a if x != "-XX:+AlwaysPreTouch"]
+    if "-Xmx2G" not in a: a.insert(1,"-Xmx2G")
+# phase 12: REAL=1 keeps the launcher's own heap and JVM flags (Ethan's real settings) and a REAL_W x REAL_H window;
+# JVM_EXTRA adds flags after the java path (@T@ = the test folder), e.g. a GC log
+for x in reversed(os.environ.get("JVM_EXTRA","").split()): a.insert(1,x.replace("@T@",T))
 a[a.index("--gameDir")+1]=T
 a[a.index("--quickPlaySingleplayer")+1]="BCTEST"
-a[a.index("--width")+1]="854"; a[a.index("--height")+1]="480"
+a[a.index("--width")+1]=os.environ.get("REAL_W","1920") if real else "854"; a[a.index("--height")+1]=os.environ.get("REAL_H","1080") if real else "480"
+print("test: JVM flags " + " ".join(x for x in a[1:a.index("net.fabricmc.loader.impl.launch.knot.KnotClient")] if x.startswith("-X")) + ", window " + a[a.index("--width")+1] + "x" + a[a.index("--height")+1], file=sys.stderr)
 subprocess.Popen(a,cwd=T,stdout=open(T+"/out.log","w"),stderr=subprocess.STDOUT,start_new_session=True)
 PY
   crit=0
