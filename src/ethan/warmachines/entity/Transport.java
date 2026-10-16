@@ -154,6 +154,24 @@ public abstract class Transport extends Car {
         super.removePassenger(e);
         if (level().isClientSide()) return;
         int s = seatOf(e);
+        // phase 14 (war run 10: 8 of 9 transports reached the front empty): who leaves a transport on the way, and why
+        if (e instanceof Soldier && ethan.warmachines.War.active() && outLogs < 12) {
+            outLogs++;
+            StringBuilder why = new StringBuilder();
+            int k = 0;
+            StackTraceElement[] st = new Throwable().getStackTrace();
+            boolean planned = false;
+            for (StackTraceElement f : st) if (f.getMethodName().equals("unload") || f.getMethodName().equals("dismount")) planned = true;
+            if (planned) outLogs--;
+            else for (StackTraceElement f : st) {
+                String c = f.getClassName();
+                if (c.contains("Transport") && f.getMethodName().equals("removePassenger")) continue;
+                if (k++ > 0) why.append(" < ");
+                why.append(c.substring(c.lastIndexOf('.') + 1)).append('.').append(f.getMethodName()).append(':').append(f.getLineNumber());
+                if (k >= 6) break;
+            }
+            if (!planned) System.out.println("[war] a soldier leaves a " + getType().toShortString() + " at " + blockPosition().toShortString() + " (seat " + s + ", alive " + e.isAlive() + "): " + why);
+        }
         if (s >= 0) { seat[s] = -1; syncSeats(); }
     }
 
@@ -251,6 +269,8 @@ public abstract class Transport extends Car {
     public boolean delivering() { return stopAt != null; }
 
     /** Let every soldier out now and send them on (ADVANCE to sendTo, or GUARD where they stand). */
+    private static int outLogs;
+
     public int unload(Vec3 sendTo) {
         int n = 0;
         int k = 0;
@@ -269,6 +289,24 @@ public abstract class Transport extends Car {
         unloaded += n;
         return n;
     }
+
+    /**
+     * Phase 14 (war run 11: one catapult boulder killed a whole truck's squad, 12 men, and a trebuchet stone the five in a
+     * troop Humvee; the trucks that carried men never got them to the front): inside a troop carrier (any seat but the roof
+     * gun) nothing from outside gets through while it stands; when it is destroyed they get out alive.
+     */
+    public boolean shelters(Entity rider, net.minecraft.world.damagesource.DamageSource source) {
+        if (!isAlive() || rider.getVehicle() != this || source.is(net.minecraft.tags.DamageTypeTags.BYPASSES_INVULNERABILITY)) return false;
+        int s = seatOf(rider);
+        if (s < 0 || isGunnerSeat(s)) return false;
+        Entity from = source.getEntity();
+        if (from != null && from.getRootVehicle() == this) return false;   // (nobody aboard hurts another; the side rule keeps that off anyway)
+        sheltered++;
+        return true;
+    }
+
+    /** Self-test / log: hits kept off the men inside. */
+    public static int sheltered;
 
     /** A seat whose rider stays aboard on unload (the gun Humvee's gunner). */
     protected boolean isGunnerSeat(int s) { return false; }

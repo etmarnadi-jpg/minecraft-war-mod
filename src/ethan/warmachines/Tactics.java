@@ -264,7 +264,7 @@ public final class Tactics {
         Arrays.fill(COUNT, 0);
         Arrays.fill(LOGGED, 0);
         Arrays.fill(LAST_AT, null);
-        Arrays.fill(sumNs, 0); Arrays.fill(maxNs, 0); Arrays.fill(ticks, 0); Arrays.fill(tickNs, 0); Arrays.fill(maxNsClean, 0); Arrays.fill(gcTicks, 0); Arrays.fill(gcTick, false); Arrays.fill(stallTicks, 0); Arrays.fill(stallTick, false); spikes = 0;
+        Arrays.fill(sumNs, 0); Arrays.fill(maxNs, 0); Arrays.fill(ticks, 0); Arrays.fill(tickNs, 0); Arrays.fill(maxNsClean, 0); Arrays.fill(gcTicks, 0); Arrays.fill(gcTick, false); Arrays.fill(stallTicks, 0); Arrays.fill(stallTick, false); spikes = 0; groupSlow = 0;
         REVEALED.clear(); GOLEM.clear(); BROKEN.clear(); LOGGED_IDS.clear(); STUCK.clear(); HIGH_SPOTS.clear();
         highDone = false; plugDone = false; pincerLogged = false; fhQ = null; fhTick = -1; fhNs = 0; highTries = 0; highTryAt = -100000;
         lastSortie = -100000; flankAt = -1; flank2At = -1; lastBoundLog = -1; pincerSide = 0; sortieUntil = -1;
@@ -615,6 +615,8 @@ public final class Tactics {
 
     // the scan's state: it runs a little each tick (at most FH_BUDGET of work a tick) until done (quick war run 5: in one go it
     // took 5.7 ms)
+    private static boolean inGroup;
+    private static int groupSlow;
     private static int[] fhH, fhGc, fhQ;
     private static boolean[] fhSeen;
     private static int fhQh, fhQt, fhReached, fhCx, fhCz, fhTicks;
@@ -655,7 +657,7 @@ public final class Tactics {
         boolean[] seen = fhSeen;
         int cx = fhCx, cz = fhCz, n = 0;
         while (fhQh < fhQt) {
-            if ((++n & 63) == 0 && System.nanoTime() - t0 > FH_BUDGET) { fhNs += System.nanoTime() - t0; cost(C_GROUP, t0, now); return; }
+            if ((++n & 63) == 0 && System.nanoTime() - t0 > FH_BUDGET) { fhNs += System.nanoTime() - t0; if (!inGroup) cost(C_GROUP, t0, now); return; }
             int i = queue[fhQh++], ix = i / N, iz = i % N;
             fhReached++;
             int x = cx - R + ix, z = cz - R + iz, g = h[i];
@@ -687,7 +689,7 @@ public final class Tactics {
             }
             if (flat >= 3) fhCands.add(p);
         }
-        if (System.nanoTime() - t0 > FH_BUDGET / 2) { fhNs += System.nanoTime() - t0; cost(C_GROUP, t0, now); return; }   // the rays next tick
+        if (System.nanoTime() - t0 > FH_BUDGET / 2) { fhNs += System.nanoTime() - t0; if (!inGroup) cost(C_GROUP, t0, now); return; }   // the rays next tick
         List<Vec3> cands = fhCands;
         cands.sort(Comparator.comparingDouble((Vec3 v) -> -v.y));
         Vec3 gate = WarManager.portcullis().add(0, 1.5, 0);
@@ -708,22 +710,25 @@ public final class Tactics {
                 + String.format(Locale.ROOT, ", %.1f ms over %d ticks)", fhNs / 1e6, fhTicks);
         fhQ = null; fhH = null; fhGc = null; fhSeen = null; fhCands = null;
         out("[war] high ground in front of the city: " + highWhat);
-        cost(C_GROUP, t0, now);
+        if (!inGroup) cost(C_GROUP, t0, now);   // (inside the group tick it is counted there, once)
     }
 
     /** The war manager's tick (only while the war runs). */
     static void groupTick(ServerLevel l, long now, long t0, List<WarManager.Unit> units) {
         long c0 = System.nanoTime();
         ctx = "the group tick";
+        inGroup = true;
+        String part = "";
         try {
-            if ((now - t0) % 40 == 17) squads(units);
-            if ((now - t0) % 40 == 27) flank(l, now, t0, units);
-            if ((now - t0) % 40 == 7) highSend(l, now, units);
-            if ((now - t0) % 40 == 37) sortieCheck(l, now, t0, units);
+            if ((now - t0) % 40 == 17) { squads(units); part = "squads"; }
+            if ((now - t0) % 40 == 27) { flank(l, now, t0, units); part = "flank"; }
+            if ((now - t0) % 40 == 7) { highSend(l, now, units); part = "high-ground send"; }
+            if ((now - t0) % 40 == 37) { sortieCheck(l, now, t0, units); part = "sortie check"; }
             if (!plugDone && WarManager.breached) {
                 plugDone = true;
                 Vec3 a = WarManager.city(-4, 1, 97), b = WarManager.city(4, 1, 97);
                 plug(l, WarManager.city(0, 1, 97), b.subtract(a), "breached gate", now);
+                part += " + gate plug";
             }
             // bounding: one line at each swap when both groups have men on a long walk
             if (Math.floorMod(now - t0, 100) == 50) {   // mid-leg: one group moves, the other stands (at 0 and 100 both overlap)
@@ -737,7 +742,13 @@ public final class Tactics {
                     log(BOUND, "group " + g + " (" + movers + " men) moves about 18 blocks", "while the other " + holders + " stand and fire", where, now);
                 }
             }
-        } finally { cost(C_GROUP, c0, now); }
+        } finally {
+            inGroup = false;
+            // phase 14 (war run 10: the group's worst tick 4.80 ms, no single call over 2.5): which part it was
+            long d = System.nanoTime() - c0;
+            if (d > 2_000_000 && groupSlow++ < 12) out(String.format(Locale.ROOT, "[war] tactic cost: the group tick %.2f ms (%s)", d / 1e6, part.isEmpty() ? "bounding" : part));
+            cost(C_GROUP, c0, now);
+        }
         if ((now - t0) % 20 == 9) scout(l, now, units);
         if ((now - t0) % 40 == 31) stuckCheck(l, now, units);
     }

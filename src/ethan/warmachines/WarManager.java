@@ -93,6 +93,8 @@ public final class WarManager {
         int maxStuckTicks;
         long blockedSince = -1;
         int footLogged = -1;
+        /** Phase 14: the next time a way round the base's buildings may be worked out for it (baseDetour). */
+        long detourAt;
         // phase 11B: the last driveTo call (a gap restarts the stuck clock), the deep-water detour (worked out every 10 ticks)
         long lastDrive = -1, waterAt = -1;
         float waterOff;
@@ -240,6 +242,7 @@ public final class WarManager {
         // phase 11F: a destroyed Captain's helicopter is replaced on the helipad after its 120 s (war or peace)
         if (now % 100 == 47 && ethan.warmachines.entity.Helicopter.captainLostAt >= 0) ethan.warmachines.entity.Helicopter.ensureCaptain(l, false);
         if (now % 40 == 17) ItemSweep.sweep(l);   // phase 14: the war's loose blocks into fuller stacks (lag; nothing lost)
+        if (!CLIMBING.isEmpty()) climbStep();
         if (UNITS.isEmpty()) return;
         long t = System.nanoTime();
         try {
@@ -255,6 +258,7 @@ public final class WarManager {
                 if (withHim && (now - t0) % 1200 == 0 && now > t0) minuteLine(l, now);
                 if (tickets != null) cityTickets(l, tickets);
                 if (!roadDone) roadworks(l);
+                baseFloorTick(l, now);
                 if (withHim) {
                     KeepDefence.tick(l, now);
                     Tactics.groupTick(l, now, t0, UNITS);
@@ -342,7 +346,7 @@ public final class WarManager {
         reinfAt = -1; reinfAtSecs = -1; reinfWhy = ""; reinfCalls = 0; reinfSpawned = 0; reinfArrived = 0; reinfKills = 0; attStart = 0; reinfNext = 0; reinfArmyShare = -1; reinfCityShare = -1; reinfFlagPct = -1;
         REINF_SEEN.clear();
         cityFighters = -1; citySeenMax = 0; bigTankMaxStuck = 0; maxStuckTicks = 0;
-        errors = 0; lastError = ""; hops = 0; farHops = 0; waterTurns = 0; routeSkips = 0; sideHops = 0; maxStuckRole = "";
+        errors = 0; lastError = ""; hops = 0; farHops = 0; waterTurns = 0; routeSkips = 0; detours = 0; baseFree = null; baseSum = null; baseFreeNext = null; sideHops = 0; maxStuckRole = "";
         minutes.clear();
         KILLS.clear();
         CITY.clear(); cityAt = -1;
@@ -1028,6 +1032,8 @@ public final class WarManager {
     // right. A big tank that still has a small tank to launch from its bay stands for the ramp first.
     private static void keepMoving(ServerLevel l, Unit u, Machine m, long now) {
         if (hasPlayer(m) || m.getVehicle() != null || u.done || !m.isAlive() || m.isRemoved()) { u.kmPos = null; u.roamUntil = 0; return; }
+        // a troop carrier on its last stretch to its stop drives there (it gets its squad out within 10 s at the most)
+        if (u.role == Role.TRANSPORT && u.stage == 1) { u.kmPos = null; u.roamUntil = 0; return; }
         if (bigTankHolds(m)) { u.kmPos = null; u.roamUntil = 0; return; }
         if (now < u.roamUntil) {
             Vec3 d = u.roamTo.subtract(m.position());
@@ -1092,9 +1098,13 @@ public final class WarManager {
             double r2 = (y2 + 90) * Mth.DEG_TO_RAD;
             Vec3 c = m.position().add(Math.cos(r2) * len, 0, Math.sin(r2) * len);
             double g = ground(l, c.x, c.z);
-            if (!Double.isNaN(g) && g >= m.getY() - 2 && !deepWater(l, c.x, c.z)) to = c;
+            if (!Double.isNaN(g) && g >= m.getY() - 2 && !deepWater(l, c.x, c.z) && !towardCity(c, anchor)) to = c;
         }
-        if (to == null) { double rad = (yaw + 90) * Mth.DEG_TO_RAD; to = m.position().add(Math.cos(rad) * len, 0, Math.sin(rad) * len); }
+        if (to == null) {
+            double rad = (yaw + 90) * Mth.DEG_TO_RAD;
+            to = m.position().add(Math.cos(rad) * len, 0, Math.sin(rad) * len);
+            if (towardCity(to, anchor)) to = m.position().add(flat(toA).normalize().scale(len));   // in the ditch or the city: out, toward its place
+        }
         u.roamFrom = m.position();
         u.roamTo = to;
         u.roamAt = now;
@@ -1102,6 +1112,19 @@ public final class WarManager {
         roams++;
         if (roams <= 60) System.out.println("[war] keep moving: " + u.role + " at " + m.blockPosition().toShortString() + " was still, drives on to " + BlockPos.containing(u.roamTo).toShortString() + " (stage " + u.stage + ")");
     }
+    /**
+     * Phase 14 (war runs 9 to 11: random drives a few blocks downhill at a time took trucks and Humvees into the ditch
+     * and through the broken gate): a drive's end in the ditch or the city (city frame: inside 128 of the wall's line)
+     * when the machine's own place is outside it.
+     */
+    static boolean towardCity(Vec3 c, Vec3 anchor) {
+        if (WarBuild.cityCentre == null) return false;
+        double[] lc = local(false, c);
+        if (Math.abs(lc[0]) > 130 || Math.abs(lc[1]) > 130) return false;
+        double[] la = local(false, anchor);
+        return !(Math.abs(la[0]) <= 130 && Math.abs(la[1]) <= 130);
+    }
+
     /** The big tank stands (keepMoving leaves it): no driver at the controls, or a small tank still in its bay near the city (the ramp). */
     static boolean bigTankHolds(Machine m) {
         return m instanceof BigTank bt && (bt.aiDriver() == null || (bt.docked(0) != null || bt.docked(1) != null) && hdist(bt.position(), gateOut()) < 150);
@@ -1419,8 +1442,172 @@ public final class WarManager {
                     continue;
                 }
             }
+            // phase 14 (T-E14, war run 9: a troop transport pushed out of its lane at the motor pool kept driving back to its
+            // first route point, into the barracks and the parked trucks, and was still inside the base after a minute): on
+            // its way out, inside the base's walls, 5 s without getting closer (not just waiting behind others), it works
+            // out a way round the buildings to the furthest of its next route points it can reach, and drives that
+            // (war run 10: the clock was read before its first drive, "no closer for 12551 s", and every machine detoured at
+            // once: only the clock of this same point, with no gap in driving, counts)
+            if (u.stage == 0 && u.progTarget != null && u.progTarget.distanceToSqr(p) <= 1 && u.lastDrive >= 0 && now - u.lastDrive <= 40
+                    && now - u.progAt >= 100 && now >= u.detourAt && u.blockedSince < 0 && inBaseWalls(m.position())
+                    && m.level() instanceof ServerLevel sl && baseFree != null) {
+                u.detourAt = now + 200;
+                if (baseDetour(sl, u, m)) continue;
+            }
             driveTo(u, m, p, tol, thr, now);
             return false;
+        }
+        return true;
+    }
+
+    static boolean inBaseWalls(Vec3 p) {
+        if (WarBuild.baseCentre == null) return false;
+        double[] lb = local(true, p);
+        return Math.abs(lb[0]) < BaseBuilder.HX - 2 && Math.abs(lb[1]) < BaseBuilder.HZ - 2;
+    }
+
+    /** Self-test / log: ways round the base's buildings worked out. */
+    public static int detours;
+    /** The base's floor, cell by cell (base frame): true where a machine's wheels can be (nothing solid 0 or 1 above the floor). */
+    private static boolean[] baseFree;
+    private static int[] baseSum;
+    /** The search's work arrays, made once (war run 11: one detour 5 ms, the arrays new each time). */
+    private static final int[] D_TARGET = new int[DW * DD], D_PARENT = new int[DW * DD], D_QUEUE = new int[DW * DD];
+    /** The map being read now (a few rows a tick, so no tick pays for the whole floor; war run 10: 5 to 7 ms at once). */
+    private static boolean[] baseFreeNext;
+    private static int baseFreeRow;
+    private static long baseFreeAt = -1;
+    private static final int DH = BaseBuilder.HX - 3, DV = BaseBuilder.HZ - 3, DW = 2 * DH + 1, DD = 2 * DV + 1;
+
+    /**
+     * Phase 14: a way through the base for a machine on its way out (a search over the base's floor, cell by cell, keeping
+     * half the machine's width clear of anything solid), from where it is to the furthest of its next 5 route points it can
+     * reach; the way is cut to a few straight legs and put into its route in place of the points it no longer needs. False
+     * when there is nothing better than driving straight on (or no way at all). The floor map comes from baseFloorTick.
+     */
+    private static boolean baseDetour(ServerLevel l, Unit u, Machine m) {
+        long t0 = System.nanoTime();
+        try {
+            long now = l.getGameTime();
+            // blocked cells counted (summed area table), so "is this square clear" is one look
+            int[] sum = baseSum;
+            int r = Math.max(1, (int) Math.ceil(m.getBbWidth() / 2 - 0.3));
+            double[] sl = local(true, m.position());
+            int si = (int) Math.round(sl[0]) + DH, sk = (int) Math.round(sl[1]) + DV;
+            if (si < 0 || sk < 0 || si >= DW || sk >= DD) return false;
+            // the targets: round each of the next route points inside the walls (within 2), the furthest point wins
+            int[] target = D_TARGET;
+            Arrays.fill(target, -1);
+            for (int j = u.wp; j < Math.min(u.route.size(), u.wp + 5); j++) {
+                double[] tl = local(true, u.route.get(j));
+                int ti = (int) Math.round(tl[0]) + DH, tk = (int) Math.round(tl[1]) + DV;
+                for (int a = ti - 2; a <= ti + 2; a++) for (int b = tk - 2; b <= tk + 2; b++)
+                    if (a >= 0 && b >= 0 && a < DW && b < DD) target[a * DD + b] = Math.max(target[a * DD + b], j);
+            }
+            int[] parent = D_PARENT;
+            Arrays.fill(parent, -2);
+            int[] queue = D_QUEUE;
+            int head = 0, tail = 0, start = si * DD + sk, best = -1, bestJ = -1;
+            parent[start] = -1;
+            queue[tail++] = start;
+            while (head < tail) {
+                int c = queue[head++];
+                int ci = c / DD, ck = c % DD;
+                if (target[c] > bestJ) { bestJ = target[c]; best = c; }
+                for (int dir = 0; dir < 4; dir++) {
+                    int ni = ci + (dir == 0 ? 1 : dir == 1 ? -1 : 0), nk = ck + (dir == 2 ? 1 : dir == 3 ? -1 : 0);
+                    if (ni < 0 || nk < 0 || ni >= DW || nk >= DD) continue;
+                    int n = ni * DD + nk;
+                    if (parent[n] != -2) continue;
+                    // near where it stands it may squeeze (it is there already); everywhere else half its width stays clear
+                    boolean nearStart = Math.abs(ni - si) <= r + 1 && Math.abs(nk - sk) <= r + 1;
+                    if (nearStart ? !baseFree[n] : !clearSquare(sum, ni, nk, r)) continue;
+                    parent[n] = c;
+                    queue[tail++] = n;
+                }
+            }
+            if (best < 0) return false;
+            // the cells of the way, from where it stands to the target
+            List<Integer> cells = new ArrayList<>();
+            for (int c = best; c >= 0; c = parent[c]) cells.add(c);
+            Collections.reverse(cells);
+            // cut to straight legs: from each corner, on to the furthest cell in a clear straight line
+            List<Vec3> legs = new ArrayList<>();
+            int at = 0;
+            while (at < cells.size() - 1) {
+                int far = at + 1;
+                for (int k = cells.size() - 1; k > at + 1; k--) if (clearLine(sum, cells.get(at), cells.get(k), r, si, sk)) { far = k; break; }
+                int c = cells.get(far);
+                legs.add(base(c / DD - DH, 1, c % DD - DV));
+                at = far;
+            }
+            if (bestJ == u.wp && legs.size() <= 1) return false;   // straight on is the way already
+            List<Vec3> nr = new ArrayList<>(u.route.subList(0, u.wp));
+            nr.addAll(legs);
+            nr.addAll(u.route.subList(bestJ, u.route.size()));
+            u.route.clear();
+            u.route.addAll(nr);
+            detours++;
+            if (detours <= 30) System.out.println("[war] route: " + u.role + " at " + m.blockPosition().toShortString() + " got no closer for " + (now - u.progAt) / 20
+                    + " s in the base: a way round the buildings, " + legs.size() + " leg(s), on to route point " + (u.wp + legs.size()) + "/" + u.route.size());
+            return true;
+        } finally { PerfStats.SERVER.add("base-detour", t0); }
+    }
+
+    /** Every tick of a war: 12 more rows of the base's floor map; a whole map is used from then on, read again every 5 minutes. */
+    private static void baseFloorTick(ServerLevel l, long now) {
+        if (WarBuild.baseCentre == null) return;
+        if (baseFreeNext == null) {
+            if (baseFree != null && now - baseFreeAt < 6000 && now >= baseFreeAt) return;
+            baseFreeNext = new boolean[DW * DD];
+            baseFreeRow = 0;
+        }
+        long t0 = System.nanoTime();
+        BlockPos.MutableBlockPos bp = new BlockPos.MutableBlockPos();
+        int end = Math.min(DW, baseFreeRow + 12);
+        for (int i = baseFreeRow; i < end; i++) for (int k = 0; k < DD; k++) {
+            Vec3 w = base(i - DH, 1, k - DV);
+            boolean ok = true;
+            for (int dy = 0; dy < 2 && ok; dy++) {
+                bp.set(Mth.floor(w.x), Mth.floor(w.y) + dy, Mth.floor(w.z));
+                if (!l.hasChunkAt(bp)) { ok = false; break; }
+                ok = l.getBlockState(bp).getCollisionShape(l, bp).isEmpty();
+            }
+            baseFreeNext[i * DD + k] = ok;
+        }
+        baseFreeRow = end;
+        if (end >= DW) {
+            // blocked cells counted (summed area table), so "is this square clear" is one look
+            boolean[] f = baseFreeNext;
+            int[] sum = new int[(DW + 1) * (DD + 1)];
+            for (int i = 0; i < DW; i++) for (int k = 0; k < DD; k++)
+                sum[(i + 1) * (DD + 1) + k + 1] = (f[i * DD + k] ? 0 : 1) + sum[i * (DD + 1) + k + 1] + sum[(i + 1) * (DD + 1) + k] - sum[i * (DD + 1) + k];
+            baseSum = sum;
+            baseFree = f;
+            baseFreeAt = now;
+            baseFreeNext = null;
+        }
+        PerfStats.SERVER.add("base-floor", t0);
+    }
+
+    /** No blocked cell within r of (i, k) (and all of it inside the map). */
+    private static boolean clearSquare(int[] sum, int i, int k, int r) {
+        int a0 = i - r, b0 = k - r, a1 = i + r + 1, b1 = k + r + 1;
+        if (a0 < 0 || b0 < 0 || a1 > DW || b1 > DD) return false;
+        int w = DD + 1;
+        return sum[a1 * w + b1] - sum[a0 * w + b1] - sum[a1 * w + b0] + sum[a0 * w + b0] == 0;
+    }
+
+    /** A straight drive from cell a to cell b keeps half the width clear all the way (looked at every half cell; round
+     *  where it stands (si, sk) only the cells themselves need be free, as in the search). */
+    private static boolean clearLine(int[] sum, int a, int b, int r, int si, int sk) {
+        double ai = a / DD, ak = a % DD, bi = b / DD, bk = b % DD;
+        int n = (int) Math.ceil(Math.max(Math.abs(bi - ai), Math.abs(bk - ak)) * 2);
+        for (int s = 1; s < n; s++) {
+            double t = (double) s / n;
+            int i = (int) Math.round(ai + (bi - ai) * t), k = (int) Math.round(ak + (bk - ak) * t);
+            boolean ok = Math.abs(i - si) <= r + 1 && Math.abs(k - sk) <= r + 1 ? baseFree[i * DD + k] : clearSquare(sum, i, k, r);
+            if (!ok) return false;
         }
         return true;
     }
@@ -1572,9 +1759,16 @@ public final class WarManager {
                 }
             }
             case 1 -> {
-                if (now % 2 == 0 && driveTo(u, tr, u.slot, 3, 0.4f, now)) {
+                // phase 14 (war runs 9 to 11: trucks near their stop never got within 3 of it (a crater, others parked there)
+                // and were sent on drives round it, downhill into the ditch and in through the broken gate, men still
+                // aboard): within 10 of it and slow, or 10 s without getting closer within 40 of it, the squad gets out there
+                boolean there = now % 2 == 0 && driveTo(u, tr, u.slot, 3, 0.4f, now);
+                double ds = hdist(tr.position(), u.slot);
+                boolean near = ds < 10 && tr.getDeltaMovement().horizontalDistance() < 0.15
+                        || ds < 40 && u.progTarget != null && u.progTarget.distanceToSqr(u.slot) < 1 && now - u.progAt >= 200;
+                if (there || near) {
                     tr.autopilot(tr.getYRot(), 0f);
-                    if (tr.getDeltaMovement().horizontalDistance() < 0.08) {
+                    if (tr.getDeltaMovement().horizontalDistance() < 0.08 || near) {
                         for (Soldier s : tr.soldiersAboard()) {
                             // phase 14 (war run 8: 4 drivers counted as troops "not home" after the war, their home a spot at the
                             // front): the driver and the roof gunner stay aboard, crew of the machine, not men of the line
@@ -1593,7 +1787,7 @@ public final class WarManager {
                             System.out.println("[war] he gets out with his squad at the front");
                         }
                         for (Unit su : UNITS) if ((su.role == Role.TROOP || su.role == Role.SNIPER) && su.e.getVehicle() == null && su.lastOrder == null) soldier(l, su, (Soldier) su.e, now);
-                        System.out.println("[war] a transport unloads " + got + " soldiers 45 from the gate");
+                        System.out.println("[war] a transport unloads " + got + " soldiers 45 from the gate (at " + tr.blockPosition().toShortString() + ", " + (int) ds + " from its stop)");
                         // phase 14 (Ethan: "all vehicles ... always moving out during war and never ever stationary"): it stays with
                         // the army behind the line (before, it drove home and parked there for the rest of the war)
                         u.stage = 2;
@@ -1915,6 +2109,25 @@ public final class WarManager {
 
     private static void walkHome(Unit u, Soldier s) {
         if (s.getVehicle() != null || u.home == null) return;
+        if (CLIMBING.containsKey(s)) return;
+        // phase 14 (T-F4b, war run 9: a sniper stood at the foot of his watchtower after the war, his post 8 up, "cannot
+        // reach": the soldiers' way-finding never goes up a ladder): near home with home 4+ above, he walks to the tower's
+        // ladder and climbs it (2 s), then steps over to his post
+        if (u.home.y - s.getY() >= 4 && hdist(s.position(), u.home) < 12 && s.onGround() && s.level() instanceof ServerLevel sl) {
+            BlockPos lad = ladderNear(sl, s, u.home);
+            if (lad != null) {
+                Vec3 foot = new Vec3(lad.getX() + 0.5, s.getY(), lad.getZ() + 0.5);
+                if (hdist(s.position(), foot) < 1.3) {
+                    s.getNavigation().stop();
+                    CLIMBING.put(s, new double[]{lad.getX() + 0.5, lad.getZ() + 0.5, u.home.y, u.home.x, u.home.z});
+                    u.lastOrder = null;
+                    climbs++;
+                    return;
+                }
+                order(u, s, foot);
+                return;
+            }
+        }
         if (hdist(s.position(), u.home) < 3) { restoreMode(u, s); u.done = !running; return; }
         // far from home (the city, the road): the way the machines go, out of the gate and up the road (a straight line
         // home ends at the foot of the base's cliff)
@@ -1926,6 +2139,51 @@ public final class WarManager {
         }
         unstickWalker(u, s, want, s.level().getGameTime());
         order(u, s, want);
+    }
+
+    /** Phase 14: soldiers going up a ladder now: {ladder x, ladder z, the height of the top}. Self-test: climbs begun. */
+    private static final Map<Soldier, double[]> CLIMBING = new WeakHashMap<>();
+    public static int climbs;
+
+    /** A ladder near home (within 6 of it, beside where he stands now) that goes up to home's height; null if none. */
+    private static BlockPos ladderNear(ServerLevel l, Soldier s, Vec3 home) {
+        BlockPos best = null;
+        double bd = 1e9;
+        int y0 = Mth.floor(s.getY());
+        BlockPos.MutableBlockPos bp = new BlockPos.MutableBlockPos();
+        for (int x = Mth.floor(home.x) - 6; x <= Mth.floor(home.x) + 6; x++) for (int z = Mth.floor(home.z) - 6; z <= Mth.floor(home.z) + 6; z++) {
+            bp.set(x, y0, z);
+            if (!l.hasChunkAt(bp) || !l.getBlockState(bp).is(net.minecraft.world.level.block.Blocks.LADDER)) continue;
+            int top = y0;
+            while (top < home.y + 1 && l.getBlockState(bp.set(x, top + 1, z)).is(net.minecraft.world.level.block.Blocks.LADDER)) top++;
+            if (top + 1 < home.y - 1) continue;
+            double d = s.distanceToSqr(x + 0.5, y0, z + 0.5);
+            if (d < bd) { bd = d; best = new BlockPos(x, y0, z); }
+        }
+        return best;
+    }
+
+    /** Every tick: each climbing soldier goes 0.2 up his ladder; at the top he is let go (his way home walks him to his post). */
+    private static void climbStep() {
+        for (var it = CLIMBING.entrySet().iterator(); it.hasNext(); ) {
+            var en = it.next();
+            Soldier s = en.getKey();
+            double[] c = en.getValue();
+            if (!s.isAlive() || s.isRemoved() || s.getVehicle() != null || hdist(s.position(), new Vec3(c[0], 0, c[1])) > 1.5) { it.remove(); continue; }
+            double y = Math.min(c[2], s.getY() + 0.2);
+            s.setPos(c[0], y, c[1]);
+            s.setDeltaMovement(Vec3.ZERO);
+            s.fallDistance = 0;
+            if (y >= c[2]) {
+                // at the top: one step off the ladder toward his post, onto the deck (so he does not slide back down)
+                Vec3 d = new Vec3(c[3] - c[0], 0, c[4] - c[1]);
+                if (d.lengthSqr() > 1e-4) {
+                    Vec3 off = new Vec3(c[0], y, c[1]).add(d.normalize().scale(Math.min(1.2, d.length())));
+                    if (s.level().noCollision(s, s.getBoundingBox().move(off.subtract(s.position())))) s.setPos(off);
+                }
+                it.remove();
+            }
+        }
     }
 
     /**

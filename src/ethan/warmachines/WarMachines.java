@@ -346,6 +346,8 @@ public class WarMachines implements ModInitializer {
             if (entity instanceof net.minecraft.world.entity.animal.golem.IronGolem && source.getEntity() instanceof net.minecraft.server.level.ServerPlayer sp) Village.provoke(sp);
             // inside the big tank: armoured, nothing aimed at the tank (bullets, arrows, blasts, blows from outside) gets through
             if (entity.getRootVehicle() instanceof ethan.warmachines.entity.BigTank bt && bt != entity && bt.shields(entity, source)) { shieldedInBigTank++; return false; }
+            // inside a troop truck or Humvee (not up at the roof gun): the machine takes the hits, not the men in it
+            if (entity.getVehicle() instanceof ethan.warmachines.entity.Transport tr && tr.shelters(entity, source)) return false;
             // just put out of a wrecked big tank: its blast does not reach him
             if (source.is(net.minecraft.tags.DamageTypeTags.IS_EXPLOSION) && Inside.sheltered(entity)) { Inside.damageBlocked++; return false; }
             // war spec 04B: walking inside the big tank: nothing hurts (bullets, arrows, blows, blasts, falls, fire)

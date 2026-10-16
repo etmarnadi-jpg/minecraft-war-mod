@@ -96,6 +96,9 @@ public final class Shockwaves {
         AABB box = new AABB(w.c.x - outer, w.c.y - 6, w.c.z - outer, w.c.x + outer, w.c.y + 10, w.c.z + outer);
         for (Entity e : l.getEntities(w.owner, box, en -> !(en instanceof ItemEntity) && !(en instanceof ExperienceOrb))) {
             if (e == w.owner || e == w.owner.getRootVehicle()) continue;
+            // phase 14 (friendly fire off, Ethan 15 Oct 2026): his own side is not thrown about either (its hurt was kept off,
+            // the knock was not: his soldiers and machines flew)
+            if (Side.friendly(w.owner, e) || e.getRootVehicle() != e && Side.friendly(w.owner, e.getRootVehicle())) continue;
             double dd = Math.sqrt((e.getX() - w.c.x) * (e.getX() - w.c.x) + (e.getZ() - w.c.z) * (e.getZ() - w.c.z));
             if (dd < inner || dd > outer) continue;
             Vec3 away = new Vec3(e.getX() - w.c.x, 0, e.getZ() - w.c.z);

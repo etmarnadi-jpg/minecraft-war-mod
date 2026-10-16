@@ -80,6 +80,8 @@ public final class Flag {
         if (!War.active()) { wasWar = false; if (bar != null && bar.isVisible()) { bar.removeAllPlayers(); bar.setVisible(false); } return; }
         if (!l.hasChunkAt(f)) return;
         if (!wasWar) { wasWar = true; reset(); }   // a new war: the count starts at 0 and the banner as built
+        // phase 14 (Ethan: nothing of the war happens without him): while the fight waits for him the count holds
+        if (!War.fighting()) return;
         long t0 = System.nanoTime();
         batches++;
         Vec3 c = Vec3.atCenterOf(f);
