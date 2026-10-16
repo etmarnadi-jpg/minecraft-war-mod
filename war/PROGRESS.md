@@ -854,3 +854,9 @@ The one fix round after Astra's bug hunt (`astra/out/FINDINGS-*.md`, read only).
 ### Checks (new: `selftest/.../FixTests.java`, quick run `BCTEST_ONLY=fix11e selftest/run-bg.sh "War world"`)
 - T-E1..T-E12 all PASS on the final jar (the setup lines "0: starter kit" and "T-J0" fail in every War world quick run: that world's saved player has no tank in the kit check; the same in the fair runs, not a mod fault).
 - Full run 1 (jar before the jet and hunger changes): 306 PASS 5 FAIL of 311. FAIL: T-S perf client (one 14.8 ms spike in pose/draw; 0.4-1.7 ms in earlier runs; soldier rendering unchanged), T-M5 (old), T-M6d (ballista vs circling jet 0 of 10; 1-4 hits in earlier runs; ballista changed only by the smoke world check), T-VIS (heli cabin ahead 3.0%: the test window was 2304 x 1441 full screen in that run, 1025 x 576 in phase 12; the measure depends on the window's shape), T-W9f (the flag took 51.5 s, want about 10; the war-feel quick run took 9.6 s and PASS; a debug line now logs the holder's place every 2 s).
+
+## 15 Oct 2026 20:45 (manager, after Ethan's showstoppers)
+- Cause of "vehicles/helicopters do not move": war machines carry an AI soldier in the driver/pilot seat; a player boarding got a passenger seat, the AI stopped for him, nobody drove. Fix: Machine.yieldWheel (AI driver moves to a rear seat or climbs out; the player takes seat 0). T-E13 (Humvee, tank, helicopter, jet) PASS; Humvee 125 blocks and tank 72 blocks in 5 s with W.
+- Compound vehicles never stationary: WarManager.keepMoving (still under 1.5 blocks for 1.5 s -> a 10-20 block drive of its own); log lines "[war] keep moving".
+- Fair run seed 1 after: military won at 433 s (PASS), T-S5 tactics cost FAIL (GC tick), T-E1 FAIL only in the plain test world.
+- Jar 7f49d4a71a96 installed and in the play copy.
