@@ -1725,9 +1725,9 @@ public final class WarManager {
         float off = Math.abs(Mth.wrapDegrees(want - t.getYRot()));
         if (off < 5f && now >= u.nextShot && now - lastAiShell >= 3) {
             lastAiShell = now;
-            Vec3 jitter = new Vec3(rnd.nextGaussian(), rnd.nextGaussian() * 0.5, rnd.nextGaussian()).scale(d.length() * 0.012);
+            Vec3 jitter = new Vec3(rnd.nextGaussian(), rnd.nextGaussian() * 0.5, rnd.nextGaussian()).scale(d.length() * TANK_SPREAD);
             if (t.fireCannonAt(t, aim.add(jitter))) {
-                u.nextShot = now + t.cannonCooldown() + 6 + rnd.nextInt(12);
+                u.nextShot = now + t.cannonCooldown() + TANK_PAUSE + rnd.nextInt(TANK_PAUSE);
                 // rockets on a group (3+ fighters within 8 of the target)
                 if (u.target != null && countNear(u.target.position(), 8) >= 3) t.fireRocketsAt(t, aim);
             }
@@ -1740,8 +1740,16 @@ public final class WarManager {
         if (tg == null || now < u.nextShot) return;
         Vec3 aim = tg.position().add(0, tg.getBbHeight() * 0.5, 0);
         float off = Math.abs(Mth.wrapDegrees(yawTo(aim.subtract(t.position())) - t.getYRot()));
-        if (off < 12f && now - lastAiShell >= 3 && t.fireCannonAt(t, aim)) { u.nextShot = now + t.cannonCooldown() + 10; lastAiShell = now; }
+        if (off < 12f && now - lastAiShell >= 3 && t.fireCannonAt(t, aim)) { u.nextShot = now + t.cannonCooldown() + TANK_PAUSE + rnd.nextInt(TANK_PAUSE); lastAiShell = now; }
     }
+    /**
+     * Phase 14 (complaint 20, the city "absolutely slaughtered"; fair run 1 with the softer blasts: tank shells still killed
+     * 78 city fighters in the first 3 minutes): each shell is aimed at one fighter and nearly always kills, so what counts is
+     * how often they fire. The AI tanks wait 1.5 to 3 s more between shells (one about every 3 to 4 s, was about 1.5 s).
+     */
+    static final int TANK_PAUSE = 30;
+    /** Phase 14: the AI tank's aim spread at one fighter, a share of the range (was 0.012: a sure kill at any range). */
+    static final double TANK_SPREAD = 0.03;
     /** One AI tank shell every 3 ticks at most, all tanks together: a shell's blast and crater cost 15-35 ms, two in one tick doubled it. */
     private static long lastAiShell;
 
@@ -2495,7 +2503,9 @@ public final class WarManager {
     /** Not before this many seconds into the war. */
     public static final int REINF_FROM = 180;
     /** The army is losing when its attackers are under this share of its start and under the city's own share. */
-    public static final double REINF_RATIO = 0.45;
+    // phase 14 (fair runs with the city no longer slaughtered: the army stalled at 45 to 52% of its attackers, never under
+    // 45%, and the city held to 12:00 with no wave): the wave comes under 55%
+    public static final double REINF_RATIO = 0.55;
     /** The wave in the order it leaves the base: j jet, h gunship (4 paratroopers), t tank, g gun Humvee, r troop truck (10 soldiers). */
     public static final String REINF_PLAN = "jjhhtgrtgr";
     public static final int REINF_TRUCK = 10;
@@ -2915,7 +2925,7 @@ public final class WarManager {
         s += " | paratrooper drops " + paraDrops + ", took a rope " + (Helicopter.drops - jumps0) + ", hit on the way down " + (Soldier.paraHurt - paraHurt0) + ", down " + (Soldier.paraLanded - paraLanded0) + ", joined " + parasJoined + ", gunships reloaded " + paraReloads + ", went in after gathering " + squadsIn;
         s += " | reinforcements " + (reinfAt < 0 ? "not called" : "called at " + (reinfAt - t0) / 1200 + ":" + String.format(Locale.ROOT, "%02d", (reinfAt - t0) / 20 % 60)
                 + ", " + reinfSpawned + " out, " + reinfArrived + " at the city, their kills " + reinfKills);
-        s += " | kills " + KILLS;
+        s += " | kills " + KILLS + " | city hits eased " + Shooting.cityBlastCapped;
         s += " | " + Tactics.counts();
         s += " | loose items settled " + ItemSweep.lastSeen + ", merged into fuller stacks " + ItemSweep.merged;
         s += " | path searches put off " + PathThrottle.recomputesDelayed + ", chase paths kept " + PathThrottle.chaseKept;
@@ -2935,6 +2945,7 @@ public final class WarManager {
         if (k != null && k.getVehicle() != null) k = k.getVehicle();
         if (!ours && (k != null && k.entityTags().contains(REINF_TAG) || src.getEntity() != null && src.getEntity().entityTags().contains(REINF_TAG))) reinfKills++;
         String who = k == null ? src.getMsgId() : k.getType().toShortString();
+        if (k != null && src.is(net.minecraft.tags.DamageTypeTags.IS_EXPLOSION)) who += " blast";
         KILLS.merge((ours ? "army:" : "city:") + who, 1, Integer::sum);
     }
 

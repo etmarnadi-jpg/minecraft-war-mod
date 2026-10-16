@@ -28,6 +28,11 @@ public final class Shooting {
     /** Blocks no blast may break (phase 11: while the war runs, nothing deeper than 6 under the ground around the city). */
     public static java.util.function.Predicate<net.minecraft.core.BlockPos> keepBlock;
 
+    /** Phase 14: the most an army blast hurts the city's fighters in a war, as a blast of this power (see NoSelfHarm). */
+    public static final float CITY_BLAST_CAP = 7f;
+    /** Self-test / log: city fighters an army blast hurt less than its full power would. */
+    public static int cityBlastCapped;
+
     public static final class NoSelfHarm extends ExplosionDamageCalculator {
         private final Entity owner;
         private final boolean soft;
@@ -56,6 +61,26 @@ public final class Shooting {
             // war spec 05: a unit never hurts its own side (MILITARY blasts spare MILITARY, CITY blasts spare CITY)
             if (owner != null && Side.friendly(owner, entity)) return false;
             return !own(entity);
+        }
+        /**
+         * Phase 14 (complaint 20, the city "absolutely slaughtered"; fair runs 1 and 2: the city lost 104 and 110 of 142
+         * fighters in the first 3 minutes, most of them to tank shells, 26 to 33 to the big tank's first shots at the crowd
+         * at the gate; its power 16 shell killed every defender within about 17 blocks, a tank's about 11): in a war, a blast
+         * of the army's machines and men (not his own) hurts the city's fighters as a blast of power {@link #CITY_BLAST_CAP}
+         * at most would (fair run 1 again at 10: still 104 lost in 3 minutes, 70 to tanks; at 7 a defender dies within 2 to 5 blocks). The blocks still fly as before (complaint 21).
+         */
+        @Override
+        public float getEntityDamageAmount(Explosion ex, Entity en, float seen) {
+            float full = super.getEntityDamageAmount(ex, en, seen);
+            if (owner == null || owner instanceof net.minecraft.world.entity.player.Player || ex.radius() <= CITY_BLAST_CAP
+                    || !War.active() || Side.of(owner) != Side.Team.MILITARY || Side.of(en) != Side.Team.CITY) return full;
+            float f = CITY_BLAST_CAP * 2f;
+            double d = Math.sqrt(en.distanceToSqr(ex.center())) / f;
+            if (d > 1.0) { cityBlastCapped++; return 0f; }
+            double impact = (1.0 - d) * seen;
+            float capped = (float) ((impact * impact + impact) / 2.0 * 7.0 * f + 1.0);
+            if (capped < full) cityBlastCapped++;
+            return Math.min(full, capped);
         }
         /** The shooter, its vehicle and everyone riding with it. */
         private boolean own(Entity entity) {

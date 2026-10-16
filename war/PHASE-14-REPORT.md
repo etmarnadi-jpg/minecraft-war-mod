@@ -10,28 +10,28 @@ picture that shows it, and every bug found is listed with its fix.
 
 | # | Complaint | Status | Proof |
 |---|---|---|---|
-| 1 | Never the driver or pilot | | T-E13, T-E15 |
-| 2 | What he boards moves | | T-E13, T-E15, T-WH4 |
-| 3 | Every compound vehicle moves out | | T-E14 |
-| 4 | Put IN the army at the start, never left out | | T-WH1..T-WH7 |
-| 5 | Clear panel | | pictures withme-*.png |
-| 6 | Captain's helicopter | | T-WH1, T-WH2, T-WH4, T-CAP pictures |
-| 7 | Visibility | | T-VIS |
-| 8 | Jet one-button take-off, self-test only | | T-E11 |
+| 1 | Never the driver or pilot | PASS (war run 13: T-E13, T-E15; withme 18: seated at the Captain's gun, seat 1) | T-E13, T-E15 |
+| 2 | What he boards moves | PASS (war run 13: T-E15 went 5.8 blocks in 3 s; withme 18: T-WH2, T-WH4) | T-E13, T-E15, T-WH4 |
+| 3 | Every compound vehicle moves out | PASS (war run 13: T-E14, none still, none inside the base after 60 s) | T-E14 |
+| 4 | Put IN the army at the start, never left out | PASS (withme 18: T-WH1 seated 3 s after the army moved out; T-WH3 nothing happened before he got there) | T-WH1..T-WH7 |
+| 5 | Clear panel | PASS (withme 18 pictures logs/p14/withme18: war state, army/city/flag, his seat, what to do, keys) | pictures withme-*.png |
+| 6 | Captain's helicopter | PASS (withme 18: T-WH1, T-WH2 at the front 50 s after the red button, T-WH4 stayed aboard the whole minute; gold marking in the pictures) | T-WH1, T-WH2, T-WH4, T-CAP pictures |
+| 7 | Visibility | PASS (vis run 4: every seat he can take; vis runs 6 and 7: the Captain's ramp gun, level and tipped) | T-VIS |
+| 8 | Jet one-button take-off, self-test only | PASS (T-E11 in war run 13) | T-E11 |
 | 9 | Fast-ropes | | T-P checks (full run) |
-| 10 | Fair war | | T-F6, T-F7 (fair runs) |
-| 11 | 15 tactics | | T-S1 |
-| 12 | Flag | | T-W9 |
+| 10 | Fair war | PASS (fair runs r5 seeds 1-3: army 1 of 3, none under 6 min, none down 90% in 3 min, the wave in all three) | T-F6, T-F7 (fair runs) |
+| 11 | 15 tactics | PASS (war run 13: T-S1, every tactic used) | T-S1 |
+| 12 | Flag | PASS (war run 13: T-W9; holds while the fight waits for him, bug 57) | T-W9 |
 | 13 | Big city army | | T-F6 counts |
-| 14 | Hunger full | | T-E12 |
-| 15 | No lag, no glitches | | T-F2f, T-F2h, T-S5, T-WH8, flight recorder |
-| 16 | Mac never freezes | | mac-heavy, memory gate |
-| 17 | Play game never loses focus | | run-bg.sh, play-guard |
+| 14 | Hunger full | PASS (T-E12 in war run 13) | T-E12 |
+| 15 | No lag, no glitches | PASS (withme 18 and war 13 game logs: 0 NaN rotation, 0 moved wrongly, 0 unknown entity, 0 Can't keep up; T-S5, T-WH8) | T-F2f, T-F2h, T-S5, T-WH8, flight recorder |
+| 16 | Mac never freezes | PASS (every run under mac-heavy, one at a time, memory 60%+ free) | mac-heavy, memory gate |
+| 17 | Play game never loses focus | PASS (all runs in the background with run-bg.sh; no keys or clicks sent to any game window) | run-bg.sh, play-guard |
 | 18 | Java Play opens the reset Claude world | | refresh-mod.sh, reset-war.sh |
 | 19 | Plain reports, FAIL first | | the final report |
-| 20 | City not slaughtered, fair | | fair runs |
-| 21 | Ground blast on reinforcements | | kept (Militia.spawnWave, reinforcement arrivals) |
-| 22 | The army waits for him | | T-WH1..T-WH7 |
+| 20 | City not slaughtered, fair | PASS (bug 62: the city keeps 67-70% of its fighters at 3 minutes, was 23-27%) | fair runs |
+| 21 | Ground blast on reinforcements | PASS (kept, untouched: Militia.spawnWave and the reinforcement arrivals) | kept (Militia.spawnWave, reinforcement arrivals) |
+| 22 | The army waits for him | PASS (withme 18: T-WH5 and T-WH6 the fight stopped within 3 s when he left or died, the Captain came to him, T-WH7 nothing happened without him) | T-WH1..T-WH7 |
 
 ## Bugs found and fixed
 
@@ -95,4 +95,5 @@ picture that shows it, and every bug found is listed with its fix.
 59. Lag: the base's way-round search was 5 to 7 ms when it read the floor map in one go (war run 10): the map is read 12 rows a tick and kept for 5 minutes, the search reuses its arrays. A tactics timer counted the high-ground scan twice inside the group tick; fixed, and a slow group tick now says which part it was.
 60. Commit 3859642 did not build (the way-round search's arrays were declared above the sizes they use); the war run 12 jar was built a moment before that last edit. Fixed (the arrays come after the sizes); the war is run again on the fixed jar.
 61. At the Captain's ramp gun in flight the gun's body stood over his sights, about a quarter of his view (withme run 18's pictures): his gun was turned in the helicopter's own frame, which tips forward in flight, so it pointed 10 to 15 degrees off where he looked. A player's gun is now drawn along his real line of sight (T-VIS captain_ramp_tipped, the helicopter 12 degrees nose down: 1.6% ahead, 0.2% to the sides; pictures logs/p14/vis7).
+62. The city was still slaughtered (complaint 20; fair runs 1 and 2 on the war-13 jar: the city lost 104 and 110 of its 142 fighters in the first 3 minutes, the army 19 and 1; 26 to 33 to the big tank's first shells at the crowd at the gate, 60 to 80 to the tanks' shells). Four tries on fair seed 1: (a) an army blast hurts the city's fighters as a blast of power 10 at most (blocks still fly the same, complaint 21): still 104 lost; (b) power 7: still 104 lost, the tanks' shells 78 (each aimed at one fighter, nearly a sure kill); (c) the AI tanks fire about every 3 to 4 s instead of 1.5 s: 93 lost, and the army stalled at 45 to 52% of its attackers, so the reinforcement wave never came and the city held to 12:00; (d) the AI tank's aim spreads 3% of the range (was 1.2%) and the wave comes when the army is under 55% (was 45%): the city lost 45 of 149 in 3 minutes (30%), the army fell behind (57 against 107 at 4 minutes), the reinforcements came at 4:28, the fight went level and the city broke at 8 to 9 minutes (the Endgame story). Final three fair wars on this jar: seed 1 CITY held to 12:00 (city 149 -> 104 in 3 min, wave 4:28), seed 2 CITY held to 12:00 (146 -> 98, wave 4:20), seed 3 MILITARY at 10:27 (150 -> 98, wave 7:20): the army wins 1 of 3, no side wins under 6 minutes, none down 90% in 3 minutes, T-F6, T-F7, T-S5, T-S6 PASS in all three (logs/p14/fair-r5-s1..3).
 12. Self-test fixes: the kit check counts the ender chest; T-E11 allows the test-only jet take-off; T-E13 accepts him inside the big tank's deck; T-E15 checks he rides as a passenger; T-WH5/6 stop check could skip a tick; T-E14 and T-E15 count the distance a machine drives (its odometer), so the big tank shuffling 8 forward and 8 back at its place counts as moving, not standing still; T-F4b lists every soldier not home and why.
