@@ -1300,10 +1300,37 @@ public class Helicopter extends Machine implements GunMount {
         boolean him = false;
         for (Entity e : getPassengers()) if (e instanceof Player) { him = true; break; }
         if (war) {
-            if (!warSent || mode == Mode.PARKED || mode == Mode.HOVER || mode == Mode.FOLLOW || mode == Mode.LAND || mode == Mode.ORBIT && patrol) {
-                if (!warSent) { warFlights++; captain("the war: flies to the fight with the army" + (him ? ", the player aboard" : "")); }
+            // Ethan, 15 Oct 2026 ("me being left out and everything happening without me"): in a war the Captain is his ride.
+            // He is not with the army (on foot away from the front, just respawned, in his own car): it goes to him, lands by
+            // him and waits as long as it takes. He is aboard: it waits behind the army's line until the army stands outside
+            // the city, then takes him in. He is at the front or rides another of the army's machines: it fights there.
+            // (him: null in a war nobody plays, the self-test's AI-only wars: then it simply fights)
+            ServerPlayer p = ethan.warmachines.WarManager.him(sl.getServer());
+            boolean alive = p != null && p.isAlive() && p.level() == sl;
+            boolean withArmy = p == null || alive && ethan.warmachines.WarManager.withTheArmy(p);
+            patrol = false;
+            if (alive && !him && !withArmy) {
+                if (mode != Mode.CALL) {
+                    if (p.getUUID() != null && !p.getUUID().equals(owner)) { if (owner != null) CAPTAINS.remove(owner); owner = p.getUUID(); CAPTAINS.put(owner, this); }
+                    descended = false; hovered = false; landedLogged = false;
+                    setMode(Mode.CALL);
+                    warFetches++;
+                    captain("the war: he is not with the army, so the Captain goes to fetch him (" + (int) p.position().distanceTo(position()) + " blocks away)");
+                }
+            } else if (him && !ethan.warmachines.WarManager.frontReady()) {
+                Vec3 st = ethan.warmachines.WarManager.captainStaging();
+                if (st != null && !(mode == Mode.TRANSIT && target != null && target.distanceToSqr(st) < 4) && !(mode == Mode.HOVER && flat(st).subtract(flat(position())).length() < 12)) {
+                    transit(st, 40, Mode.HOVER);
+                    captain("with him aboard: waits behind the army's line until the army stands outside the city");
+                }
+            } else if (p != null && !alive) {
+                // dead: it waits where it is for him to come back (then it fetches him)
+                if (mode == Mode.ATTACK || mode == Mode.CALL || mode == Mode.FOLLOW) { holdAlt = Double.NaN; setMode(Mode.HOVER); captain("he is down: waits for him"); }
+            } else if (!warSent || mode == Mode.PARKED || mode == Mode.HOVER || mode == Mode.FOLLOW || mode == Mode.LAND || mode == Mode.ORBIT || mode == Mode.CALL
+                    || mode == Mode.TRANSIT && !him) {
+                if (!warSent) warFlights++;
+                captain("the war: flies to the fight" + (him ? " with him aboard" : " (he is with the army)"));
                 warSent = true;
-                patrol = false;
                 order(Order.ATTACK_CITY);
             }
         } else {
@@ -1323,8 +1350,8 @@ public class Helicopter extends Machine implements GunMount {
         }
     }
 
-    /** Self-test: wars the Captain's helicopter was sent to. */
-    public static int warFlights;
+    /** Self-test: wars the Captain's helicopter was sent to; times in a war it went to fetch him. */
+    public static int warFlights, warFetches;
 
     /** Every Captain's helicopter loaded in this world now (alive). */
     public static List<Helicopter> captainsLoaded(ServerLevel sl) {
@@ -1361,7 +1388,8 @@ public class Helicopter extends Machine implements GunMount {
         }
         if (!have.isEmpty()) return have.get(0);
         long now = sl.getGameTime();
-        boolean lostWait = captainLostAt >= 0 && now - captainLostAt < CAPTAIN_COOLDOWN && now >= captainLostAt;
+        // in a war 10 s (he waits for it: the fight waits for him), else 120 s
+        boolean lostWait = captainLostAt >= 0 && now - captainLostAt < (ethan.warmachines.WarManager.running() ? 200 : CAPTAIN_COOLDOWN) && now >= captainLostAt;
         // in peace only a destroyed one is replaced (a Captain flown far off is not loaded, but it is not gone either)
         if (lostWait || !make && captainLostAt < 0) return null;
         BlockPos pad = BlockPos.containing(helipad);
@@ -1412,7 +1440,10 @@ public class Helicopter extends Machine implements GunMount {
             wantY = flat ? gy - 1 : gy + 3;
             if (Math.abs(getY() - (gy + 3)) < 1.0 && !hovered) { hovered = true; captain("hovering 3 above the ground"); }
             if (onGround() && !landedLogged) { landedLogged = true; captain("landed; waiting with seat 1 free"); }
-            if (now > waitUntil) { captain("waited 30 s; following"); callPoint = position(); setMode(Mode.FOLLOW); return; }
+            // in a war it waits for him as long as it takes (it is his ride to the fight); he walked off: after him
+            if (ethan.warmachines.WarManager.running()) {
+                if (td > 40) { descended = false; hovered = false; landedLogged = false; }
+            } else if (now > waitUntil) { captain("waited 30 s; following"); callPoint = position(); setMode(Mode.FOLLOW); return; }
         }
         autopilot(vel.add(separation()), wantY, wantYaw);
     }

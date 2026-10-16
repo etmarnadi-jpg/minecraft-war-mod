@@ -1086,7 +1086,7 @@ public class BigTank extends Tank implements GunMount {
         float ny = cur + Mth.clamp(dy, -2.5f, 2.5f), ne = el + Mth.clamp(wantEl - el, -1.5f, 1.5f);
         setTurret(ny, ne);
         // the cannon: at the city's units in a war 20+ blocks away, or at an ordered target; never at monsters near home
-        boolean mayShoot = forcedGunTarget != null || (War.active() && Side.of(gunTarget) == Side.Team.CITY && d.length() >= 20);
+        boolean mayShoot = forcedGunTarget != null || (War.fighting() && Side.of(gunTarget) == Side.Team.CITY && d.length() >= 20);
         if (mayShoot && Math.abs(dy) < 2f && Math.abs(wantEl - ne) < 2f) {
             Vec3 aimPt = base.add(Vec3.directionFromRotation(-ne, getYRot() + ny).scale(d.length()));
             if (fireCannonAt(g, aimPt)) cannonByCrew++;
@@ -1098,7 +1098,7 @@ public class BigTank extends Tank implements GunMount {
         Entity best = null;
         double bd = Double.MAX_VALUE;
         for (Entity e : sl.getEntities(this, box, e -> e instanceof LivingEntity le && le.isAlive() && !e.isSpectator()
-                && (e instanceof net.minecraft.world.entity.monster.Enemy || (War.active() && Side.of(e) == Side.Team.CITY
+                && (e instanceof net.minecraft.world.entity.monster.Enemy || (War.fighting() && Side.of(e) == Side.Team.CITY
                 && !(e instanceof net.minecraft.world.entity.npc.villager.AbstractVillager))))) {
             double d = e.distanceToSqr(this);
             if (d < bd) { bd = d; best = e; }

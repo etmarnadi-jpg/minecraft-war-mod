@@ -20,11 +20,12 @@ import java.util.List;
 public final class Militia {
     private Militia() {}
 
-    public static final int MAX_WAVES = 6, CAP = 60, SWORDS = 6, ARCHERS = 4, KNIGHTS = 1;
+    // Ethan, 15 Oct 2026 ("the villagers are getting absolutely slaughtered"): more waves, bigger waves, a higher cap (was 6 waves, cap 60, 6+4+1)
+    public static final int MAX_WAVES = 10, CAP = 110, SWORDS = 9, ARCHERS = 6, KNIGHTS = 2;
     /** Ticks between waves (and before the first); the self-test shortens it. */
     // phase 11 fairness: round 1 1800 -> 2700 (the city won seed 1 with 47 fighters to 24); round 2 2700 -> 2100 (the
     // city was wiped out at 5:26 in seed 3 and lost the keep at 5:57 in seed 1, under the 6-minute floor)
-    public static final int PERIOD = 2100;
+    public static final int PERIOD = 1500;
     public static int period = PERIOD;
 
     private static int wave;
@@ -51,10 +52,12 @@ public final class Militia {
         ServerLevel level = server.overworld();
         long now = level.getGameTime();
         boolean war = War.active();
-        if (war && !wasWar) { wave = 0; nextAt = now + period; send(server, 0); }
+        if (war && !wasWar) { wave = 0; nextAt = now + Math.min(period, 900); send(server, 0); }
         if (!war && wasWar) { wave = 0; nextAt = -1; send(server, 0); }
         wasWar = war;
-        if (war && War.cityCentre() != null && nextAt >= 0 && now >= nextAt && wave < MAX_WAVES) {
+        // the waves wait while the fight waits for him (Ethan, 15 Oct 2026)
+        if (war && !War.fighting() && nextAt >= 0) nextAt++;
+        if (War.fighting() && War.cityCentre() != null && nextAt >= 0 && now >= nextAt && wave < MAX_WAVES) {
             spawnWave(server, level, now);
             nextAt = wave < MAX_WAVES ? now + period : -1;
         }
@@ -98,6 +101,13 @@ public final class Militia {
             FIGHTERS.add(d);
             spawned++;
             level.sendParticles(net.minecraft.core.particles.ParticleTypes.POOF, p.x, p.y + 1, p.z, 6, 0.3, 0.5, 0.3, 0.02);
+            // Ethan, 15 Oct 2026 (loves the ground blasting up with the reinforcements): the reinforcements arrive in a burst of earth and blocks
+            if (i % 3 == 0) {
+                var below = level.getBlockState(net.minecraft.core.BlockPos.containing(p.x, p.y - 0.5, p.z));
+                if (!below.isAir()) level.sendParticles(new net.minecraft.core.particles.BlockParticleOption(net.minecraft.core.particles.ParticleTypes.BLOCK, below), true, true, p.x, p.y + 0.3, p.z, 70, 1.6, 0.4, 1.6, 0.35);
+                level.sendParticles(net.minecraft.core.particles.ParticleTypes.EXPLOSION_EMITTER, true, true, p.x, p.y + 0.5, p.z, 1, 0.4, 0.2, 0.4, 0.0);
+                level.playSound(null, p.x, p.y, p.z, net.minecraft.sounds.SoundEvents.GENERIC_EXPLODE.value(), net.minecraft.sounds.SoundSource.HOSTILE, 1.5f, 0.8f);
+            }
         }
         level.playSound(null, keep, net.minecraft.sounds.SoundEvents.RAID_HORN.value(), net.minecraft.sounds.SoundSource.HOSTILE, 3.0f, 1.0f);
         System.out.println("[war] city militia: wave " + wave + " (" + alive() + " wave fighters alive)");

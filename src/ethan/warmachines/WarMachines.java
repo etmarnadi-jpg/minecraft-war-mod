@@ -235,6 +235,7 @@ public class WarMachines implements ModInitializer {
         net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents.END_SERVER_TICK.register(Weapons::tick);
         // war phase 8: the city's militia waves and the engineers' sandbag walls
         PayloadTypeRegistry.clientboundPlay().register(MilitiaPayload.TYPE, MilitiaPayload.CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(WarPanelPayload.TYPE, WarPanelPayload.CODEC);   // phase 14: the war panel
         net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents.END_SERVER_TICK.register(Militia::tick);
         net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents.END_SERVER_TICK.register(Sandbags::tick);
         net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents.DISCONNECT.register((handler, server) -> Weapons.forget(handler.getPlayer().getUUID()));
@@ -332,6 +333,9 @@ public class WarMachines implements ModInitializer {
         });
         // no fall damage for players or the vehicles
         net.fabricmc.fabric.api.entity.event.v1.ServerLivingEntityEvents.ALLOW_DAMAGE.register((entity, source, amount) -> {
+            // Ethan, 15 Oct 2026: nothing of the war happens without him: while he is not at the front, no unit of one side
+            // hurts the other (a shell or flak already in the air when the fight stopped included); he himself may
+            if (War.active() && !War.fighting() && WarManager.heldHit(entity, source)) return false;
             if (entity instanceof net.minecraft.world.entity.animal.golem.IronGolem && source.getEntity() instanceof net.minecraft.server.level.ServerPlayer sp) Village.provoke(sp);
             // inside the big tank: armoured, nothing aimed at the tank (bullets, arrows, blasts, blows from outside) gets through
             if (entity.getRootVehicle() instanceof ethan.warmachines.entity.BigTank bt && bt != entity && bt.shields(entity, source)) { shieldedInBigTank++; return false; }

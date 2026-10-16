@@ -88,7 +88,7 @@ public class VillageBallista extends SiegeEngine {
             entityData.set(DATA_LOADED, (byte) 1);
             level.playSound(null, getX(), getY(), getZ(), SoundEvents.CROSSBOW_LOADING_END.value(), SoundSource.HOSTILE, 0.9f, 0.7f);
         }
-        if (!War.active()) { target = null; return; }
+        if (!War.fighting()) { target = null; return; }
         if (target != null && (!target.isAlive() || target.isRemoved() || !Side.enemies(this, target) || distanceToSqr(target) > RANGE * RANGE)) { target = null; trackPos = null; }
         if ((now + getId()) % SEARCH == 0) {
             Entity t = search(level);

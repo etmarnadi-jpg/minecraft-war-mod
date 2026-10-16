@@ -95,7 +95,7 @@ public class VillageCannon extends SiegeEngine {
     private void think(ServerLevel level) {
         long now = level.getGameTime();
         flakBursts(level, now);
-        if (!War.active()) {
+        if (!War.fighting()) {
             target = null;
             if (fuseEnd >= 0) { fuseEnd = -1; entityData.set(DATA_FUSE, (byte) 0); }
             return;

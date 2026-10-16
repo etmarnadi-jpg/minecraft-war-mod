@@ -116,7 +116,7 @@ public class Howitzer extends SiegeEngine {
 
     private void think(ServerLevel level) {
         long now = level.getGameTime();
-        boolean war = War.active();
+        boolean war = War.fighting();
         if (war && !wasWar) readyAt = now + 20 + Math.floorMod(getId() * 53L, RELOAD);   // each gun on its own beat
         wasWar = war;
         if (!war) { aim = null; ordered = null; return; }   // never fires in peace

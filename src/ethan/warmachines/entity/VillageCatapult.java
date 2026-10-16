@@ -108,7 +108,7 @@ public class VillageCatapult extends SiegeEngine {
             if (now >= throwAt) release(level, now);
             return;
         }
-        if (!War.active()) { target = null; return; }
+        if (!War.fighting()) { target = null; return; }
         if (target != null && (!target.isAlive() || target.isRemoved() || !Side.enemies(this, target) || distanceToSqr(target) > RANGE * RANGE)) target = null;
         if ((now + getId()) % 5 == 0) target = findTarget(level, MIN_RANGE, RANGE, false);
         if (target == null) return;

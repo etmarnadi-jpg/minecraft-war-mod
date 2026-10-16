@@ -86,6 +86,8 @@ public class WarMachinesClient implements ClientModInitializer {
         TransportRenderer.warmUp();
         RiderView.warmUp();
         ClientPlayNetworking.registerGlobalReceiver(ethan.warmachines.MilitiaPayload.TYPE, (payload, context) -> militiaWave = payload.wave());
+        ClientPlayNetworking.registerGlobalReceiver(ethan.warmachines.WarPanelPayload.TYPE, (payload, context) -> panel = payload);
+        net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents.DISCONNECT.register((h, mc) -> panel = ethan.warmachines.WarPanelPayload.NONE);
         net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents.DISCONNECT.register((h, mc) -> militiaWave = 0);
         net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry.attachElementAfter(
                 net.fabricmc.fabric.api.client.rendering.v1.hud.VanillaHudElements.HOTBAR,
@@ -146,16 +148,70 @@ public class WarMachinesClient implements ClientModInitializer {
     public static volatile String captainHudText = "";
 
     /** Phase 11F (Ethan: "clearly the captain helicopter"): aboard it, a gold line at the top: "Captain's helicopter". */
+    /** Phase 14: the war panel's facts from the server (once a second) and the lines last drawn (self-test). */
+    public static volatile ethan.warmachines.WarPanelPayload panel = ethan.warmachines.WarPanelPayload.NONE;
+    public static volatile String panelText = "";
+
+    /**
+     * Phase 14 (Ethan: "the UI is ass, I can't do anything"): one clear panel, top left: war or peace and its clock, the army's
+     * and the city's strength and the flag, what he is in and which seat, the one thing to do now (yellow), and the keys that
+     * work where he is. The Captain's line that used to sit under the boss bar is part of it now.
+     */
     private static void drawCaptain(net.minecraft.client.gui.GuiGraphicsExtractor g, net.minecraft.client.DeltaTracker delta) {
         Minecraft mc = Minecraft.getInstance();
-        if (mc.player == null || !(mc.player.getVehicle() instanceof ethan.warmachines.entity.Helicopter h) || !h.isCaptain()) { captainHudText = ""; return; }
-        String text = "Captain's helicopter" + (h.isRampSeat(h.seatOf(mc.player)) ? "  -  your gun is the ramp gun" : "") + "  -  Shift = get off";
+        if (mc.player == null || mc.player.isSpectator()) { captainHudText = ""; panelText = ""; return; }
+        var pl = panel;
+        java.util.List<String> lines = new java.util.ArrayList<>();
+        java.util.List<Integer> cols = new java.util.ArrayList<>();
+        var v = mc.player.getVehicle();
+        boolean warMachine = v instanceof ethan.warmachines.entity.Machine;
+        if (!pl.war() && !warMachine && pl.todo().isEmpty()) { captainHudText = ""; panelText = ""; return; }
+        // the header
+        if (pl.war()) {
+            String clock = (pl.secs() / 60) + ":" + String.format(java.util.Locale.ROOT, "%02d", pl.secs() % 60);
+            lines.add(pl.fighting() ? "WAR  " + clock : "WAR  -  the fight waits for you");
+            cols.add(pl.fighting() ? 0xFFFF5050 : 0xFFFFA030);
+            lines.add("Army " + pl.army() + "    City " + pl.city() + "    Flag " + pl.flagPct() + "%");
+            cols.add(0xFFE0E0E0);
+        } else { lines.add("PEACE"); cols.add(0xFF60E060); }
+        // what he is in
+        String you;
+        String cap = "";
+        if (v instanceof ethan.warmachines.entity.Helicopter h && h.isCaptain()) {
+            int seat = h.seatOf(mc.player);
+            you = "Captain's helicopter  -  " + (h.isRampSeat(seat) ? "your centre gun" : h.isGunSeat(mc.player) ? "a door gun" : "a cabin seat");
+            cap = "Captain's helicopter" + (h.isRampSeat(seat) ? "  -  your gun is the ramp gun" : "") + "  -  Shift = get off";
+        } else if (warMachine) {
+            String name = v.getType().getDescription().getString();
+            boolean gun = v instanceof ethan.warmachines.entity.GunMount gm && gm.isGunSeat(mc.player);
+            you = name + "  -  " + (gun ? "a gun seat" : "a passenger seat") + " (the crew drive)";
+        } else if (v != null) you = v.getType().getDescription().getString();
+        else you = "on foot";
+        lines.add("You: " + you); cols.add(0xFFFFFFFF);
+        if (!pl.todo().isEmpty()) { lines.add(pl.todo()); cols.add(0xFFFFE040); }
+        // the keys that work here
+        if (warMachine) {
+            boolean gun = v instanceof ethan.warmachines.entity.GunMount gm && gm.isGunSeat(mc.player);
+            lines.add((gun ? "Right-click fire   V reload   " : "") + "B change seat   Shift get off"); cols.add(0xFFB8C8FF);
+        } else {
+            lines.add("Right-click fire   V reload   K radar"); cols.add(0xFFB8C8FF);
+        }
         var font = mc.font;
-        int x = (g.guiWidth() - font.width(text)) / 2, y = 8;
-        g.fill(x - 5, y - 3, x + font.width(text) + 5, y + font.lineHeight + 1, 0xA0101010);
-        g.fill(x - 5, y + font.lineHeight + 1, x + font.width(text) + 5, y + font.lineHeight + 2, 0xFFD6AC40);
-        g.text(font, text, x, y, 0xFFFFD060, true);
-        captainHudText = text;
+        int w = 0;
+        for (String t : lines) w = Math.max(w, font.width(t));
+        w = Math.min(w, g.guiWidth() / 2);
+        int x = 6, y = 6, lh = font.lineHeight + 2;
+        g.fill(x - 4, y - 4, x + w + 4, y + lines.size() * lh + 1, 0xB0101010);
+        g.fill(x - 4, y - 4, x - 2, y + lines.size() * lh + 1, cols.get(0));   // the side stripe: red war, orange waiting, green peace
+        StringBuilder all = new StringBuilder();
+        for (int i = 0; i < lines.size(); i++) {
+            String t = lines.get(i);
+            while (font.width(t) > w && t.length() > 4) t = t.substring(0, t.length() - 1);
+            g.text(font, t, x, y + i * lh, cols.get(i), true);
+            all.append(lines.get(i)).append('|');
+        }
+        panelText = all.toString();
+        captainHudText = cap;
     }
 
     /** "AK 23/30" bottom right, just above the hotbar line; orange RELOADING while reloading, red when empty. */

@@ -95,7 +95,7 @@ public class VillageTrebuchet extends SiegeEngine {
             if (now - armAt >= WIND) { setArm(READY); level.playSound(null, getX(), getY(), getZ(), SoundEvents.CROSSBOW_LOADING_END.value(), SoundSource.HOSTILE, 1.0f, 0.45f); }
         }
         if (throwAt >= 0) { if (now >= throwAt) release(level, now); return; }
-        if (!War.active()) { target = null; return; }
+        if (!War.fighting()) { target = null; return; }
         if (target != null && (!target.isAlive() || target.isRemoved() || !Side.enemies(this, target) || distanceToSqr(target) > RANGE * RANGE)) target = null;
         if ((now + getId()) % SEARCH == 0) target = search(level);
         if (target == null) return;

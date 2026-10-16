@@ -26,6 +26,13 @@ public final class War {
 
     public static boolean active() { return active; }
 
+    /**
+     * Ethan, 15 Oct 2026 ("the biggest problem I have is me being left out and everything happening without me"): the sides
+     * fight only while he is at the front (or nobody plays: AI-only test wars). In a war without him there, nobody targets,
+     * fires at or blasts the other side; the army waits outside the city ({@link WarManager#withHim}).
+     */
+    public static boolean fighting() { return active && WarManager.withHim(); }
+
     public static void setActive(boolean on) {
         if (on != active) System.out.println("[war] " + (on ? "WAR: the sides fight" : "peace: nobody targets the other side"));
         active = on;

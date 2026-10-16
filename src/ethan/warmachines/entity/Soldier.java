@@ -483,7 +483,7 @@ public class Soldier extends PathfinderMob implements Side.Sided {
         boolean tankGun = gunSeat && veh instanceof BigTank;
         double range = heli ? HELI_RANGE : tankGun ? BigTank.MG_RANGE : gunSeat ? Humvee.GUN_RANGE : seated ? SEAT_RANGE : kind() == Kind.SNIPER ? SNIPER_RANGE
                 : mode() == Mode.ADVANCE ? ADVANCE_RANGE : GUARD_RANGE;
-        boolean mayFight = War.active() || hitByCityRecently(now) || forced != null || tankGun;
+        boolean mayFight = War.fighting() || hitByCityRecently(now) || forced != null || tankGun;
         // in a helicopter only a door gunner fights (the pilot flies, the cabin waits for the jump); a pilot never fires; nor does anyone under a canopy;
         // in any other machine only the man at a mounted gun and the big tank's crew at their windows
         if (kind() == Kind.PILOT || veh instanceof Parachute || heli && !(kind() == Kind.GUNNER && gunSeat)) mayFight = false;
@@ -512,7 +512,7 @@ public class Soldier extends PathfinderMob implements Side.Sided {
         boolean engaged = target != null && targetVisible;
         if (engaged) { lastSawTarget = now; lastTargetPos = new Vec3(target.getX(), target.getY() + target.getBbHeight() * 0.55, target.getZ()); }
         // phase 11D: the tactics (cover, shells, the medic, walking behind our machines, the officer)
-        if ((War.active() || ethan.warmachines.Tactics.testOn) && kind() != Kind.PILOT) tactics(level, now, engaged, seated);
+        if ((War.fighting() || ethan.warmachines.Tactics.testOn) && kind() != Kind.PILOT) tactics(level, now, engaged, seated);
         else if (tacKind >= 0) endTactic(now);
         boolean tacRun = tacKind >= 0 && (tacKind == ethan.warmachines.Tactics.SHELL || tacKind == ethan.warmachines.Tactics.RETREAT);
         // movement by mode
@@ -953,7 +953,7 @@ public class Soldier extends PathfinderMob implements Side.Sided {
 
     /** Engineer advancing in war: a sandbag wall 6 blocks ahead, facing the enemy (one a minute; at most 6 stand). */
     private void wallWork(ServerLevel level, long now, boolean engaged) {
-        if (!War.active() || now < nextWallAt || (now + getId()) % 20 != 0 || advanceTarget == null) return;
+        if (!War.fighting() || now < nextWallAt || (now + getId()) % 20 != 0 || advanceTarget == null) return;
         Vec3 enemy = engaged && target != null ? target.position() : advanceTarget;
         double d = enemy.subtract(position()).horizontalDistance();
         if (!engaged && d > 16) return;   // he builds where the fight is: in sight of the enemy, or at his objective

@@ -295,7 +295,7 @@ public class VillageDefender extends PathfinderMob implements Side.Sided {
         if (tactics(level, now)) return;
         if (archer()) { archerThink(level, now); return; }
         LivingEntity cur = getTarget();
-        boolean war = War.active();
+        boolean war = War.fighting();
         // drop a target that is gone, unfair, or (in peace) on the other side and not one who just hit me
         if (cur != null && (!cur.isAlive() || !fair(cur) || (!war && Side.of(cur) == Side.Team.MILITARY && !hitBy(cur, now)))) {
             setTarget(null);
@@ -417,7 +417,7 @@ public class VillageDefender extends PathfinderMob implements Side.Sided {
 
     private LivingEntity archerSearch(ServerLevel level, long now) {
         java.util.List<LivingEntity> found = new ArrayList<>();
-        boolean war = War.active();
+        boolean war = War.fighting();
         for (LivingEntity e : level.getEntitiesOfClass(LivingEntity.class, getBoundingBox().inflate(ARCHER_RANGE, ARCHER_RANGE * 0.8, ARCHER_RANGE), x -> x.isAlive() && !x.isSpectator())) {
             LivingEntity t = e;
             if (war && Side.of(e) == Side.Team.MILITARY && fair(e)) {
@@ -602,7 +602,7 @@ public class VillageDefender extends PathfinderMob implements Side.Sided {
 
     /** The tactics (every tick in a war); true when one of them moves it this tick (the rest of think is skipped). */
     private boolean tactics(ServerLevel level, long now) {
-        if (!War.active() && !ethan.warmachines.Tactics.testOn) {
+        if (!War.fighting() && !ethan.warmachines.Tactics.testOn) {
             if (tacKind >= 0 || sortieUntil >= 0 || plugUntil >= 0 || high != null) { tacKind = -1; sortieUntil = -1; plugUntil = -1; high = null; sortieBack = null; sortieOut = false; coverFrom = null; }
             return false;
         }

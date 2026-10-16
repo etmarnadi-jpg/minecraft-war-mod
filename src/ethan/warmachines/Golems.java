@@ -77,7 +77,7 @@ public final class Golems {
         synchronized (LOADED) { work.addAll(LOADED.keySet()); }
         if (work.isEmpty()) return;
         BlockPos centre = War.cityCentre();
-        boolean war = War.active() && centre != null;
+        boolean war = War.fighting() && centre != null;
         for (IronGolem g : work) {
             if (g.isRemoved() || !g.isAlive() || !(g.level() instanceof ServerLevel level)) continue;
             long now = level.getGameTime();

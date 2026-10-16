@@ -29,3 +29,8 @@ READ FIRST (all of these): 1. this file, 2. war/NEXT-SESSION.md, 3. PICK-UP.md, 
 ## How it is played
 18. Java Play (Spotlight "java play", ~/builds/minecraft-play) opens a reset world "Claude world" with the village (Stonehaven), the base (Fort Iron), the tanks and all updates; it opens on monitor 2 if at all possible (windowfix mod). reset-war.sh resets it. Never touch ~/builds/minecraft-play from a builder; the manager refreshes it with refresh-mod.sh after the installed jar is verified (cmp).
 19. Reports to Ethan: plain words, only the result, what he should do, what is not working. FAIL first if anything fails.
+
+## Added 15 Oct 22:40
+20. The villagers (the city) were "absolutely slaughtered": bigger and faster militia waves (Militia: 10 waves, cap 110, 9+6+2 per wave, a wave every 75 s, the first after 45 s) are in; the Opus session must re-balance fairness (T-F6/T-F7) so the city is NOT slaughtered and the army still wins about 1 or 2 of 3, and the Endgame reinforcement story still works.
+21. Ethan LOVES the ground blasting up with blocks flying when reinforcements come: keep it for the army's reinforcements and the city's waves (Militia.spawnWave has it); never remove it.
+22. The army waits for him: if he is away from the base when the war starts the Captain is sent to him and the army holds until he is aboard (WarManager.gateHolds). He must never be left out of the attack.

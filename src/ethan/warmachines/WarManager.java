@@ -114,6 +114,10 @@ public final class WarManager {
         Vec3 boundTo;
         List<Vec3> flank;
         int flankWp;
+        // Ethan, 15 Oct 2026: the fight waits for him (held: it stands on the line outside the city; its two ends of the line)
+        boolean held, heldOrder, holdSide;
+        Vec3 holdAt, holdDir;
+        long holdFlipAt;
 
         Unit(Entity e, Role role) { this.e = e; this.id = e.getUUID(); this.role = role; }
         boolean alive() { return e != null && e.isAlive() && !e.isRemoved(); }
@@ -201,6 +205,7 @@ public final class WarManager {
         ServerLevel l = server.overworld();
         long now = l.getGameTime();
         boolean war = War.active();
+        if (war && ready()) updateWithHim(l, now); else if (!war) withHim = true;
         if (war && !running) {
             // muster: the base's chunks are loaded first (the war can be launched from anywhere: the radio, /war launch)
             if (!ready()) return;
@@ -214,6 +219,7 @@ public final class WarManager {
         }
         if (!war) musterAt = -1;
         if (!war && running) end(l, now);
+        if (now % 20 == 11) sendPanels(server, l, now);
         // phase 11F: a destroyed Captain's helicopter is replaced on the helipad after its 120 s (war or peace)
         if (now % 100 == 47 && ethan.warmachines.entity.Helicopter.captainLostAt >= 0) ethan.warmachines.entity.Helicopter.ensureCaptain(l, false);
         if (UNITS.isEmpty()) return;
@@ -224,14 +230,17 @@ public final class WarManager {
             if (running) {
                 if (now % 40 == 3) refreshCity(l, now);
                 if (now % 40 == 23) checkEnd(server, l, now);
-                if (now % 40 == 33) checkReinforce(l, now);
+                if (now % 40 == 33 && withHim) checkReinforce(l, now);
+                if (now % 20 == 9 && !frontOpened) checkFront(l, now);
                 reinfSpawn(l, now);
                 if (now % 40 == 13) checkBreach(l, now);
-                if ((now - t0) % 1200 == 0 && now > t0) minuteLine(l, now);
+                if (withHim && (now - t0) % 1200 == 0 && now > t0) minuteLine(l, now);
                 if (tickets != null) cityTickets(l, tickets);
                 if (!roadDone) roadworks(l);
-                KeepDefence.tick(l, now);
-                Tactics.groupTick(l, now, t0, UNITS);
+                if (withHim) {
+                    KeepDefence.tick(l, now);
+                    Tactics.groupTick(l, now, t0, UNITS);
+                }
             }
             if (tickets != null) { Vec3 bc = Vec3.atCenterOf(WarBuild.baseCentre); ticket(l, bc.x, bc.z, 9, tickets); }
             for (int i = 0; i < UNITS.size(); i++) {
@@ -249,7 +258,11 @@ public final class WarManager {
                 }
                 long ut = System.nanoTime(), sh0 = Shooting.shellNanos;
                 try {
-                    if (running) { if (!gated) warStep(l, u, i, now); }
+                    if (running) {
+                        if (gated) {}
+                        else if (withHim) { if (u.held) release(u, now); warStep(l, u, i, now); }
+                        else holdStep(l, u, i, now);
+                    }
                     else homeStep(l, u, i, now);
                 } catch (RuntimeException ex) {
                     errors++;
@@ -298,6 +311,7 @@ public final class WarManager {
         // phase 11F: the Captain's helicopter waits on the helipad at the start of every war (and flies out with the army)
         try { ethan.warmachines.entity.Helicopter.ensureCaptain(l, true); } catch (RuntimeException ex) { System.out.println("[war] the Captain's helicopter: " + ex); }
         t0 = now;
+        marchAt = now; frontOpened = false; frontAt = -1; heldTicks = 0; holds = 0; heldHits = 0; heldBlasts = 0; himState = "";
         KeepDefence.newWar();
         Tactics.newWar();
         warLevel = l;
@@ -410,11 +424,22 @@ public final class WarManager {
         net.minecraft.server.level.ServerPlayer who = null;
         double best = Double.MAX_VALUE;
         for (net.minecraft.server.level.ServerPlayer p : l.players()) {
-            if (p.isSpectator() || !p.isAlive() || p.getVehicle() != null) continue;
+            if (p.isSpectator() || !p.isAlive()) continue;
             double d = p.position().distanceToSqr(Vec3.atCenterOf(WarBuild.baseCentre));
             if (d < best) { best = d; who = p; }
         }
         if (who == null) return;
+        if (who.getVehicle() != null) {
+            // already aboard the army (one of its machines, or the Captain's helicopter): he goes with it
+            Entity root = who.getRootVehicle();
+            if (BY_ID.containsKey(root.getUUID()) || root instanceof Helicopter hc && hc.isCaptain()) {
+                playerSeated++;
+                System.out.println("[war] the player is already aboard the army's " + root.getType().toShortString() + ": he goes with it");
+                return;
+            }
+            // his own car, a boat, a horse: the war does not leave him behind in it (Ethan, 15 Oct 2026)
+            who.stopRiding();
+        }
         if (best > 60.0 * 60.0) {
             // Ethan, 15 Oct 2026 ("I want it to come to me before I attack the city, otherwise the attack happens without me"): he is away from the
             // base, so the Captain's helicopter is sent to him and the army holds at the base until he is aboard something (or 5 minutes)
@@ -445,7 +470,8 @@ public final class WarManager {
     private static boolean gateHolds(ServerLevel l, long now) {
         if (gateStart < 0) return false;
         net.minecraft.server.level.ServerPlayer p = gateWho == null ? null : l.getServer().getPlayerList().getPlayer(gateWho);
-        boolean over = p == null || !p.isAlive() || p.getVehicle() != null || now - gateStart > 6000;
+        // (Ethan, 15 Oct 2026: no time limit any more: the fight can not start without him anyway, see withHim)
+        boolean over = p == null || p.getVehicle() != null;
         if (!over) {
             if ((now - gateStart) % 400 == 200) p.sendSystemMessage(net.minecraft.network.chat.Component.literal("The army waits for you: get into the Captain's helicopter (/war captain)"), true);
             return true;
@@ -453,13 +479,244 @@ public final class WarManager {
         long waited = now - gateStart;
         for (Unit u : UNITS) u.departAt += waited;
         t0 += waited;
-        gateStart = -1; gateWho = null; gatedWars++;
+        gateStart = -1; gateWho = null; gatedWars++; marchAt = now;
         if (p != null) p.sendSystemMessage(net.minecraft.network.chat.Component.literal("The army moves out!"), true);
         System.out.println("[war] the army moves out after waiting " + waited / 20 + " s for the player");
         return false;
     }
     /** Self-test / log: wars in which the player was put in a vehicle at the start. */
     public static int playerSeated;
+
+    // ------------------------------------------------------------------ Ethan, 15 Oct 2026: never without him
+    // "the biggest problem I have is me being left out and everything happening without me ... if you are left out: fail".
+    // The fight happens only while he is at the front: within FRONT_IN of the city's centre (it stops again past FRONT_OUT, or
+    // when he dies or leaves the world's surface). Until then the army moves out and stands on a line HOLD_R out from the
+    // city's centre (machines drive up and down it, jets circle behind it, gunships hover behind it), nobody on either side
+    // targets, fires at or blasts the other (War.fighting, the damage guard, Shooting.blast), and the war's clock (paratroopers,
+    // charges, the reinforcement wave, the militia waves) stands still. The Captain's helicopter goes to fetch him wherever he
+    // is and takes him in with the army.
+    public static final double FRONT_IN = 250, FRONT_OUT = 320, HOLD_R = 220;
+    private static volatile boolean withHim = true;
+    /** Self-test hook: an AI-only war (nobody to wait for). A spectator never counts as him either. */
+    public static volatile boolean aiOnly;
+    /** The army stands outside the city (half its ground machines on the line, or 2 minutes since it moved out): the Captain takes him in. */
+    private static boolean frontOpened;
+    private static long marchAt = -1;
+    /** Self-test / log: ticks the fight waited for him this war, how many times it stopped, when he first got to the front (game time). */
+    public static volatile long heldTicks, frontAt = -1;
+    public static volatile int holds, heldHits, heldBlasts;
+    public static volatile String himState = "";
+
+    public static boolean withHim() { return withHim; }
+
+    /** The one the war waits for: the first player who is not a spectator (dead or alive, in any dimension). */
+    public static net.minecraft.server.level.ServerPlayer him(MinecraftServer server) {
+        if (aiOnly || server == null) return null;
+        for (net.minecraft.server.level.ServerPlayer p : server.getPlayerList().getPlayers()) if (!p.isSpectator()) return p;
+        return null;
+    }
+
+    /** He is at the front: alive, in the war's world, close to the city. */
+    public static boolean atFront(net.minecraft.server.level.ServerPlayer p) {
+        if (p == null || !p.isAlive() || WarBuild.cityCentre == null || p.level() != warLevel && warLevel != null) return false;
+        return hdist(p.position(), Vec3.atCenterOf(WarBuild.cityCentre)) < (withHim ? FRONT_OUT : FRONT_IN);
+    }
+
+    /** The Captain may take him in now (the army stands outside the city, or he was at the front before in this war). */
+    public static boolean frontReady() { return !running || frontOpened || frontAt >= 0 || aiOnly; }
+
+    /** Where the Captain waits with him aboard for the army: behind the line, on the base's side, 40 up. */
+    public static Vec3 captainStaging() {
+        if (WarBuild.cityCentre == null || WarBuild.baseCentre == null) return null;
+        Vec3 c = Vec3.atCenterOf(WarBuild.cityCentre);
+        Vec3 d = flat(Vec3.atCenterOf(WarBuild.baseCentre).subtract(c));
+        d = d.lengthSqr() < 1 ? new Vec3(0, 0, 1) : d.normalize();
+        Vec3 at = c.add(d.scale(HOLD_R + 70));
+        return new Vec3(at.x, WarBuild.cityCentre.getY() + 40, at.z);
+    }
+
+    private static void updateWithHim(ServerLevel l, long now) {
+        net.minecraft.server.level.ServerPlayer p = him(l.getServer());
+        boolean was = withHim;
+        withHim = p == null || atFront(p);
+        if (!running) return;
+        if (!withHim) { t0++; heldTicks++; }
+        String st = p == null ? "" : !p.isAlive() ? "dead" : p.getVehicle() == null ? "on foot" : p.getRootVehicle() instanceof Helicopter h && h.isCaptain() ? "Captain" : "riding";
+        if (was != withHim) {
+            if (withHim) {
+                if (frontAt < 0) frontAt = now;
+                System.out.println("[war] he is at the front (" + st + ", " + (int) hdist(p == null ? Vec3.ZERO : p.position(), Vec3.atCenterOf(WarBuild.cityCentre)) + " from the city's centre): the fight is on");
+                if (p != null) p.sendSystemMessage(net.minecraft.network.chat.Component.literal("You are at the front: ATTACK!").withStyle(net.minecraft.ChatFormatting.RED, net.minecraft.ChatFormatting.BOLD), true);
+            } else {
+                holds++;
+                System.out.println("[war] he is not at the front (" + st + "): the fight stops and waits for him");
+            }
+        }
+        if (!st.equals(himState) && p != null && !withHim) System.out.println("[war] while the fight waits: he is " + st);
+        himState = st;
+        if (!withHim && p != null && p.isAlive() && now % 100 == 0) {
+            String msg = st.equals("Captain") ? (frontReady() ? "The Captain takes you to the front: the fight starts when you get there" : "The army forms up outside the city: the Captain takes you in with them")
+                    : st.equals("riding") ? "You ride with the army: the fight starts when you reach the front"
+                    : "The army waits for you: the Captain's helicopter is coming. Right-click it to get in";
+            p.sendSystemMessage(net.minecraft.network.chat.Component.literal(msg), true);
+        }
+    }
+
+    /** Phase 14: the war panel's facts for every player, once a second. */
+    private static void sendPanels(MinecraftServer server, ServerLevel l, long now) {
+        boolean war = War.active();
+        int secs = war ? (int) Math.max(0, (now - War.startedAt()) / 20) : 0;
+        int flag = Flag.FULL > 0 ? Math.round(100f * Flag.progress / Flag.FULL) : 0;
+        for (net.minecraft.server.level.ServerPlayer p : server.getPlayerList().getPlayers()) {
+            String todo = todoFor(p, war);
+            lastTodo = todo;
+            net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking.send(p, new WarPanelPayload(war, War.fighting(), secs,
+                    war ? Medals.lastMilitaryUnits : 0, war ? Medals.lastCityFighters : 0, war ? Math.max(0, Math.min(100, flag)) : 0, todo));
+        }
+    }
+    public static volatile String lastTodo = "";
+
+    /** The one thing he should do now (the panel's yellow line). */
+    static String todoFor(net.minecraft.server.level.ServerPlayer p, boolean war) {
+        if (p.isSpectator()) return "";
+        if (!war) return WarBuild.redButton() == null ? "No war here yet: the city and the base are not built"
+                : "Start the war: press the RED button in Fort Iron's command room (or the radio, or /war launch)";
+        if (!running) return "The army is getting ready...";
+        if (p != him(p.level().getServer())) return withHim ? "The fight is on" : "The fight waits for the first player";
+        if (!p.isAlive()) return "";
+        if (withHim) return "You are at the front: FIGHT! Right-click fires";
+        Entity r = rideOf(p);
+        if (r instanceof Helicopter h && h.isCaptain())
+            return frontReady() ? "The Captain is taking you to the front" : "The army is forming up outside the city - you go in with them";
+        if (r != null && BY_ID.containsKey(r.getUUID())) return "You ride with the army - the fight starts when you reach the front";
+        return "The army waits for YOU: get in the Captain's helicopter (right-click it) - it is coming to you";
+    }
+
+    /** The damage guard (ALLOW_DAMAGE, while the fight waits): one side's unit hurting the other's. He himself may; it counts the stopped hits. */
+    public static boolean heldHit(Entity victim, net.minecraft.world.damagesource.DamageSource src) {
+        Entity a = src.getEntity();
+        if (a == null || a instanceof Player || victim instanceof Player) return false;
+        if (!Side.enemies(victim, a)) return false;
+        heldHits++;
+        return true;
+    }
+
+    private static void checkFront(ServerLevel l, long now) {
+        if (frontAt >= 0) { frontOpened = true; return; }
+        int out = 0, held = 0;
+        for (Unit u : UNITS) {
+            if (!u.alive() || u.done || !isGround(u) || u.e.getVehicle() != null || now < u.departAt) continue;
+            out++;
+            if (u.held) held++;
+        }
+        long since = now - marchAt;
+        if (out > 0 && held * 2 >= out && since > 200 || since > 2400 || out == 0 && since > 600) {
+            frontOpened = true;
+            System.out.println("[war] the army stands outside the city (" + held + " of " + out + " ground machines on the line, " + since / 20 + " s after it moved out): the Captain takes him in");
+        }
+    }
+
+    /** Self-test (phase 14): the army's machines on the ground within r of the city's centre that do not carry him (name and place). */
+    public static List<String> machinesNearCity(double r) {
+        List<String> out = new ArrayList<>();
+        if (WarBuild.cityCentre == null) return out;
+        Vec3 c = Vec3.atCenterOf(WarBuild.cityCentre);
+        for (Unit u : UNITS)
+            if (u.alive() && !u.done && isGround(u) && u.e.getVehicle() == null && hdist(u.e.position(), c) < r && !playerAboard(u.e))
+                out.add(u.e.getType().toShortString() + " at " + u.e.blockPosition().toShortString() + (u.held ? " (held)" : ""));
+        return out;
+    }
+
+    /** Someone (a player) rides in or on it (or walks inside the big tank). */
+    static boolean playerAboard(Entity e) {
+        for (Entity x : e.getIndirectPassengers()) if (x instanceof Player) return true;
+        return e instanceof BigTank bt && Inside.countIn(bt) > 0;
+    }
+
+    /** What he rides (the root of it, or the big tank he walks in), null on foot. */
+    public static Entity rideOf(net.minecraft.server.level.ServerPlayer p) {
+        BigTank in = Inside.serverTank(p);
+        if (in != null) return in;
+        return p.getVehicle() == null ? null : p.getRootVehicle();
+    }
+
+    /** He is with the army: at the front, or riding one of the army's machines of this war (it takes him there). */
+    public static boolean withTheArmy(net.minecraft.server.level.ServerPlayer p) {
+        if (atFront(p)) return true;
+        Entity r = p == null || !p.isAlive() ? null : rideOf(p);
+        return r != null && running && BY_ID.containsKey(r.getUUID());
+    }
+
+    /** The fight waits for him: this unit moves out, but stands outside the city and fires at nobody. */
+    private static void holdStep(ServerLevel l, Unit u, int i, long now) {
+        if (now < u.departAt) return;
+        Vec3 c = Vec3.atCenterOf(WarBuild.cityCentre);
+        Vec3 toBase = flat(Vec3.atCenterOf(WarBuild.baseCentre).subtract(c));
+        toBase = toBase.lengthSqr() < 1 ? new Vec3(0, 0, 1) : toBase.normalize();
+        switch (u.role) {
+            case JET -> {
+                FighterJet j = (FighterJet) u.e;
+                if (j.getVehicle() != null || hasPlayer(j)) return;
+                if (u.stage <= J_ROLL) { jet(l, u, j, now); return; }   // the take-off goes on
+                if (u.stage == J_RUN || u.stage == J_PULL || u.stage == J_OUT) stage(u, J_CLIMB, now);
+                u.held = true;
+                double ahead = terrainAhead(l, j, 8);
+                circle(j, c.add(toBase.scale(HOLD_R + 130)), 90, WarBuild.cityCentre.getY() + 70, (float) ((ahead + 22) - j.getY()));
+            }
+            case HELI -> {
+                Helicopter h = (Helicopter) u.e;
+                if (playerAboard(h)) { if (u.heldOrder) release(u, now); warStep(l, u, i, now); return; }   // it carries him: on to the front
+                if ((now + i) % 10 != 0) return;
+                if (u.retired || u.stage == 0 || u.stage >= 4) { heli(l, u, h, now); return; }
+                if (!u.heldOrder && h.aiPilot() != null && !hasPlayer(h)) {
+                    Vec3 side = new Vec3(-toBase.z, 0, toBase.x).scale((u.idx % 3 - 1) * 25);
+                    h.transit(c.add(toBase.scale(HOLD_R + 40 + (u.idx % 2) * 20)).add(side), 35, Helicopter.Mode.HOVER);
+                    u.heldOrder = true;
+                }
+                u.held = true;
+            }
+            case PILOT -> { if ((now + i) % 40 == 0) walkHome(u, (Soldier) u.e); }
+            case POST, HOWITZER -> {}
+            default -> {
+                Entity e = u.e;
+                if (e.getVehicle() != null) return;   // aboard: its machine holds for him
+                if (playerAboard(e)) { warStep(l, u, i, now); return; }   // it carries him: on to the front
+                double d = hdist(e.position(), c);
+                if (!u.held && d > HOLD_R) { warStep(l, u, i, now); return; }
+                if (!u.held) {
+                    u.held = true;
+                    Vec3 out = flat(e.position().subtract(c));
+                    out = out.lengthSqr() < 1 ? toBase : out.normalize();
+                    // halfway between its own way in and the base's side (an earlier war's machine in the city goes out the way the army came)
+                    if (d < HOLD_R - 20) out = out.add(toBase).lengthSqr() < 1e-3 ? toBase : out.add(toBase).normalize();
+                    u.holdDir = new Vec3(-out.z, 0, out.x);
+                    u.holdAt = c.add(out.scale(HOLD_R + 8));
+                    u.holdSide = (u.idx & 1) == 0;
+                    u.holdFlipAt = now + 300;
+                    u.lastOrder = null;
+                }
+                if (e instanceof Soldier s) {
+                    if ((now + i) % 20 == 0) { order(u, s, u.holdAt); unstickWalker(u, s, u.holdAt, now); }
+                    return;
+                }
+                if (!(e instanceof Machine m)) return;
+                // machines never stand: up and down 10 either side of their spot on the line (Ethan: "never ever stationary")
+                Vec3 spot = u.holdAt.add(u.holdDir.scale(u.holdSide ? 10 : -10));
+                boolean there = driveTo(u, m, spot, 3.5, 0.5f, now);
+                if (there || now > u.holdFlipAt) { u.holdSide = !u.holdSide; u.holdFlipAt = now + 300; }
+            }
+        }
+    }
+
+    /** The fight is on again: the unit goes back to its own orders. */
+    private static void release(Unit u, long now) {
+        u.held = false;
+        u.lastOrder = null;
+        u.progTarget = null;
+        u.stuckSince = -1;
+        if (u.role == Role.HELI && u.heldOrder) stage(u, 1, now);
+        u.heldOrder = false;
+    }
 
     private static Unit add(Entity e, Role r) {
         Unit u = new Unit(e, r);
@@ -1547,11 +1804,13 @@ public final class WarManager {
         return Math.min(add, 16f);
     }
 
-    private static void circle(FighterJet j, Vec3 c, double alt, float safety) {
+    private static void circle(FighterJet j, Vec3 c, double alt, float safety) { circle(j, c, 150, alt, safety); }
+
+    private static void circle(FighterJet j, Vec3 c, double rad, double alt, float safety) {
         Vec3 r = flat(j.position().subtract(c));
         r = r.lengthSqr() < 1 ? new Vec3(1, 0, 0) : r.normalize();
         Vec3 tangent = new Vec3(-r.z, 0, r.x);
-        Vec3 want = c.add(r.scale(150)).add(tangent.scale(60));
+        Vec3 want = c.add(r.scale(rad)).add(tangent.scale(rad * 0.4));
         j.autopilot(yawTo(want.subtract(j.position())), Math.max(jetAlt(j, alt, 15f), safety > 0 ? 20f : -90f), 0.7f);
     }
 
@@ -2400,5 +2659,8 @@ public final class WarManager {
     public static long warTicks(long now) { return running ? now - t0 : -1; }
 
     /** Self-test: forget everything (a fresh start). */
-    public static void reset() { UNITS.clear(); BY_ID.clear(); running = false; runwayBy = null; roadDone = false; roadRow = 0; }
+    public static void reset() {
+        UNITS.clear(); BY_ID.clear(); running = false; runwayBy = null; roadDone = false; roadRow = 0;
+        withHim = true; frontOpened = false; himState = ""; gateWho = null; gateStart = -1; warLevel = null; marchAt = -1; frontAt = -1;
+    }
 }
