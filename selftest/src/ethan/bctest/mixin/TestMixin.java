@@ -56,6 +56,9 @@ public abstract class TestMixin implements ethan.bctest.Acc {
     private static final boolean ONLY_PERF = "perf".equals(System.getenv("BCTEST_ONLY"));
     /** War phase 11E: the fix round's checks T-E1..T-E10 alone (ethan.bctest.FixTests; full runs run them at the end too). */
     private static final boolean ONLY_FIX = "fix11e".equals(System.getenv("BCTEST_ONLY"));
+    /** Phase 14: BCTEST_ONLY=withme runs just the war played like Ethan (WithHimTests) on "War world". */
+    private static final boolean ONLY_WITHME = "withme".equals(System.getenv("BCTEST_ONLY"));
+    private static boolean withDone;
     private static boolean fixDone;
     private static boolean visDone;
     private static final boolean FULL_RUN = System.getenv("BCTEST_ONLY") == null || System.getenv("BCTEST_ONLY").isEmpty();
@@ -74,6 +77,8 @@ public abstract class TestMixin implements ethan.bctest.Acc {
     @Inject(method = "tick", at = @At("TAIL"))
     private void bctest$tick(CallbackInfo ci) {
         Minecraft mc = (Minecraft) (Object) this;
+        // phase 14: the test's wars do not wait for the test player (only WithHimTests plays the war as Ethan does)
+        ethan.warmachines.WarManager.aiOnly = !ethan.bctest.WithHimTests.active;
         try {
             if (n == -2 || mc.player == null || mc.getSingleplayerServer() == null || mc.gui.screen() != null) {
                 if (mc.player != null && mc.player.isDeadOrDying() && waiting++ > 20) { mc.player.respawn(); waiting = 0; }
@@ -88,7 +93,7 @@ public abstract class TestMixin implements ethan.bctest.Acc {
                 n--;
                 return;
             }
-            if ((ONLY_BIG || ONLY_SOLDIERS || ONLY_CITY || ONLY_HELI || ONLY_MORE || ONLY_JV || ONLY_OPEN || ONLY_JET || ONLY_WALK || ONLY_WARFEEL || ONLY_WARBUILD || ONLY_WARBUILD2 || ONLY_WAR || ONLY_FAIR || ONLY_VIS || ONLY_PERF || ONLY_FIX) && n >= 40) { if (n == 40) { mc.options.keyShift.setDown(false); log("BCTEST_ONLY=" + System.getenv("BCTEST_ONLY") + ": only those checks run (a quick debug run, not the full suite)"); gTest = 8; vStage = 0; vT = 0; } vehicleTests(mc); return; }
+            if ((ONLY_BIG || ONLY_SOLDIERS || ONLY_CITY || ONLY_HELI || ONLY_MORE || ONLY_JV || ONLY_OPEN || ONLY_JET || ONLY_WALK || ONLY_WARFEEL || ONLY_WARBUILD || ONLY_WARBUILD2 || ONLY_WAR || ONLY_FAIR || ONLY_VIS || ONLY_PERF || ONLY_FIX || ONLY_WITHME) && n >= 40) { if (n == 40) { mc.options.keyShift.setDown(false); log("BCTEST_ONLY=" + System.getenv("BCTEST_ONLY") + ": only those checks run (a quick debug run, not the full suite)"); gTest = 8; vStage = 0; vT = 0; } vehicleTests(mc); return; }
             // phase 11C: the tank and car checks (10-14) post server work at n 190/240/262/270 and judge it a few client ticks
             // later; in the 11C full run the server ran 14+ client ticks behind just after the world loaded (check 12's server
             // line came after check 14's), so 12 and 14 failed on a race. Hold the count here until the server has run
@@ -98,9 +103,9 @@ public abstract class TestMixin implements ethan.bctest.Acc {
                 var server = mc.getSingleplayerServer();
                 server.execute(() -> {
                     sp = server.getPlayerList().getPlayers().get(0);
-                    boolean kit = count(sp, ethan.warmachines.ModItems.AK) >= 1 && count(sp, ethan.warmachines.ModItems.PISTOL) >= 1 && count(sp, ethan.warmachines.ModItems.MACHINE_GUN) >= 1 && count(sp, ethan.warmachines.ModItems.TANK) >= 1 && count(sp, ethan.warmachines.ModItems.CAR) >= 1;
-                    log((kit ? "PASS" : "FAIL") + " 0: starter kit given on joining the world (AK=" + count(sp, ethan.warmachines.ModItems.AK) + " tank=" + count(sp, ethan.warmachines.ModItems.TANK) + " car=" + count(sp, ethan.warmachines.ModItems.CAR) + ")");
-                    int jets = count(sp, ethan.warmachines.ModItems.FIGHTER_JET);
+                    boolean kit = kitCount(sp, ethan.warmachines.ModItems.AK) >= 1 && kitCount(sp, ethan.warmachines.ModItems.PISTOL) >= 1 && kitCount(sp, ethan.warmachines.ModItems.MACHINE_GUN) >= 1 && kitCount(sp, ethan.warmachines.ModItems.TANK) >= 1 && kitCount(sp, ethan.warmachines.ModItems.CAR) >= 1;
+                    log((kit ? "PASS" : "FAIL") + " 0: starter kit given on joining the world (AK=" + kitCount(sp, ethan.warmachines.ModItems.AK) + " tank=" + kitCount(sp, ethan.warmachines.ModItems.TANK) + " car=" + kitCount(sp, ethan.warmachines.ModItems.CAR) + ")");
+                    int jets = kitCount(sp, ethan.warmachines.ModItems.FIGHTER_JET);
                     log((jets == 1 ? "PASS" : "FAIL") + " T-J0: the starter kit has one fighter jet (" + jets + ")");
                     int rl = count(sp, ethan.warmachines.ModItems.ROCKET_LAUNCHER) + (sp.getEnderChestInventory().countItem(ethan.warmachines.ModItems.ROCKET_LAUNCHER));
                     log((rl == 0 ? "PASS" : "FAIL") + " T-G6a: after joining there is no rocket launcher in the bag or ender chest (" + rl + ")");
@@ -173,6 +178,8 @@ public abstract class TestMixin implements ethan.bctest.Acc {
     private static BlockPos glass, glass2;
     private static net.minecraft.world.entity.Entity veh;
     private static Vec3 vStart;
+    /** Phase 14: the kit goes in the bag, and what does not fit waits in his ender chest (giveKit); both count. */
+    private static int kitCount(ServerPlayer p, net.minecraft.world.item.Item it) { return count(p, it) + p.getEnderChestInventory().countItem(it); }
     private static int count(ServerPlayer p, net.minecraft.world.item.Item it) {
         int c = 0; var inv = p.getInventory();
         for (int i = 0; i < inv.getContainerSize(); i++) if (inv.getItem(i).is(it)) c += inv.getItem(i).getCount();
@@ -1156,7 +1163,7 @@ public abstract class TestMixin implements ethan.bctest.Acc {
             });
             // the jet quick run starts where the full run has already taken the saved player's Mask of Doom off (13 Oct: T-J6 and T-J10a failed with it on)
             if (vT == 2 && ONLY_JET) mc.getSingleplayerServer().execute(() -> { var np = gp(mc); if (ethan.warmachines.Doom.isDoom(np)) { ethan.warmachines.Doom.deactivate(np, false); log("dbg jet quick run: the Mask of Doom was on, taken off"); } });
-            if (vT == 3) { vStage = ONLY_FIX ? CLIMB.length + 16 : ONLY_PERF ? CLIMB.length + 17 : ONLY_WAR || ONLY_FAIR ? CLIMB.length + 15 : ONLY_WARBUILD || ONLY_WARBUILD2 ? CLIMB.length + 14 : ONLY_WARFEEL ? CLIMB.length + 13 : ONLY_WALK ? CLIMB.length + 12 : ONLY_VIS ? CLIMB.length + 11 : ONLY_JV ? CLIMB.length + 10 : ONLY_OPEN ? CLIMB.length + 11 : ONLY_JET ? CLIMB.length + 4 : ONLY_MORE ? CLIMB.length + 9 : ONLY_HELI ? CLIMB.length + 8 : ONLY_CITY ? CLIMB.length + 7 : ONLY_SOLDIERS ? CLIMB.length + 6 : ONLY_BIG ? CLIMB.length + 5 : 1; vT = 0; }
+            if (vT == 3) { vStage = ONLY_FIX || ONLY_WITHME ? CLIMB.length + 16 : ONLY_PERF ? CLIMB.length + 17 : ONLY_WAR || ONLY_FAIR ? CLIMB.length + 15 : ONLY_WARBUILD || ONLY_WARBUILD2 ? CLIMB.length + 14 : ONLY_WARFEEL ? CLIMB.length + 13 : ONLY_WALK ? CLIMB.length + 12 : ONLY_VIS ? CLIMB.length + 11 : ONLY_JV ? CLIMB.length + 10 : ONLY_OPEN ? CLIMB.length + 11 : ONLY_JET ? CLIMB.length + 4 : ONLY_MORE ? CLIMB.length + 9 : ONLY_HELI ? CLIMB.length + 8 : ONLY_CITY ? CLIMB.length + 7 : ONLY_SOLDIERS ? CLIMB.length + 6 : ONLY_BIG ? CLIMB.length + 5 : 1; vT = 0; }
             return;
         }
         if (va == null) return;
@@ -1187,6 +1194,7 @@ public abstract class TestMixin implements ethan.bctest.Acc {
             return;
         }
         if (vStage == CLIMB.length + 16 && (FULL_RUN || ONLY_FIX) && !fixDone) { if (ethan.bctest.FixTests.tick(mc)) fixDone = true; return; }   // phase 11E
+        if (vStage == CLIMB.length + 16 && (FULL_RUN || ONLY_WITHME) && !withDone) { if (ethan.bctest.WithHimTests.tick(mc)) withDone = true; return; }   // phase 14
         if (vStage == CLIMB.length + 16) { log("DONE"); n = -2; }
         if (vStage == CLIMB.length + 17) { if (ethan.bctest.PerfTests.tick(mc)) vStage = CLIMB.length + 16; return; }
     }

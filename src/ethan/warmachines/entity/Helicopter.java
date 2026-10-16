@@ -1317,6 +1317,19 @@ public class Helicopter extends Machine implements GunMount {
                     warFetches++;
                     captain("the war: he is not with the army, so the Captain goes to fetch him (" + (int) p.position().distanceTo(position()) + " blocks away)");
                 }
+            } else if (him && (patching || getHealth() < 0.45f * getMaxHealth())) {
+                // phase 14 (the self-test's withme run: the Captain was shot down 30 s into the fight and dropped him alone into
+                // the city): hit hard with him aboard, it pulls back behind the army's line, is patched up there and goes back in
+                Vec3 st = ethan.warmachines.WarManager.captainStaging();
+                if (!patching) {
+                    patching = true; patches++;
+                    captain("hit hard with him aboard: pulls back behind the army's line to patch up");
+                    for (Entity e : getPassengers()) if (e instanceof ServerPlayer sp) sp.sendSystemMessage(net.minecraft.network.chat.Component.literal("The Captain's helicopter is hit hard: it pulls back to patch up, then goes back in"), true);
+                }
+                if (st != null && !(mode == Mode.TRANSIT && target != null && target.distanceToSqr(st) < 4) && !(mode == Mode.HOVER && flat(st).subtract(flat(position())).length() < 12))
+                    transit(st, 40, Mode.HOVER);
+                if (st == null || flat(st).subtract(flat(position())).length() < 30) heal(getMaxHealth() * 0.04f);
+                if (getHealth() >= 0.9f * getMaxHealth()) { patching = false; captain("patched up: back to the fight"); setMode(Mode.HOVER); }
             } else if (him && !ethan.warmachines.WarManager.frontReady()) {
                 Vec3 st = ethan.warmachines.WarManager.captainStaging();
                 if (st != null && !(mode == Mode.TRANSIT && target != null && target.distanceToSqr(st) < 4) && !(mode == Mode.HOVER && flat(st).subtract(flat(position())).length() < 12)) {
@@ -1350,8 +1363,18 @@ public class Helicopter extends Machine implements GunMount {
         }
     }
 
-    /** Self-test: wars the Captain's helicopter was sent to; times in a war it went to fetch him. */
-    public static int warFlights, warFetches;
+    /** Self-test: wars the Captain's helicopter was sent to; times in a war it went to fetch him; times it pulled back to patch up. */
+    public static int warFlights, warFetches, patches;
+    /** Hit hard with him aboard in a war: pulling back behind the army's line to be patched up (phase 14). */
+    private boolean patching;
+
+    /** Phase 14: with him aboard in a war the Captain's helicopter is armoured (a third of the damage): it is his ride, not a target that drops him in the city. */
+    @Override
+    protected float damageTakenScale(DamageSource source) {
+        float sc = super.damageTakenScale(source);
+        if (isCaptain() && ethan.warmachines.WarManager.running()) for (Entity e : getPassengers()) if (e instanceof Player) return sc / 3f;
+        return sc;
+    }
 
     /** Every Captain's helicopter loaded in this world now (alive). */
     public static List<Helicopter> captainsLoaded(ServerLevel sl) {

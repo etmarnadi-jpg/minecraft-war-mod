@@ -87,6 +87,9 @@ public final class Golems {
                 // peace: the war's targets are dropped (a provoked golem keeps the player who hit it: Village.provoke)
                 LivingEntity t = WAR_TARGET.remove(g);
                 if (t != null && g.getTarget() == t) g.setTarget(null);
+                // phase 14: while the fight waits for him, a golem drops any of the army it picked by itself (a swing back
+                // at a soldier, vanilla's "hurt by" anger) as well
+                if (War.active() && g.getTarget() != null && Side.of(g.getTarget()) == Side.Team.MILITARY) { g.setTarget(null); g.getNavigation().stop(); }
                 continue;
             }
             if (g.distanceToSqr(centre.getX() + 0.5, g.getY(), centre.getZ() + 0.5) > WAR_RADIUS * WAR_RADIUS) continue;

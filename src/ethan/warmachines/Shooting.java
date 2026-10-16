@@ -440,7 +440,7 @@ public final class Shooting {
 
     public static void blast(ServerLevel level, Entity owner, Vec3 at, float power, boolean soft) {
         // Ethan, 15 Oct 2026: while the fight waits for him, no unit's blast breaks anything (only his own)
-        if (War.active() && !War.fighting() && owner != null && !(owner instanceof net.minecraft.world.entity.player.Player) && Side.of(owner) != Side.Team.NONE) { WarManager.heldBlasts++; return; }
+        if (War.active() && !War.fighting() && owner != null && !(owner instanceof net.minecraft.world.entity.player.Player) && Side.of(owner) != Side.Team.NONE) { if (WarManager.inFlight(level.getGameTime())) WarManager.heldInFlight++; else { WarManager.heldBlasts++; WarManager.heldBy(owner.getType().toShortString() + " blast"); } return; }
         // look and sound only: no damage, no blocks
         level.explode(owner, null, new ExplosionDamageCalculator() {
             @Override public boolean shouldDamageEntity(Explosion e, Entity en) { return false; }

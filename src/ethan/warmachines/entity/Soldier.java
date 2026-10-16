@@ -483,7 +483,10 @@ public class Soldier extends PathfinderMob implements Side.Sided {
         boolean tankGun = gunSeat && veh instanceof BigTank;
         double range = heli ? HELI_RANGE : tankGun ? BigTank.MG_RANGE : gunSeat ? Humvee.GUN_RANGE : seated ? SEAT_RANGE : kind() == Kind.SNIPER ? SNIPER_RANGE
                 : mode() == Mode.ADVANCE ? ADVANCE_RANGE : GUARD_RANGE;
-        boolean mayFight = War.fighting() || hitByCityRecently(now) || forced != null || tankGun;
+        // (phase 14: while the fight waits for him nobody fires back either: a golem's blocked swing no longer starts a duel)
+        boolean held = War.active() && !War.fighting();
+        boolean mayFight = (held ? tankGun : War.fighting() || hitByCityRecently(now) || tankGun) || forced != null;
+        if (held && target != null && target != forced && !(target instanceof net.minecraft.world.entity.monster.Enemy)) { target = null; targetVisible = false; }   // the big tank's gunners: monsters only
         // in a helicopter only a door gunner fights (the pilot flies, the cabin waits for the jump); a pilot never fires; nor does anyone under a canopy;
         // in any other machine only the man at a mounted gun and the big tank's crew at their windows
         if (kind() == Kind.PILOT || veh instanceof Parachute || heli && !(kind() == Kind.GUNNER && gunSeat)) mayFight = false;
@@ -585,7 +588,7 @@ public class Soldier extends PathfinderMob implements Side.Sided {
     /** The big tank's machine gunner: monsters (any time) and, in a war, the city's units, nearest first. */
     private void tankScan(ServerLevel level, double range) {
         candidates.clear();
-        boolean war = War.active();
+        boolean war = War.fighting();
         AABB box = getBoundingBox().inflate(range, range * 0.5, range);
         List<Entity> found = level.getEntities(this, box, e -> e.isAlive() && !e.isSpectator() && distanceToSqr(e) <= range * range
                 && (e instanceof net.minecraft.world.entity.monster.Enemy && e instanceof LivingEntity

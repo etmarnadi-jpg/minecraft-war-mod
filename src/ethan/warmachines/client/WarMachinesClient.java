@@ -197,9 +197,22 @@ public class WarMachinesClient implements ClientModInitializer {
             lines.add("Right-click fire   V reload   K radar"); cols.add(0xFFB8C8FF);
         }
         var font = mc.font;
+        int max = Math.max(160, g.guiWidth() / 2);
+        // a line too long for the panel wraps at a space (the yellow "do this now" line was cut off mid-word)
+        for (int i = 0; i < lines.size(); i++) {
+            String t = lines.get(i);
+            if (font.width(t) <= max) continue;
+            int cut = t.length();
+            while (cut > 4 && font.width(t.substring(0, cut)) > max) cut--;
+            int sp = t.lastIndexOf(' ', cut);
+            if (sp > 4) cut = sp;
+            lines.set(i, t.substring(0, cut));
+            lines.add(i + 1, "  " + t.substring(cut).trim());
+            cols.add(i + 1, cols.get(i));
+        }
         int w = 0;
         for (String t : lines) w = Math.max(w, font.width(t));
-        w = Math.min(w, g.guiWidth() / 2);
+        w = Math.min(w, max);
         int x = 6, y = 6, lh = font.lineHeight + 2;
         g.fill(x - 4, y - 4, x + w + 4, y + lines.size() * lh + 1, 0xB0101010);
         g.fill(x - 4, y - 4, x - 2, y + lines.size() * lh + 1, cols.get(0));   // the side stripe: red war, orange waiting, green peace
@@ -208,7 +221,7 @@ public class WarMachinesClient implements ClientModInitializer {
             String t = lines.get(i);
             while (font.width(t) > w && t.length() > 4) t = t.substring(0, t.length() - 1);
             g.text(font, t, x, y + i * lh, cols.get(i), true);
-            all.append(lines.get(i)).append('|');
+            all.append(lines.get(i)).append(lines.get(i).startsWith("  ") ? ' ' : '|');
         }
         panelText = all.toString();
         captainHudText = cap;

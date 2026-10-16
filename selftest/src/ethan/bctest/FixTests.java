@@ -37,7 +37,7 @@ import java.util.*;
  * fast-rope slides on down after loading and has his weight back on the ground; T-E7 a cleric's shield gives absorption;
  * T-E8 a settling crater spares bedrock; T-E9 a smoke cloud blocks sight only in its own world; T-E10 a shot's reach stops
  * at ground that is not loaded; T-E11 (Ethan, 15 Oct) a jet on a runway with only W held (no mouse input) lifts off by
- * itself and is 20+ blocks up within 20 seconds (picture phase11e-jet-takeoff.png); T-E12 (Ethan, 15 Oct) the hunger bar
+ * itself and is 20+ blocks up within 20 seconds (picture phase11e-jet-takeoff.png); T-E16 (Ethan, 15 Oct) friendly fire off; T-E12 (Ethan, 15 Oct) the hunger bar
  * is always full: food set to 3 is back to 20 (saturation full) within 2 seconds; T-E13 (Ethan, 15 Oct 21:10: never the
  * driver or pilot) getting into a troop Humvee, tank, helicopter, troop truck or big tank, with an AI driver or with the
  * driver's seat empty, leaves him a passenger with an AI soldier at the controls; the jet refuses him.
@@ -276,6 +276,59 @@ public final class FixTests {
         boolean endUnloaded = l.getChunkSource().getChunkNow((int) Math.floor(end.x) >> 4, (int) Math.floor(end.z) >> 4) == null;
         pass(near == 20 && far > 20 && far < 6000 && endUnloaded, "T-E10 a shot's reach stops at ground that is not loaded: 20 blocks out " + f1(near) + " (want 20), 6000 out "
                 + f1(far) + " (want less: the loaded ground ends; the next step's chunk is not loaded " + endUnloaded + ")");
+        friendly(mc, l, pl);
+    }
+
+    /** T-E16 (Ethan, 15 Oct 22:55: "turn off the friendly fire"): nothing hurts its own side; the enemy still gets hurt. */
+    private static void friendly(Minecraft mc, ServerLevel l, net.minecraft.server.level.ServerPlayer pl) {
+        Vec3 fp = spot(mc, -8, 8);
+        Soldier s1 = Soldier.spawn(l, fp, Soldier.Kind.RIFLEMAN, BlockPos.containing(fp)), s2 = Soldier.spawn(l, fp.add(2, 0, 0), Soldier.Kind.RIFLEMAN, BlockPos.containing(fp));
+        var R = ethan.warmachines.entity.VillageDefender.Rank.SWORDSMAN;
+        var d1 = ethan.warmachines.entity.VillageDefender.spawn(l, fp.add(0, 0, 4), R, BlockPos.containing(fp), 0f);
+        var d2 = ethan.warmachines.entity.VillageDefender.spawn(l, fp.add(2, 0, 4), R, BlockPos.containing(fp), 0f);
+        var d3 = ethan.warmachines.entity.VillageDefender.spawn(l, fp.add(4, 0, 4), R, BlockPos.containing(fp), 0f);
+        List<String> wrong = new ArrayList<>();
+        try {
+            for (var e : new net.minecraft.world.entity.Mob[]{s1, s2, d1, d2, d3}) e.setNoAi(true);
+            var ds = l.damageSources();
+            Object[][] friends = {
+                    {"his gun on a soldier", s1, ds.playerAttack(pl)},
+                    {"his rocket's blast on a soldier", s1, ds.explosion(pl, pl)},
+                    {"a soldier's shot on a soldier", s2, ds.mobAttack(s1)},
+                    {"a tank shell's blast on a soldier", s2, ds.explosion(s1, s1)},
+                    {"a city archer's arrow on a city fighter", d2, ds.mobAttack(d1)},
+                    {"a city boulder's blast on a city fighter", d2, ds.explosion(d1, d1)}};
+            for (Object[] f : friends) {
+                var v = (net.minecraft.world.entity.LivingEntity) f[1];
+                float h0 = v.getHealth();
+                v.hurtServer(l, (net.minecraft.world.damagesource.DamageSource) f[2], 6f);
+                if (v.getHealth() < h0) wrong.add(f[0] + " took " + f1(h0 - v.getHealth()));
+            }
+            // the city's own villagers and golems (vanilla mobs, kept off by the war's guard itself)
+            var vil = net.minecraft.world.entity.EntityTypes.VILLAGER.create(l, net.minecraft.world.entity.EntitySpawnReason.COMMAND);
+            var gol = net.minecraft.world.entity.EntityTypes.IRON_GOLEM.create(l, net.minecraft.world.entity.EntitySpawnReason.COMMAND);
+            int fb0 = ethan.warmachines.WarMachines.friendlyBlocked;
+            if (vil != null && gol != null) {
+                vil.setPos(fp.add(0, 0, -4)); gol.setPos(fp.add(3, 0, -4)); vil.setNoAi(true); gol.setNoAi(true);
+                l.addFreshEntity(vil); l.addFreshEntity(gol);
+                float hv = vil.getHealth();
+                vil.hurtServer(l, ds.mobAttack(gol), 6f);
+                if (vil.getHealth() < hv) wrong.add("an iron golem's hit on a villager took " + f1(hv - vil.getHealth()));
+                vil.discard(); gol.discard();
+            } else wrong.add("no villager or golem made");
+            boolean guard = ethan.warmachines.WarMachines.friendlyBlocked > fb0;
+            // a real blast of his among his own soldiers
+            float hb = s2.getHealth();
+            ethan.warmachines.Shooting.blast(l, pl, s2.position().add(0, 0.5, 0), 2.5f);
+            if (s2.getHealth() < hb) wrong.add("his real blast on a soldier took " + f1(hb - s2.getHealth()));
+            // the enemy is still hurt
+            float e1 = d1.getHealth(), e3 = d3.getHealth();
+            d1.hurtServer(l, ds.playerAttack(pl), 6f);
+            d3.hurtServer(l, ds.mobAttack(s1), 6f);
+            boolean enemy = d1.getHealth() < e1 && d3.getHealth() < e3;
+            pass(wrong.isEmpty() && enemy && guard, "T-E16 (Ethan) friendly fire is off: " + (wrong.isEmpty() ? "no hit on its own side did damage (8 kinds)" : String.join("; ", wrong))
+                    + "; the enemy is still hurt " + enemy + " (his gun on a city fighter " + f1(e1 - d1.getHealth()) + ", a soldier's shot " + f1(e3 - d3.getHealth()) + "); the war's guard kept off the golem's hit " + guard + " (" + ethan.warmachines.WarMachines.friendlyBlocked + " in all)");
+        } finally { s1.discard(); s2.discard(); d1.discard(); d2.discard(); d3.discard(); }
     }
 
     // ------------------------------------------------------------------ T-E6
@@ -344,6 +397,9 @@ public final class FixTests {
         var c = mc.player != null && mc.player.getVehicle() instanceof ethan.warmachines.entity.FighterJet j ? j : null;
         if (t == 1) {
             busy = true;
+            // phase 14: in the game the jet takes no player pilot (T-E13); the one-button take-off is a self-test check only
+            // (complaint 8), so the test hook lets him in here
+            ethan.warmachines.entity.Machine.TEST_PLAYER_MAY_DRIVE = true;
             run(mc, () -> {
                 try {
                     ServerLevel l = level(mc);
@@ -498,10 +554,13 @@ public final class FixTests {
                     np.teleportTo(stand.x, stand.y, stand.z);
                     np.setYRot(90f); np.setXRot(20f);
                     v.interact(np, net.minecraft.world.InteractionHand.MAIN_HAND, new Vec3(v.getBbWidth() / 2, 1.0, 0.0));
+                    // the big tank: a right-click from outside takes him in through the side hatch onto its deck (he walks
+                    // about inside it, ethan.warmachines.Inside), which is how it carries him; its seats are right-clicked from there
+                    boolean in = np.getVehicle() == v || idx == 4 && ethan.warmachines.Inside.serverTank(np) == v;
                     dTook = idx == 5 ? np.getVehicle() == null
-                            : np.getVehicle() == v && v.getControllingPassenger() != np && v.driverOccupant() instanceof Soldier && v.driverOccupant() != np;
+                            : in && v.getControllingPassenger() != np && v.driverOccupant() instanceof Soldier && v.driverOccupant() != np;
                     dWhat = idx == 5 ? "he is " + (np.getVehicle() == null ? "not aboard (refused)" : "aboard") + (ai != null ? ", its pilot " + (ai.getVehicle() == v ? "in it" : "out") : "")
-                            : "aboard " + (np.getVehicle() == v) + ", at the controls " + (v.getControllingPassenger() == np) + ", seat " + v.seatNumberOf(np)
+                            : "aboard " + (np.getVehicle() == v) + (idx == 4 ? ", inside on its deck " + (ethan.warmachines.Inside.serverTank(np) == v) : "") + ", at the controls " + (v.getControllingPassenger() == np) + ", seat " + v.seatNumberOf(np)
                               + ", the driver's seat holds " + (v.driverOccupant() == null ? "nobody" : v.driverOccupant() instanceof Soldier ? "an AI soldier" + (v.driverOccupant() == ai ? " (the one put there)" : " (new)") : v.driverOccupant().getType().toShortString());
                 } catch (Throwable e) { fail("T-E13 " + D_NAME[idx], e); dTook = false; dVeh = null; }
                 busy = false;
@@ -519,7 +578,8 @@ public final class FixTests {
             run(mc, () -> {
                 var np = JetViewTests.gp(mc);
                 var m = (ethan.warmachines.entity.Machine) v;
-                boolean still = idx == 5 ? np.getVehicle() == null : np.getVehicle() == v && m.getControllingPassenger() != np && m.driverOccupant() instanceof Soldier;
+                boolean in = np.getVehicle() == v || idx == 4 && ethan.warmachines.Inside.serverTank(np) == v;
+                boolean still = idx == 5 ? np.getVehicle() == null : in && m.getControllingPassenger() != np && m.driverOccupant() instanceof Soldier;
                 boolean ok = dTook && still;
                 dRuns++;
                 if (ok) dPass++;

@@ -746,6 +746,7 @@ public class BigTank extends Tank implements GunMount {
         Vec3 w = meshToWorld(at[0], at[1], at[2]);
         sp.teleportTo(w.x, w.y, w.z);
         Inside.enter(sp, this, at[0], at[1], at[2]);
+        ensureAiDriver();   // phase 14: walking in, he finds an AI soldier at the controls (he never drives), so it can drive him
         sp.sendOverlayMessage(net.minecraft.network.chat.Component.literal("Inside the big tank: right-click a seat to sit, B: the driver drives where you look"));
         return InteractionResult.SUCCESS;
     }

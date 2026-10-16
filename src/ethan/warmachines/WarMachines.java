@@ -14,6 +14,8 @@ import net.minecraft.world.item.CreativeModeTab;
 
 public class WarMachines implements ModInitializer {
     /** Self-test: hits the big tank's armour kept off someone inside. */
+    /** Hits on one's own side kept off (friendly fire is off). */
+    public static volatile int friendlyBlocked;
     public static int shieldedInBigTank;
     private static boolean has(net.minecraft.server.level.ServerPlayer p, net.minecraft.world.item.Item it) {
         var inv = p.getInventory();
@@ -333,6 +335,11 @@ public class WarMachines implements ModInitializer {
         });
         // no fall damage for players or the vehicles
         net.fabricmc.fabric.api.entity.event.v1.ServerLivingEntityEvents.ALLOW_DAMAGE.register((entity, source, amount) -> {
+            // Ethan, 15 Oct 2026 22:55: friendly fire off, completely. Nothing hurts its own side: his guns, rockets and
+            // the Captain's guns never hurt the army's soldiers, machines or him; the army's shells, bombs and blasts never
+            // hurt the army; the city's arrows, boulders and cannon never hurt the city. (Only /kill and the void still do.)
+            net.minecraft.world.entity.Entity atk = source.getEntity();
+            if (atk != null && ethan.warmachines.Side.friendly(atk, entity) && !source.is(net.minecraft.tags.DamageTypeTags.BYPASSES_INVULNERABILITY)) { friendlyBlocked++; return false; }
             // Ethan, 15 Oct 2026: nothing of the war happens without him: while he is not at the front, no unit of one side
             // hurts the other (a shell or flak already in the air when the fight stopped included); he himself may
             if (War.active() && !War.fighting() && WarManager.heldHit(entity, source)) return false;

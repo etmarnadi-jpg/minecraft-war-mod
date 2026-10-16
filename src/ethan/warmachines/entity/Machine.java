@@ -535,7 +535,7 @@ public abstract class Machine extends Mob implements ethan.warmachines.Side.Side
             if (dmg > 0f) {
                 AABB box = getBoundingBox().inflate(0.35, 0.1, 0.35);
                 List<LivingEntity> hit = sl.getEntitiesOfClass(LivingEntity.class, box,
-                        e -> e != this && !hasPassenger(e) && !(e instanceof Machine) && e.isAlive() && crushes(e));
+                        e -> e != this && !hasPassenger(e) && !(e instanceof Machine) && e.isAlive() && crushes(e) && !ethan.warmachines.Side.friendly(this, e));   // friendly fire off: never runs over its own side
                 for (LivingEntity e : hit) {
                     e.hurtServer(sl, sl.damageSources().generic(), dmg);
                     e.push(v.x * 0.8, 0.4, v.z * 0.8);

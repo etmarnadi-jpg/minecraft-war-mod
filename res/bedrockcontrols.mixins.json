@@ -5,7 +5,9 @@
   "mixins": [
     "PlayerRidingMixin",
     "PlayerInsideMixin",
-    "RotationGuardMixin"
+    "RotationGuardMixin",
+    "PathThrottleMixin",
+    "MeleeThrottleMixin"
   ],
   "client": [
     "MinecraftMixin",

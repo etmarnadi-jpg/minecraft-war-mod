@@ -20,8 +20,9 @@ import java.util.*;
  * done, and a machine that had not left yet at the first of the two); none is still inside the base's walls after 60 s;
  * none sits in water or inside blocks at two samples in a row; the roam drives are counted; the big tank still launched
  * its bay tanks and a transport still unloaded.</li>
- * <li>T-E15 (the scripted war only) the player gets into a war Humvee out on the road (its AI driver gives him the wheel),
- * sits 3 s, gets out: the AI driver is back at the wheel within 2 s and the Humvee drives on, 5+ blocks in 15 s.</li>
+ * <li>T-E15 (the scripted war only) the player gets into a war Humvee or truck out on the road: he rides as a passenger
+ * (Ethan, 15 Oct: he never drives), the AI driver keeps the wheel and it keeps going (3+ blocks while he sits 3 s); he
+ * gets out: still the AI driver, and it drives on, 5+ blocks in the 15 s after.</li>
  * </ul>
  * Judged on server game time (the client may run ahead or behind).
  */
@@ -100,6 +101,7 @@ public final class KeepMovingTests {
     private static Entity e15Ai;
     private static Vec3 e15Exit;
     private static boolean e15Done, e15Took, e15Seat;
+    private static double e15Rode;
     private static int wheels0;
 
     /** The scripted war only: from 90 s (server time since the launch). Returns true when done. */
@@ -122,8 +124,9 @@ public final class KeepMovingTests {
                 np.setPermanentlyInvulnerable(true);
                 np.teleportTo(pick.getX() + 3, pick.getY() + 1, pick.getZ());
                 pick.interact(np, net.minecraft.world.InteractionHand.MAIN_HAND, new Vec3(1.0, 1.0, 0.0));
-                e15Took = np.getVehicle() == pick && pick.getControllingPassenger() == np;
-                log("dbg T-E15 he got into a " + pick.getType().toShortString() + " at " + pick.blockPosition().toShortString() + ": at the wheel " + e15Took + ", the AI driver now " + (pick.driverOccupant() == e15Ai ? "still at the wheel" : e15Ai.getVehicle() == pick ? "in a rear seat" : "out"));
+                e15Took = np.getVehicle() == pick && pick.getControllingPassenger() != np && pick.driverOccupant() == e15Ai;
+                e15Exit = pick.position();
+                log("dbg T-E15 he got into a " + pick.getType().toShortString() + " at " + pick.blockPosition().toShortString() + ": aboard " + (np.getVehicle() == pick) + ", at the wheel " + (pick.getControllingPassenger() == np) + ", the AI driver " + (pick.driverOccupant() == e15Ai ? "still at the wheel" : e15Ai.getVehicle() == pick ? "in a rear seat" : "out"));
                 e15At = l.getGameTime();
                 e15 = 2;
             });
@@ -134,6 +137,7 @@ public final class KeepMovingTests {
             e15 = 3;
             srv.execute(() -> {
                 ServerPlayer np = JetViewTests.gp(mc);
+                e15Rode = e15Veh.position().subtract(e15Exit).horizontalDistance();
                 np.stopRiding();
                 e15Exit = e15Veh.position();
                 e15At = srv.overworld().getGameTime();
@@ -156,8 +160,9 @@ public final class KeepMovingTests {
                 boolean alive = e15Veh.isAlive();
                 double moved = e15Veh.position().subtract(e15Exit).horizontalDistance();
                 boolean back = e15Veh.driverOccupant() == e15Ai;
-                pass(e15Took && (back || !alive) && (moved >= 5 || !alive), "T-E15 he got into a war " + e15Veh.getType().toShortString() + " (took the wheel " + e15Took + "), sat 3 s and got out: the AI driver is back at the wheel "
-                        + back + ", it drove " + String.format(Locale.ROOT, "%.1f", moved) + " blocks in the 15 s after (want 5+)" + (alive ? "" : " (destroyed meanwhile)"));
+                pass(e15Took && (back || !alive) && (moved >= 5 || !alive) && (e15Rode >= 3 || !alive), "T-E15 he got into a war " + e15Veh.getType().toShortString() + " as a passenger with the AI driver at the wheel " + e15Took
+                        + ", it went " + String.format(Locale.ROOT, "%.1f", e15Rode) + " blocks with him aboard in 3 s (want 3+), he got out: the AI driver at the wheel " + back + ", it drove "
+                        + String.format(Locale.ROOT, "%.1f", moved) + " blocks in the 15 s after (want 5+)" + (alive ? "" : " (destroyed meanwhile)"));
                 e15Done = true;
             });
         }

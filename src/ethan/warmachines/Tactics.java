@@ -599,6 +599,10 @@ public final class Tactics {
         return best;
     }
 
+    /** Phase 14: a spot a man could not reach in 60 s is dropped (no path up from where the men are), so the next man tries
+     *  another; the last one is kept. */
+    public static void dropHigh(Vec3 spot) { if (spot != null && HIGH_SPOTS.size() > 1) HIGH_SPOTS.remove(spot); }
+
     /** Self-test: the high ground found this war. */
     public static List<Vec3> highSpots() { return HIGH_SPOTS; }
 
