@@ -1471,13 +1471,13 @@ public final class WarManager {
     /** The base's floor, cell by cell (base frame): true where a machine's wheels can be (nothing solid 0 or 1 above the floor). */
     private static boolean[] baseFree;
     private static int[] baseSum;
-    /** The search's work arrays, made once (war run 11: one detour 5 ms, the arrays new each time). */
-    private static final int[] D_TARGET = new int[DW * DD], D_PARENT = new int[DW * DD], D_QUEUE = new int[DW * DD];
     /** The map being read now (a few rows a tick, so no tick pays for the whole floor; war run 10: 5 to 7 ms at once). */
     private static boolean[] baseFreeNext;
     private static int baseFreeRow;
     private static long baseFreeAt = -1;
     private static final int DH = BaseBuilder.HX - 3, DV = BaseBuilder.HZ - 3, DW = 2 * DH + 1, DD = 2 * DV + 1;
+    /** The search's work arrays, made once (war run 11: one detour 5 ms, the arrays new each time). */
+    private static final int[] D_TARGET = new int[DW * DD], D_PARENT = new int[DW * DD], D_QUEUE = new int[DW * DD];
 
     /**
      * Phase 14: a way through the base for a machine on its way out (a search over the base's floor, cell by cell, keeping

@@ -62,28 +62,24 @@ public final class VisTests {
     static final float[] FLR = {0f, -80f, 80f};
     static final String[] FLR_N = {"ahead", "left", "right"};
     static final Case[] CASES = {
-            new Case("heli_pilot", "heli", 0, FLR, FLR_N),
+            // phase 14 (Ethan, 15 Oct 2026: he is never the driver or pilot; seat 0 is always an AI soldier and the jet has no
+            // seat for him): the driver's and pilot's seats are not his views any more, only the seats he can sit in
             new Case("heli_doorgun_left", "heli", 1, new float[]{-90f, -50f, -130f}, new String[]{"out", "outfront", "outback"}),
             new Case("heli_doorgun_right", "heli", 4, new float[]{90f, 50f, 130f}, new String[]{"out", "outfront", "outback"}),
             new Case("heli_cabin", "heli", 5, FLR, FLR_N),
-            new Case("car_driver", "car", 0, FLR, FLR_N),
+            // phase 14: his own seat, the Captain's ramp gun, looking out of the back (withme run 17: the tail cone over his sights)
+            new Case("captain_ramp_gun", "captain", 1, new float[]{180f, 130f, -130f}, new String[]{"out", "outright", "outleft"}),
             new Case("car_passenger", "car", 1, FLR, FLR_N),
-            new Case("humvee_gun_driver", "humvee_gun", 0, FLR, FLR_N),
             new Case("humvee_gun_passenger", "humvee_gun", 1, FLR, FLR_N),
             new Case("humvee_gun_rear", "humvee_gun", 2, FLR, FLR_N),
             new Case("humvee_gun_gunner", "humvee_gun", 3, FLR, FLR_N),
-            new Case("humvee_troop_driver", "humvee_troop", 0, FLR, FLR_N),
             new Case("humvee_troop_passenger", "humvee_troop", 1, FLR, FLR_N),
             new Case("humvee_troop_bench", "humvee_troop", 2, FLR, FLR_N),
-            new Case("truck_driver", "truck", 0, FLR, FLR_N),
             new Case("truck_passenger", "truck", 1, FLR, FLR_N),
             new Case("truck_bench", "truck", 2, FLR, FLR_N),
-            new Case("tank_driver", "tank", 0, FLR, FLR_N),
             new Case("tank_commander", "tank", 1, FLR, FLR_N),
-            new Case("bigtank_driver", "bigtank", 0, FLR, FLR_N),
             new Case("bigtank_mg", "bigtank", 5, new float[]{-90f, -50f, -130f}, new String[]{"out", "outfront", "outback"}),
             new Case("bigtank_cabin", "bigtank", -1, FLR, FLR_N),
-            new Case("jet_pilot", "jet", 0, FLR, FLR_N),
     };
     /** Only these cases (BCTEST_VIS=name,name), for debug runs. */
     static final String PICK = System.getenv("BCTEST_VIS");
@@ -93,6 +89,7 @@ public final class VisTests {
     static Entity sv;   // the server's vehicle
     static double worstAhead, worstSide;
     static int bad, measured;
+    static String camSeen = "";
     static final StringBuilder sum = new StringBuilder(), fails = new StringBuilder();
     static net.minecraft.client.CloudStatus clouds0;
     static float fovSeen;
@@ -110,7 +107,7 @@ public final class VisTests {
 
     static EntityType<? extends Entity> typeOf(String k) {
         return switch (k) {
-            case "heli" -> ModEntities.HELICOPTER;
+            case "heli", "captain" -> ModEntities.HELICOPTER;
             case "car" -> ModEntities.CAR;
             case "humvee_gun" -> ModEntities.HUMVEE_GUN;
             case "humvee_troop" -> ModEntities.HUMVEE_TROOP;
@@ -140,6 +137,7 @@ public final class VisTests {
         Entity v = typeOf(c.type).create(l, EntitySpawnReason.COMMAND);
         v.snapTo(at(0, 0, 0).x, at(0, 0, 0).y, at(0, 0, 0).z, 180f, 0f);
         if (v instanceof FighterJet j) j.displayPose(0f, 0f, true);
+        if ("captain".equals(c.type) && v instanceof ethan.warmachines.entity.Helicopter h) h.makeCaptain(null);
         l.addFreshEntity(v);
         sv = v;
         np.setGameMode(net.minecraft.world.level.GameType.SURVIVAL);
@@ -245,6 +243,17 @@ public final class VisTests {
         float look = c.looks[li];
         String label = c.labels[li];
         hold(mc, c, look);
+        if ("captain".equals(c.type) && sv != null) {
+            // vis runs 4 and 5: the Captain's helicopter takes an AI pilot and lifted off (30 blocks up, turning) while the
+            // pictures were taken; it is held on the ground where it was put, nose north
+            Entity h = sv;
+            server.execute(() -> {
+                Vec3 a = at(0, 0, 0);
+                h.snapTo(a.x, a.y, a.z, 180f, 0f);
+                h.setDeltaMovement(Vec3.ZERO);
+                h.needsSync = true;
+            });
+        }
         if (cv(mc, c) == null) {
             log("FAIL T-VIS " + c.name + " " + label + ": the player left the seat");
             fails.append(c.name).append(" left the seat; ");
@@ -261,6 +270,13 @@ public final class VisTests {
             JetViewTests.capture(mc, 0);
             fovSeen = mc.gameRenderer.mainCamera().getFov();
             eyeSeen = RiderView.lastEye; liftSeen = RiderView.lastLift; hand0 = RiderView.handHidden + JetView.handHidden;
+            Entity cvv = cv(mc, c);
+            if (cvv != null) {
+                var cam = mc.gameRenderer.mainCamera().position();
+                camSeen = String.format(Locale.ROOT, "client seat %d, camera from the vehicle %.2f %.2f %.2f, vehicle yaw %.1f y %.2f, his yaw %.1f pitch %.1f",
+                        cvv instanceof Machine mm ? mm.seatNumberOf(mc.player) : -9, cam.x - cvv.getX(), cam.y - cvv.getY(), cam.z - cvv.getZ(),
+                        cvv.getYRot(), cvv.getY() - o.getY(), mc.player.getYRot(), mc.player.getXRot());
+            }
         }
         if (t == w + 12) handSeen = RiderView.handHidden + JetView.handHidden > hand0;
         if (t == w + 6) flags(true, false);
@@ -302,7 +318,7 @@ public final class VisTests {
                 if (!ok) { bad++; fails.append(c.name).append(" ").append(label).append(" ").append(pc(sNew)).append("; "); }
                 log("vis " + c.name + " " + label + ": view band new " + pc(sNew) + " old " + pc(sOld) + "; middle box new " + pc(bNew) + " (where: " + where + ") old " + pc(bOld)
                         + "; field of view " + String.format(Locale.ROOT, "%.0f", fovSeen) + ", eye " + String.format(Locale.ROOT, "%.2f", eyeSeen) + " lifted " + String.format(Locale.ROOT, "%.2f", liftSeen)
-                        + ", hand " + (handSeen ? "hidden" : "drawn") + (ok ? "" : " OVER " + pc(lim)));
+                        + ", hand " + (handSeen ? "hidden" : "drawn") + (ok ? "" : " OVER " + pc(lim)) + "; " + camSeen);
                 sum.append(String.format(Locale.ROOT, " %s %s %s (old %s; box %s, old %s);", c.name, label, pc(sNew), pc(sOld), pc(bNew), pc(bOld)));
             }
             li++; t = 0;

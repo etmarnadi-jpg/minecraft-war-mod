@@ -145,7 +145,8 @@ public class HeliRenderer extends EntityRenderer<Helicopter, HeliRenderer.State>
         pose.translate(0f, -pv, 0f);
 
         final JetMesh.Part hull0 = s.captain ? HeliMesh.BODY_CAPTAIN : HeliMesh.BODY, inside0 = s.captain ? HeliMesh.INSIDE_CAPTAIN : HeliMesh.INSIDE;
-        final JetMesh.Part hull = s.cut ? RiderView.heli(hull0) : hull0, inside = s.cut ? RiderView.heli(inside0) : inside0;
+        final JetMesh.Part hull = !s.cut ? hull0 : s.captain ? RiderView.heliCaptain(hull0) : RiderView.heli(hull0),
+                inside = !s.cut ? inside0 : s.captain ? RiderView.heliCaptain(inside0) : RiderView.heli(inside0);
         out.submitCustomGeometry(pose, body, (p, vc) -> JetRenderer.draw(hull, p, vc, light, overlay));
         out.submitCustomGeometry(pose, body, (p, vc) -> JetRenderer.draw(inside, p, vc, light, overlay));
         if (!s.cut) out.submitCustomGeometry(pose, glass, (p, vc) -> SoldierGunLayer.drawTinted(HeliMesh.GLASS_PART, p, vc, light, overlay, 0x8CFFFFFF));
@@ -172,24 +173,27 @@ public class HeliRenderer extends EntityRenderer<Helicopter, HeliRenderer.State>
             pose.popPose();
         }
         pose.popPose();
-        // the tail rotor (turns about x, on the left of the fin)
-        pose.pushPose();
-        pose.translate(HeliMesh.TAIL_HUB[0], HeliMesh.TAIL_HUB[1], HeliMesh.TAIL_HUB[2]);
-        if (!(s.far && spinning)) {
+        // the tail rotor (turns about x, on the left of the fin); not in the Captain's helicopter's own riders' view (the
+        // whole tail is cut there, RiderView.HELI_CAPTAIN)
+        if (!(s.captain && s.cut)) {
             pose.pushPose();
-            pose.rotate(Axis.XP, s.tailAngle);
-            out.submitCustomGeometry(pose, body, (p, vc) -> JetRenderer.draw(HeliMesh.TAIL_ROTOR, p, vc, light, overlay));
+            pose.translate(HeliMesh.TAIL_HUB[0], HeliMesh.TAIL_HUB[1], HeliMesh.TAIL_HUB[2]);
+            if (!(s.far && spinning)) {
+                pose.pushPose();
+                pose.rotate(Axis.XP, s.tailAngle);
+                out.submitCustomGeometry(pose, body, (p, vc) -> JetRenderer.draw(HeliMesh.TAIL_ROTOR, p, vc, light, overlay));
+                pose.popPose();
+            }
+            if (discA > 0) {
+                pose.pushPose();
+                pose.rotate(Axis.ZP, (float) (Math.PI / 2));
+                pose.scale(HeliMesh.TAIL_R + 0.03f, 1f, HeliMesh.TAIL_R + 0.03f);
+                final int a = discA;
+                out.submitCustomGeometry(pose, disc, (p, vc) -> SoldierGunLayer.drawTinted(HeliMesh.DISC_PART, p, vc, light, overlay, a << 24 | 0x404440));
+                pose.popPose();
+            }
             pose.popPose();
         }
-        if (discA > 0) {
-            pose.pushPose();
-            pose.rotate(Axis.ZP, (float) (Math.PI / 2));
-            pose.scale(HeliMesh.TAIL_R + 0.03f, 1f, HeliMesh.TAIL_R + 0.03f);
-            final int a = discA;
-            out.submitCustomGeometry(pose, disc, (p, vc) -> SoldierGunLayer.drawTinted(HeliMesh.DISC_PART, p, vc, light, overlay, a << 24 | 0x404440));
-            pose.popPose();
-        }
-        pose.popPose();
 
         // the pintle guns nobody holds (empty seats and the player's: his aims where he looks)
         if (!s.far) {

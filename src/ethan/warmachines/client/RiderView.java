@@ -125,6 +125,14 @@ public final class RiderView {
      *  that starts above the floor and reaches up there), so nothing is left half cut. */
     private static final float HELI_TAIL = HeliMesh.gz(2.55f);
     private static final Drop HELI = (lo, hi, c) -> c[2] < HELI_TAIL && hi[1] > 2.9f && (lo[1] > 1.6f || c[1] > 2.38f);
+    /** Phase 14 (withme run 17's pictures: at the Captain's ramp gun his eyes are above the top of the ramp's opening, and
+     *  looking out he saw the inside of the tail cone, a dark ring round the boom, straight over his sights): for the
+     *  Captain's helicopter also the tail cone behind the ramp gun (above the ramp; the gun's post, the ramp, the boom
+     *  and the fin stay). Vis runs 4 and 5: with only the cone gone the boom and fin hung in the sky over his sights, cut
+     *  off at the front; so the whole tail behind the ramp goes from his own view (the cone, the boom, the fin, the
+     *  stabiliser, the tail rotor in {@link HeliRenderer}); the ramp and the gun's post stay. */
+    private static final float CONE_FROM = 3.55f;
+    private static final Drop HELI_CAPTAIN = (lo, hi, c) -> HELI.drop(lo, hi, c) || c[2] > CONE_FROM && hi[1] > 1.3f;
     /** The big tank's glass hall: the posts, ribs and bars, the roof beams, top edges and spine, the inner turret ring, the gun-port hoops. */
     private static final Drop BIG_TANK = (lo, hi, c) -> {
         float gx = 6.75f;
@@ -142,6 +150,7 @@ public final class RiderView {
     public static JetMesh.Part turret(JetMesh.Part p) { return cut(p, "turret", TURRET); }
     public static JetMesh.Part truck(JetMesh.Part p) { return cut(p, "truck", TRUCK); }
     public static JetMesh.Part heli(JetMesh.Part p) { return cut(p, "heli", HELI); }
+    public static JetMesh.Part heliCaptain(JetMesh.Part p) { return cut(p, "heli-captain", HELI_CAPTAIN); }
     public static JetMesh.Part bigTank(JetMesh.Part p) { return cut(p, "bigtank", BIG_TANK); }
 
     /** Builds the cut-away parts at start-up (not on the first frame a player sits in a vehicle). */
@@ -149,7 +158,7 @@ public final class RiderView {
         long t0 = System.nanoTime();
         humvee(MotorMesh.HUMVEE_BODY); humvee(MotorMesh.HUMVEE_HARDTOP); humvee(MotorMesh.HUMVEE_TROOP);
         turret(MotorMesh.HUMVEE_TURRET); truck(MotorMesh.TRUCK);
-        heli(HeliMesh.BODY); heli(HeliMesh.BODY_CAPTAIN); heli(HeliMesh.INSIDE); heli(HeliMesh.INSIDE_CAPTAIN);
+        heli(HeliMesh.BODY); heliCaptain(HeliMesh.BODY_CAPTAIN); heli(HeliMesh.INSIDE); heliCaptain(HeliMesh.INSIDE_CAPTAIN);
         bigTank(BigTankMesh.HULL);
         System.out.println("[warmachines] rider views ready in " + (System.nanoTime() - t0) / 1_000_000 + " ms, quads left out: " + dropped);
     }

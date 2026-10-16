@@ -93,6 +93,8 @@ public class Helicopter extends Machine implements GunMount {
     public static final double MUZZLE = 1.2;
     /** Door gun arcs (spec 07B): 120 degrees round each way from straight out, 80 down, 25 up. */
     public static final float ARC = 120f, ARC_DOWN = 80f, ARC_UP = 25f, RAMP_ARC = 70f, RAMP_UP = 10f;
+    /** Phase 14: how far down a player put at the ramp gun looks at first (below the tail boom). */
+    public static final float RAMP_LOOK_DOWN = 30f;
     /** Phase 7 numbers kept for the record (PROGRESS.md, T-O3). */
     public static final double OLD_FWD = 1.0, OLD_CLIMB = 0.35;
     public static final float OLD_YAW_RATE = 2.5f;
@@ -379,11 +381,13 @@ public class Helicopter extends Machine implements GunMount {
     /**
      * Phase 14 (complaint 7, best view; withme run 14's pictures: put at the Captain's ramp gun he still looked the way he
      * had been looking, forward into the cabin at the backs of four soldiers, while his gun pointed out of the ramp): a
-     * player who takes a gun seat is turned to look out along his gun, a little below level.
+     * player who takes a gun seat is turned to look out along his gun, a little below level; at the ramp gun 30 degrees
+     * down (withme run 17's pictures: 10 down at the ramp put his crosshair on the helicopter's own tail boom and
+     * stabiliser, straight behind him; 30 down it is on the ground behind, under the tail).
      */
     private void faceOut(Entity e, int s) {
         if (!(e instanceof net.minecraft.server.level.ServerPlayer sp) || !isGunSeat(s)) return;
-        float yaw = gunOutYaw(s), pitch = 10f;
+        float yaw = gunOutYaw(s), pitch = isRampSeat(s) ? RAMP_LOOK_DOWN : 10f;
         sp.setYRot(yaw); sp.setYHeadRot(yaw); sp.setXRot(pitch);
         sp.connection.send(new net.minecraft.network.protocol.game.ClientboundPlayerRotationPacket(yaw, false, pitch, false));
         facedOut++;
