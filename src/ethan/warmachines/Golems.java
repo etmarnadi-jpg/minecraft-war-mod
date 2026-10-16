@@ -83,6 +83,10 @@ public final class Golems {
             long now = level.getGameTime();
             // phase 14 (T-WH7): while the fight waits for him a golem stands down at once (every tick, its anger gone too),
             // so it never swings at a soldier or a tank in the wait; he himself it may still fight
+            // (run 13's log: a golem hit by a soldier a tick before the pause kept that hit in mind, and the game's own "hit
+            // back" rule picked the soldier again on its next tick and swung once: it forgets the hit as well)
+            if (War.active() && !War.fighting() && g.getLastHurtByMob() != null && Side.of(g.getLastHurtByMob()) == Side.Team.MILITARY
+                    && !(g.getLastHurtByMob() instanceof net.minecraft.world.entity.player.Player)) g.setLastHurtByMob(null);
             if (War.active() && !War.fighting() && g.getTarget() != null && Side.of(g.getTarget()) == Side.Team.MILITARY
                     && !(g.getTarget() instanceof net.minecraft.world.entity.player.Player)) {
                 if (standDownLogs < 12) {
@@ -95,8 +99,8 @@ public final class Golems {
                 g.setTarget(null); g.stopBeingAngry(); g.getNavigation().stop(); WAR_TARGET.remove(g);
             }
             if ((now + g.getId()) % 10 != 0) continue;
-            // phase 11D: out on a sortie, or in the breach; phase 14 (T-WH7): never while the fight waits for him (the order
-            // picked a soldier every 10 ticks, and the golem swung before the stand-down above dropped it)
+            // phase 11D: out on a sortie, or in the breach; phase 14: never while the fight waits for him (the self-test's
+            // tactic checks run orders outside a war; in a war that waits, an order must not pick a soldier)
             if ((war || Tactics.testOn && !War.active()) && Tactics.golemOrder(level, g, now)) continue;
             if (!war) {
                 // peace: the war's targets are dropped (a provoked golem keeps the player who hit it: Village.provoke)
@@ -129,6 +133,37 @@ public final class Golems {
             }
         }
         PerfStats.SERVER.add("golems", t0);
+    }
+
+    /** Self-test and log: golem swings at the army stopped by the wait guard, and how many were logged. */
+    public static int heldSwings, heldSwingLogs;
+
+    /**
+     * Phase 14 (T-WH7, withme run 16: 7 golem swings at soldiers while the fight waited, though {@link #tick} stood every
+     * golem down each tick): the wait guard calls this the moment a golem's swing at the army is stopped. It logs what
+     * the golem had in mind (the first 10) and stands it down right there, its target, anger, "hurt by" and path gone,
+     * so it cannot swing again in the same tick or the next.
+     */
+    public static void heldSwing(IronGolem g, Entity victim) {
+        heldSwings++;
+        if (heldSwingLogs < 10) {
+            heldSwingLogs++;
+            boolean loaded;
+            synchronized (LOADED) { loaded = LOADED.containsKey(g); }
+            StringBuilder goals = new StringBuilder();
+            try {
+                var f = net.minecraft.world.entity.Mob.class.getDeclaredField("targetSelector");
+                f.setAccessible(true);
+                ((net.minecraft.world.entity.ai.goal.GoalSelector) f.get(g)).getAvailableGoals().forEach(w -> { if (w.isRunning()) goals.append(w.getGoal().getClass().getSimpleName()).append(' '); });
+            } catch (ReflectiveOperationException | RuntimeException ex) { goals.append("?"); }
+            System.out.println("[war] golem swing held: " + g.blockPosition().toShortString() + " at " + victim.getType().toShortString() + " " + Math.round(g.distanceTo(victim))
+                    + " away; target " + (g.getTarget() == null ? "none" : g.getTarget().getType().toShortString() + (g.getTarget() == victim ? " (this one)" : ""))
+                    + ", angry " + g.isAngry() + ", persistent " + g.getPersistentAngerTarget()
+                    + ", hurt by " + (g.getLastHurtByMob() == null ? "none" : g.getLastHurtByMob().getType().toShortString())
+                    + ", loaded " + loaded + ", order " + Tactics.hasGolemOrder(g) + ", target goals running: " + goals.toString().trim());
+        }
+        g.setTarget(null); g.stopBeingAngry(); g.setLastHurtByMob(null); g.getNavigation().stop(); WAR_TARGET.remove(g);
+        synchronized (LOADED) { LOADED.put(g, Boolean.TRUE); }
     }
 
     /** Players in creative or spectator are not fought. */

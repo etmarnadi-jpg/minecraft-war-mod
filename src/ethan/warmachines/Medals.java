@@ -31,8 +31,8 @@ import java.util.concurrent.ConcurrentHashMap;
  * War spec 09: kills, medals and the WAR scoreboard.
  * <ul>
  * <li>Every enemy the player kills (his bullets, shells, rockets, blasts: the kill credit of the damage) counts; a city
- *   siege engine counts as a vehicle destroyed; a kill 100+ blocks away is a long kill; a kill while flying the jet or a
- *   helicopter is an air kill. Villagers do not count.</li>
+ *   siege engine counts as a vehicle destroyed; a kill 100+ blocks away is a long kill; a kill from aboard the jet or a
+ *   helicopter (any seat) is an air kill. Villagers do not count.</li>
  * <li>Medals (each once, kept for good): Bronze Star 10 kills, Silver Star 30, Gold Star 75, Tank Buster 3 vehicles,
  *   Sharpshooter 5 long kills, Flag Taker (took the keep), Ace 15 air kills. Each comes with a chat line, a title on the
  *   screen and a firework over him.</li>
@@ -121,7 +121,9 @@ public final class Medals {
         WAR_KILLS.merge(p.getUUID(), 1, Integer::sum);
         if (victim instanceof ethan.warmachines.entity.SiegeEngine) s.vehicles++;
         if (victim.distanceTo(p) >= LONG_KILL) s.longKills++;
-        if (p.getVehicle() instanceof ethan.warmachines.entity.FighterJet || p.getVehicle() instanceof ethan.warmachines.entity.Helicopter h && h.getControllingPassenger() == p)
+        // phase 14: from any seat (since 15 Oct he never flies: the AI pilot does, he rides and fires the guns; counting only
+        // kills at the controls left the Ace medal out of reach)
+        if (p.getVehicle() instanceof ethan.warmachines.entity.FighterJet || p.getVehicle() instanceof ethan.warmachines.entity.Helicopter)
             s.airKills++;
         dirty = true;
         check(p, s);

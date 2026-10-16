@@ -15,7 +15,8 @@
     "EntityRenderDispatcherMixin",
     "AvatarRendererMixin",
     "CameraMixin",
-    "GameRendererMixin"
+    "GameRendererMixin",
+    "PassengersPacketMixin"
   ],
   "injectors": {
     "defaultRequire": 1

@@ -253,6 +253,8 @@ public final class Tactics {
     private static final Map<Integer, Integer> STUCK = new HashMap<>();
     private static final List<Vec3> HIGH_SPOTS = new ArrayList<>();
     private static boolean highDone, plugDone, pincerLogged;
+    private static int highTries;
+    private static long highTryAt = -100000;
     private static long lastSortie = -100000, flankAt = -1, flank2At = -1, lastBoundLog = -1;
     private static int pincerSide;
     public static volatile long sortieUntil = -1;
@@ -264,7 +266,7 @@ public final class Tactics {
         Arrays.fill(LAST_AT, null);
         Arrays.fill(sumNs, 0); Arrays.fill(maxNs, 0); Arrays.fill(ticks, 0); Arrays.fill(tickNs, 0); Arrays.fill(maxNsClean, 0); Arrays.fill(gcTicks, 0); Arrays.fill(gcTick, false); Arrays.fill(stallTicks, 0); Arrays.fill(stallTick, false); spikes = 0;
         REVEALED.clear(); GOLEM.clear(); BROKEN.clear(); LOGGED_IDS.clear(); STUCK.clear(); HIGH_SPOTS.clear();
-        highDone = false; plugDone = false; pincerLogged = false; fhQ = null; fhTick = -1; fhNs = 0;
+        highDone = false; plugDone = false; pincerLogged = false; fhQ = null; fhTick = -1; fhNs = 0; highTries = 0; highTryAt = -100000;
         lastSortie = -100000; flankAt = -1; flank2At = -1; lastBoundLog = -1; pincerSide = 0; sortieUntil = -1;
         SORTIE_MEN.clear(); PLUG_MEN.clear(); sortieAt = -1; plugAt = -1;
         stuckMax = 0; oscillating = 0; stuckWhat = ""; oscWhat = "";
@@ -716,6 +718,7 @@ public final class Tactics {
         try {
             if ((now - t0) % 40 == 17) squads(units);
             if ((now - t0) % 40 == 27) flank(l, now, t0, units);
+            if ((now - t0) % 40 == 7) highSend(l, now, units);
             if ((now - t0) % 40 == 37) sortieCheck(l, now, t0, units);
             if (!plugDone && WarManager.breached) {
                 plugDone = true;
@@ -768,12 +771,11 @@ public final class Tactics {
             if (u.alive() && u.role == WarManager.Role.TROOP && u.stageAt > 0 && u.e.getVehicle() == null && ("line".equals(u.why) || "high".equals(u.why))) { lineMen++; atLine = Math.min(atLine, u.stageAt); }
         if (pre && (lineMen < 8 || now - atLine < 1200)) return;
         if (!pre) {
-            if (now - WarManager.breachAt < 1200) return;
-            BlockPos f = War.flag();
-            if (f == null) return;
-            double near = 1e9;
-            for (WarManager.Unit u : units) if (u.alive() && u.role == WarManager.Role.TROOP && u.e.getVehicle() == null) near = Math.min(near, hd(u.e.position(), Vec3.atCenterOf(f)));
-            if (near < 60) return;
+            // phase 14 (war run 5: the army reached the flag inside a minute of the breach, so "nobody nearer than 60 for a
+            // minute" never came and the war had no flank at all, T-S1): 30 s after the breach a squad goes round anyway,
+            // through the gate and along the wall, while the rest go straight in
+            if (now - WarManager.breachAt < 600) return;
+            if (War.flag() == null) return;
         }
         // the weak side: the stretch of the front wall with fewer of the city's fighters near it
         int left = 0, right = 0;
@@ -786,9 +788,9 @@ public final class Tactics {
         int side = left <= right ? -1 : 1;
         List<WarManager.Unit> pick = new ArrayList<>();
         for (WarManager.Unit u : units)
-            if (u.alive() && u.role == WarManager.Role.TROOP && u.flank == null && u.e.getVehicle() == null && u.e instanceof Soldier s
+            if (u.alive() && u.role == WarManager.Role.TROOP && u.flank == null && u.highForce == null && u.e.getVehicle() == null && u.e instanceof Soldier s
                     && (s.kind() == Soldier.Kind.RIFLEMAN || s.kind() == Soldier.Kind.GUNNER) && !s.retreating()) pick.add(u);
-        if (pick.size() < 6) return;
+        if (pick.size() < 4) return;
         pick.sort(Comparator.comparingDouble(u -> -side * WarManager.local(false, u.e.position())[0]));
         int n = Math.min(8, pick.size());
         List<Vec3> route = pre ? List.of(WarManager.city(side * 78, 1, 152), WarManager.city(side * 62, 1, 124))
@@ -797,7 +799,43 @@ public final class Tactics {
         if (pre) flankAt = now; else flank2At = now;
         log(FLANK, n + " riflemen and gunners go round the " + (side < 0 ? "left" : "right"),
                 pre ? "to the weak wall (" + Math.min(left, right) + " city fighters there, " + Math.max(left, right) + " on the other side): the front has been stuck " + (now - atLine) / 20 + " s"
-                        : "through the gate and along the wall to hit the defenders from the side: nobody nearer the flag than 60 for a minute", route.get(route.size() - 1), now);
+                        : "through the gate and along the wall to hit the defenders from the side, while the rest go straight in", route.get(route.size() - 1), now);
+    }
+
+    /**
+     * Phase 14 (war run 5: the gate fell 3 s after the line formed, the man walking up to the high ground was sent through
+     * the gate instead, and the war had no high ground at all, T-S1): with nobody on the high ground yet, 15 s after the
+     * breach (or 2 minutes into a war whose gate still stands) the two riflemen or gunners nearest a high spot climb it
+     * and give covering fire for 45 s; one not up in 75 s gives the spot up and the next two try another (4 tries a war).
+     */
+    private static void highSend(ServerLevel l, long now, List<WarManager.Unit> units) {
+        if (COUNT[HIGH] > 0 || highTries >= 4 || now - highTryAt < 1500) return;
+        if (WarManager.breached ? now - WarManager.breachAt < 300 : now - WarManager.t0() < 2400) return;
+        for (WarManager.Unit u : units) if (u.alive() && u.highForce != null) return;
+        ctx = "the high-ground send";
+        if (!highDone) { findHigh(l); if (!highDone) return; }
+        if (HIGH_SPOTS.isEmpty()) return;
+        Vec3 best = null;
+        double bd = 1e18;
+        for (Vec3 h : HIGH_SPOTS)
+            for (WarManager.Unit u : units)
+                if (sendable(u)) { double d = hd(u.e.position(), h); if (d < 90 && d < bd) { bd = d; best = h; } }
+        if (best == null) return;
+        final Vec3 spot = best;
+        List<WarManager.Unit> pick = new ArrayList<>();
+        for (WarManager.Unit u : units) if (sendable(u) && hd(u.e.position(), spot) < 90) pick.add(u);
+        pick.sort(Comparator.comparingDouble(u -> hd(u.e.position(), spot)));
+        for (int i = 0; i < Math.min(2, pick.size()); i++) { pick.get(i).highForce = spot; pick.get(i).highForceAt = now; }
+        highTries++;
+        highTryAt = now;
+        out("[war] " + Math.min(2, pick.size()) + " men are sent up to the high ground at " + BlockPos.containing(spot).toShortString()
+                + String.format(Locale.ROOT, " (nearest %.0f away, try %d)", bd, highTries));
+    }
+
+    private static boolean sendable(WarManager.Unit u) {
+        return u.alive() && u.role == WarManager.Role.TROOP && u.flank == null && u.highForce == null && u.e.getVehicle() == null
+                && u.e instanceof Soldier s && (s.kind() == Soldier.Kind.RIFLEMAN || s.kind() == Soldier.Kind.GUNNER) && !s.retreating()
+                && WarManager.local(false, u.e.position())[1] > 99;   // still outside the walls
     }
 
     /** Sortie: after the breach, the army has fewer than 40% of its start near the gate (and some there): the city rushes out. */

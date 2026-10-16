@@ -290,7 +290,33 @@ public final class WarTests {
             run(mc, () -> { var p = gp(mc); p.setPermanentlyInvulnerable(true); p.getInventory().clearContent(); });
             if (War.active()) cmd(mc, "war stop");
         }
-        return t > 40;
+        if (t <= 40 || WarBuild.running) return false;   // phase 14: an old world's road is laid again first (a few seconds)
+        if (!roadChecked) { roadChecked = true; run(mc, () -> roadCheck(level(mc))); }
+        return true;
+    }
+
+    /** Phase 14 (T-R1): the road from the city's gate to the base's gate never climbs more than 1 block over 2 along it
+     *  (war run 2: its last 14 blocks climbed 23, and after the war nothing got back up into the base). */
+    private static boolean roadChecked;
+    private static void roadCheck(ServerLevel l) {
+        Vec3 c0 = WarBuild.world(false, 0.5, 0, 0.5), ax = WarBuild.world(false, 0.5, 0, 1.5).subtract(c0);
+        Vec3 b = Vec3.atCenterOf(WarBuild.baseCentre).subtract(c0);
+        int d = (int) Math.round(b.x * ax.x + b.z * ax.z);
+        int z0 = WarBuild.CITY_HALF - 6, z1 = d - WarBuild.BASE_HZ + 6;
+        int[] h = new int[z1 - z0 + 1];
+        for (int i = 0; i < h.length; i++) {
+            Vec3 p = WarBuild.world(false, 0.5, 0, z0 + i + 0.5);
+            int x = (int) Math.floor(p.x), z = (int) Math.floor(p.z);
+            l.getChunk(x >> 4, z >> 4);
+            h[i] = l.getHeight(net.minecraft.world.level.levelgen.Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, x, z) - 1;
+        }
+        int worst = 0, at = 0, steps2 = 0;
+        for (int i = 2; i < h.length; i++) { int r = Math.abs(h[i] - h[i - 2]); if (r > worst) { worst = r; at = i; } }
+        for (int i = 1; i < h.length; i++) if (Math.abs(h[i] - h[i - 1]) > 1) steps2++;
+        Vec3 w = WarBuild.world(false, 0.5, 0, z0 + at + 0.5);
+        pass(worst <= 1 && steps2 == 0, "T-R1 the road between the gates climbs at most 1 block in 2 (machines and men can drive and walk back up to the base): "
+                + h.length + " blocks from y " + h[0] + " to y " + h[h.length - 1] + ", the steepest " + worst + " up in 2 blocks at " + (int) w.x + ", " + (int) w.z
+                + ", steps over 1 block " + steps2 + " (the start: " + WarBuild.roadGrade + ")");
     }
 
     // ------------------------------------------------------------------ T-F1
@@ -588,6 +614,7 @@ public final class WarTests {
             }
             boolean jetsOk = true;
             for (String s : WarManager.jetStages()) if (!(s.equals("home") || s.equals("final") || s.equals("rollout") || s.equals("hold") || s.equals("wait"))) jetsOk = false;
+            for (String w : WarManager.soldiersNotHome()) log("dbg T-F4b not home: " + w);
             pass(fighting == 0 && home * 10 >= alive * 7, "T-F4b 5 minutes after the call off everyone is going home or there: " + home + " of " + alive + " at home (soldiers " + sHome + " of " + sAlive
                     + "), " + fighting + " still fighting");
             if (WarManager.jetStages().isEmpty() && WarManager.landed == 0) jetsOk = false;   // no jet left to land is no proof

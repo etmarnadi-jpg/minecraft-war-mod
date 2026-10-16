@@ -258,6 +258,15 @@ public class Soldier extends PathfinderMob implements Side.Sided {
     public BlockPos home() { return home; }
     public void setAdvanceTarget(Vec3 t) { advanceTarget = t; }
     public Vec3 advanceTarget() { return advanceTarget; }
+
+    /** Log (a soldier stuck on his way): what he is doing now, his target, his path. */
+    public String debugState() {
+        var nav = getNavigation();
+        var path = nav.getPath();
+        return "mode " + mode() + ", target " + (target == null ? "none" : target.getType().toShortString() + " " + (int) distanceTo(target) + " away")
+                + ", path " + (path == null ? "none" : path.getNodeCount() + " nodes to " + path.getTarget().toShortString() + (path.canReach() ? "" : " (cannot reach)")
+                + ", at node " + path.getNextNodeIndex()) + ", nav done " + nav.isDone() + ", on the ground " + onGround() + ", in water " + isInWater();
+    }
     /** Which way it faces when standing (GUARD scans around it, HOLD stands still facing it, e.g. a parade row). */
     public void setHoldYaw(float yaw) { holdYaw = yaw; }
     /** The order to march: ADVANCE toward t. */

@@ -383,7 +383,10 @@ public final class Shooting {
         Vec3 end = blockHit.getType() == HitResult.Type.MISS ? to : blockHit.getLocation();
         AABB box = new AABB(from, end).inflate(1.0);
         EntityHitResult entityHit = ProjectileUtil.getEntityHitResult(level, shooter, from, end, box,
-                e -> !e.isSpectator() && e.isPickable() && e != shooter && e != ignore && !e.isPassengerOfSameVehicle(shooter), 0.3f);
+                // phase 14: the jet's rounds fly past its own side too (friendly fire off): before, a soldier or tank of
+                // his in the line stopped the round (the damage guard kept it harmless, but the enemy behind was never hit)
+                e -> !e.isSpectator() && e.isPickable() && e != shooter && e != ignore && !e.isPassengerOfSameVehicle(shooter)
+                        && !passesThrough(shooter, e), 0.3f);
         Vec3 impact = end;
         boolean hit = blockHit.getType() != HitResult.Type.MISS;
         if (entityHit != null) {

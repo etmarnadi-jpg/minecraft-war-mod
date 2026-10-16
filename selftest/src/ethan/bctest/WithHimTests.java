@@ -37,6 +37,8 @@ import java.util.*;
  *     while he was away; the fight never on while he was not at the front; never left waiting for 4 minutes; no army machine
  *     inside the city while the fight waited); pictures withme-*.png from his seat.</li>
  * <li>T-WH8 the riders he sees on his screen match the server's (two looks 2 s apart at the machines within 100).</li>
+ * <li>T-WH9 in the war his radio's REINFORCE sends its 6 soldiers.</li>
+ * <li>T-WH10 put at the Captain's centre gun he looks out along his gun (within 35 degrees), not into the cabin.</li>
  * </ul>
  */
 public final class WithHimTests {
@@ -240,6 +242,13 @@ public final class WithHimTests {
                     boolean capt = v instanceof Helicopter h && h.isCaptain() && h.seatOf(p) == 1;
                     pass(capt && War.active(), "T-WH1 he pressed the red button: 3 s after the army moved out he sits " + (v == null ? "NOWHERE (left out)" : capt ? "at the Captain's centre gun (seat 1)" : "in a " + v.getType().toShortString())
                             + "; the fight " + (War.fighting() ? "is on" : "waits for him") + " (" + WarManager.himState + ")");
+                    if (capt) {
+                        // phase 14 (complaint 7): put at his gun he looks out along it (not into the cabin at the crew's backs)
+                        Helicopter hc = (Helicopter) v;
+                        float off = Math.abs(net.minecraft.util.Mth.wrapDegrees(p.getYRot() - hc.gunOutYaw(1)));
+                        pass(off < 35f, "T-WH10 at the Captain's centre gun he looks out along his gun: " + String.format(java.util.Locale.ROOT, "%.0f", off)
+                                + " degrees off it (want under 35), turned out " + Helicopter.facedOut + " time(s)");
+                    }
                     pendingShot = "withme-1-aboard.png";
                     next(4, n);
                 }
@@ -269,6 +278,11 @@ public final class WithHimTests {
                 if (p.getVehicle() == null && droppedAt < 0) { droppedAt = t; log("dbg T-WH4 he is OFF the Captain's helicopter " + t / 20 + " s into the fight at " + p.blockPosition().toShortString() + " (Captain " + (captain(l) == null ? "gone" : "alive") + ")"); }
                 if (reached(t, 100)) pendingShot = "withme-3-front.png";
                 if (reached(t, 600)) pendingShot = "withme-4-fight.png";
+                // T-WH9 (phase 14): in the war his radio's REINFORCE comes (it was refused in every war: the limit counted the army)
+                if (reached(t, 300)) {
+                    var sq = ethan.warmachines.Radio.reinforce(p);
+                    pass(sq.size() == 6, "T-WH9 in the war his radio's REINFORCE sends its squad: " + sq.size() + " soldiers (want 6)");
+                }
                 if (t >= 1200) {
                     int shots = Shooting.shotsFired - shots0, cd = cityDeathsFight - cityDeaths0, ad = armyDeathsFight - armyDeaths0;
                     pass(War.fighting() && shots > 20 && cd + ad > 0 && droppedAt < 0, "T-WH4 with him at the front the fight is on: 60 s, shots " + shots + ", city fighters killed " + cd + ", soldiers killed " + ad + ", the fight on now " + War.fighting()

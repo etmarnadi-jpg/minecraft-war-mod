@@ -87,6 +87,10 @@ public final class TacticsTests {
             long now = l.getGameTime();
             if (s1 != null && s1.isAlive()) {
                 if (coverAt < 0 && s1.coverReachedAt > 0) { coverAt = s1.coverReachedAt; coveredThen = Tactics.covered(l, s1, shooterEye); }
+                if (coverAt < 0 && hitAt > 0 && (now - hitAt) % 10 == 0 && now - hitAt <= 120)
+                    log(String.format(Locale.ROOT, "dbg T-S2 at %d ticks: the rifleman at %.1f %.1f %.1f, tactic %d, spot %s, path done %s, on the ground %s, moving %.2f", now - hitAt,
+                            s1.getX(), s1.getY(), s1.getZ(), s1.tacticKind(), s1.tacticSpot() == null ? "none" : String.format(Locale.ROOT, "%.1f %.1f %.1f", s1.tacticSpot().x, s1.tacticSpot().y, s1.tacticSpot().z),
+                            s1.getNavigation().isDone(), s1.onGround(), s1.getDeltaMovement().horizontalDistance()));
                 if (coverAt > 0 && s1.tacticKind() == Tactics.COVER && s1.tacticSpot() != null && s1.position().distanceTo(s1.tacticSpot()) > 1.2) leaned = true;
             }
             if (s2 != null && s2.isAlive()) {

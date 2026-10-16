@@ -787,6 +787,52 @@ public final class WarBuild {
         job(() -> { log("Fort Iron built; spawned " + BUILT); releaseInSteps(); });
     }
 
+    /** Phase 14: the steepest the road climbs, blocks up per block along (see {@link #buildRoad}). */
+    static final double ROAD_SLOPE = 0.5;
+    /** Phase 14: the road's version; a world built with an older road has it laid again once at the start. */
+    static final int ROAD_VERSION = 2;
+    /** Self-test: what the start did with the road ("laid again", "up to date", "nothing built", "building"). */
+    public static volatile String roadGrade = "none";
+
+    /**
+     * Phase 14: a world whose city and base were built before the road's gentle ramp (war run 2: the last 14 blocks
+     * climbed 23 to the base's gate, so after a war nothing could get back up) has the road laid again once, in the
+     * background, when the world opens (a few seconds). The line "roadgrade 2" in the world's places file marks it done.
+     */
+    public static void regradeRoad(MinecraftServer srv) {
+        if (running) { roadGrade = "building"; return; }
+        var m = readSites();
+        BlockPos c = sitePos(m, "city"), b = sitePos(m, "base");
+        int rot;
+        try { rot = Integer.parseInt(m.get("cityrot").get(0)[1]); } catch (Exception e) { rot = -1; }
+        if (c == null || b == null || rot < 0) { roadGrade = "nothing built"; return; }
+        try { if (m.containsKey("roadgrade") && Integer.parseInt(m.get("roadgrade").get(0)[1]) >= ROAD_VERSION) { roadGrade = "up to date"; return; } }
+        catch (Exception ignored) {}
+        server = srv;
+        level = srv.overworld();
+        Plot cp = new Plot(c.getX(), c.getY(), c.getZ(), rot);
+        int bestD = 420; double bestOff = Double.MAX_VALUE;
+        for (int D = 300; D <= 700; D++) {
+            Plot f = baseFrame(cp, D);
+            double off = Math.hypot(f.ox - b.getX(), f.oz - b.getZ());
+            if (off < bestOff) { bestOff = off; bestD = D; }
+        }
+        if (bestOff > 2) { roadGrade = "the base is not on the road (" + (int) bestOff + " off)"; log("road: " + roadGrade + ", left as it is"); return; }
+        Plot bp = new Plot(b.getX(), b.getY(), b.getZ(), rot);
+        JOBS.clear(); n = 0; at = 0; SHAPES.clear(); FORCED.clear();
+        running = true;
+        roadGrade = "building";
+        log("road: built before the gentle ramp, laid again (" + bestD + " blocks between the city and the base)");
+        buildRoad(cp, bp, bestD);
+        job(() -> {
+            try { Files.writeString(sitesFile(), "roadgrade " + ROAD_VERSION + " 0 0\n", java.nio.file.StandardOpenOption.CREATE, java.nio.file.StandardOpenOption.APPEND); }
+            catch (Exception e) { log("warwar.sites could not be written: " + e); }
+            running = false;
+            roadGrade = "laid again";
+            log("road: laid again, " + blocksSet + " blocks set");
+        });
+    }
+
     /** The gravel road from the city's main gate to the base's main gate (7 wide, 17 with its shoulders, following the ground smoothly). */
     private static void buildRoad(Plot cp, Plot bp, int D) {
         int z0 = CITY_HALF - 6, z1 = D - BASE_HZ + 6;
@@ -805,9 +851,14 @@ public final class WarBuild {
             // smooth (a long moving average), then pin the ends to the two floors
             double[] s = new double[len];
             for (int i = 0; i < len; i++) { double sum = 0; int k = 0; for (int j = Math.max(0, i - 10); j <= Math.min(len - 1, i + 10); j++) { sum += g[j]; k++; } s[i] = sum / k; }
-            for (int i = 0; i < len; i++) {
-                double a = Math.min(1, i / 14.0), c = Math.min(1, (len - 1 - i) / 14.0);
-                s[i] = s[i] * Math.min(a, c) + (a < c ? cp.oy : bp.oy) * (1 - Math.min(a, c));
+            // phase 14 (war run 2: after the call-off the army's machines and men piled up under the base's gate: the
+            // last 14 blocks climbed 23, so nothing could drive or walk back up; soldiers only got home by the 45 s hops):
+            // the ends sit level with the two floors for 7 blocks, and the road never climbs more than 1 block in 2
+            // (every machine steps 1 block, every man too), easing in from as far out as it needs (fill under it)
+            for (int i = 0; i < len; i++) if (i < 7) s[i] = cp.oy; else if (i >= len - 7) s[i] = bp.oy;
+            for (int pass = 0; pass < 4; pass++) {
+                for (int i = 7; i < len - 7; i++) s[i] = Math.max(s[i - 1] - ROAD_SLOPE, Math.min(s[i - 1] + ROAD_SLOPE, s[i]));
+                for (int i = len - 8; i >= 7; i--) s[i] = Math.max(s[i + 1] - ROAD_SLOPE, Math.min(s[i + 1] + ROAD_SLOPE, s[i]));
             }
             for (int i = 0; i < len; i++) {
                 int y = (int) Math.round(s[i]);

@@ -311,6 +311,7 @@ public class Helicopter extends Machine implements GunMount {
         seat[old] = -1;
         seat[s] = e.getId();
         syncSeats();
+        if (!level().isClientSide()) faceOut(e, s);
         return true;
     }
     /** Spec 07B: the crosshair finds the helicopter from the nose to the end of the cabin (its box is only the middle; client/SeatPick). */
@@ -372,7 +373,24 @@ public class Helicopter extends Machine implements GunMount {
         if (s < 0) s = firstCabinSeat();   // (cannot happen: canAddPassenger said yes)
         seat[s] = e.getId();
         syncSeats();
+        faceOut(e, s);
     }
+
+    /**
+     * Phase 14 (complaint 7, best view; withme run 14's pictures: put at the Captain's ramp gun he still looked the way he
+     * had been looking, forward into the cabin at the backs of four soldiers, while his gun pointed out of the ramp): a
+     * player who takes a gun seat is turned to look out along his gun, a little below level.
+     */
+    private void faceOut(Entity e, int s) {
+        if (!(e instanceof net.minecraft.server.level.ServerPlayer sp) || !isGunSeat(s)) return;
+        float yaw = gunOutYaw(s), pitch = 10f;
+        sp.setYRot(yaw); sp.setYHeadRot(yaw); sp.setXRot(pitch);
+        sp.connection.send(new net.minecraft.network.protocol.game.ClientboundPlayerRotationPacket(yaw, false, pitch, false));
+        facedOut++;
+    }
+
+    /** Self-test: players turned to look out along their gun on taking a gun seat. */
+    public static int facedOut;
 
     @Override
     protected void removePassenger(Entity e) {
@@ -479,6 +497,12 @@ public class Helicopter extends Machine implements GunMount {
         double[] m = seatMesh(s, yaw);
         Vec3 w = meshToWorld(m[0], m[1], m[2]);
         move.accept(passenger, w.x, w.y, w.z);
+        if (passenger instanceof Player pl && isGunSeat(s)) {
+            // phase 14 (complaint 7): his view turns with the helicopter (as in a boat), so when it turns he still looks out
+            // along his gun, not round into the cabin
+            float d = Mth.wrapDegrees(getYRot() - yRotO);
+            if (Math.abs(d) > 1e-3f && Math.abs(d) < 45f) { pl.setYRot(pl.getYRot() + d); pl.setYHeadRot(pl.getYHeadRot() + d); }
+        }
         if (!(passenger instanceof Player) && passenger instanceof LivingEntity le) {
             if (isGunSeat(s)) {
                 le.setYRot(yaw); le.setYBodyRot(yaw); le.setYHeadRot(yaw);

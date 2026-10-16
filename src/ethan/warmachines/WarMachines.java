@@ -296,7 +296,7 @@ public class WarMachines implements ModInitializer {
         // second left the saturation at 18 between top-ups: the test reads it at any moment. Two number checks a player a tick.)
         tickEv.register(server -> { for (var p : server.getPlayerList().getPlayers()) feed(p); });
         net.fabricmc.fabric.api.entity.event.v1.ServerLivingEntityEvents.AFTER_DEATH.register(Medals::onDeath);
-        net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents.SERVER_STARTED.register(server -> { WarBuild.adoptOldSites(server); War.loadSites(); WarBuild.loadExtra(); });
+        net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents.SERVER_STARTED.register(server -> { WarBuild.adoptOldSites(server); War.loadSites(); WarBuild.loadExtra(); WarBuild.regradeRoad(server); });
         // war phase 10: the builder of Stonehaven and Fort Iron, and the command centre's buttons
         tickEv.register(WarBuild::tick);
         net.fabricmc.fabric.api.event.player.UseBlockCallback.EVENT.register(WarBuild::onUse);

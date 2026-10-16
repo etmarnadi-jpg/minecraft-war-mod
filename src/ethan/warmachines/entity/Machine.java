@@ -112,7 +112,13 @@ public abstract class Machine extends Mob implements ethan.warmachines.Side.Side
      * Server only.
      */
     protected void ensureAiDriver() {
-        if (TEST_PLAYER_MAY_DRIVE || !(level() instanceof ServerLevel sl) || seatPointMesh(0) == null || driverOccupant() != null) return;
+        if (TEST_PLAYER_MAY_DRIVE) return;
+        crewDriver();
+    }
+
+    /** Phase 14: the war's machines leave the base with an AI soldier at the wheel (before, they drove with the seat empty). */
+    public void crewDriver() {
+        if (!(level() instanceof ServerLevel sl) || seatPointMesh(0) == null || driverOccupant() != null) return;
         Soldier.Kind k = this instanceof Helicopter || this instanceof FighterJet ? Soldier.Kind.PILOT : Soldier.Kind.RIFLEMAN;
         Soldier s = Soldier.spawn(sl, position(), k, blockPosition());
         if (s != null && !takeSeat(s, 0)) s.discard();
@@ -155,6 +161,26 @@ public abstract class Machine extends Mob implements ethan.warmachines.Side.Side
             Vec3 e = player.getEyePosition().subtract(position()), d = player.getLookAngle();
             lastPick = String.format(java.util.Locale.ROOT, "picked %d, eye %.2f,%.2f,%.2f look %.2f,%.2f,%.2f", s, e.x, e.y, e.z, d.x, d.y, d.z);
             if (s >= 0 && takeSeat(player, s)) { seatPicks++; return InteractionResult.SUCCESS; }
+            // phase 14 (Ethan: never left out; war run 6: he could not get into a troop Humvee full of its squad): every seat
+            // taken by the army's soldiers: one of them (not the driver) gets out and gives him his seat
+            if (s < 0) {
+                Entity give = null;
+                int gs = -1;
+                for (Entity pe : getPassengers()) {
+                    int k = seatNumberOf(pe);
+                    if (k >= 1 && pe instanceof Soldier so && so.team() == ethan.warmachines.Side.Team.MILITARY && seatPointMesh(k) != null) { give = pe; gs = k; }
+                }
+                if (give != null) {
+                    give.stopRiding();
+                    if (takeSeat(player, gs)) {
+                        seatsGiven++;
+                        ethan.warmachines.WarManager.gaveSeat((Soldier) give);
+                        if (player instanceof net.minecraft.server.level.ServerPlayer sp) sp.sendSystemMessage(net.minecraft.network.chat.Component.literal("A soldier gives you his seat"), true);
+                        return InteractionResult.SUCCESS;
+                    }
+                    takeSeat(give, gs);   // could not seat him after all: the soldier sits down again
+                }
+            }
             return InteractionResult.PASS;
         }
         if (TEST_PLAYER_MAY_DRIVE && (!isVehicle() || getPassengers().size() < seats())) {   // the self-test's old jet checks
@@ -168,7 +194,7 @@ public abstract class Machine extends Mob implements ethan.warmachines.Side.Side
 
     // ---------------------------------------------------------------- war spec 07B: seat freedom, safe exits
     /** Self-test: seats taken by a right-click, B swaps done, safe exits found. */
-    public static int seatPicks, seatSwaps, safeExits;
+    public static int seatPicks, seatSwaps, safeExits, seatsGiven;
     /** Self-test: the last safe exit's side (-1 left, +1 right, 0 front/back/top) of the machine. */
     public static int lastExitSide;
     /** Self-test: the last right-click seat pick (the seat, his eye from the machine, his look). */

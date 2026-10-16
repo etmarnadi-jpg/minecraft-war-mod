@@ -27,7 +27,7 @@ import java.util.concurrent.ConcurrentHashMap;
  * <li>ARTILLERY STRIKE at the crosshair ({@link Artillery})</li>
  * <li>CAPTAIN: calls his helicopter; while it is up, each use gives the next order FOLLOW, ATTACK CITY, RETURN</li>
  * <li>REINFORCE: 6 soldiers (2 riflemen, 2 gunners, a medic, a sniper) come from the nearest base gate and walk to him;
- *   cooldown 60 s, not while 40 or more soldiers are alive</li>
+ *   cooldown 60 s, not while 40 or more soldiers the radio brought are alive (its own squads, tagged)</li>
  * </ol>
  * /war launch|stop|status|artillery|captain|reinforce|score do the same.
  */
@@ -36,6 +36,8 @@ public final class Radio {
 
     public static final String[] MODES = {"LAUNCH WAR / CALL OFF", "ARTILLERY STRIKE", "CAPTAIN'S HELICOPTER", "REINFORCE"};
     public static final int REINFORCE_COOLDOWN = 1200, SOLDIER_LIMIT = 40, REINFORCE_N = 6;
+    /** Every soldier the radio's REINFORCE brought (the limit counts only these). */
+    public static final String SQUAD_TAG = "warmachines_radio_squad";
     private static final Helicopter.Order[] ORDERS = {Helicopter.Order.FOLLOW_PLAYER, Helicopter.Order.ATTACK_CITY, Helicopter.Order.RETURN_BASE};
 
     private static final Map<UUID, Integer> MODE = new ConcurrentHashMap<>();
@@ -125,9 +127,11 @@ public final class Radio {
         ServerLevel l = (ServerLevel) p.level();
         int cd = reinforceLeft(p);
         if (cd > 0) { reinforceRefused++; p.sendSystemMessage(Component.literal("Reinforcements: not ready, " + cd + " s"), true); note("reinforce refused (cooldown)"); return List.of(); }
+        // phase 14: only the radio's own squads count (the limit counted every soldier in the world: the War world's base
+        // guards, drivers, gunners and aircrew are 110+, so REINFORCE was refused there every time, in war and in peace)
         int alive = 0;
         for (ServerLevel lv : l.getServer().getAllLevels())
-            for (var e : lv.getAllEntities()) if (e instanceof Soldier s && s.isAlive()) alive++;
+            for (var e : lv.getAllEntities()) if (e instanceof Soldier s && s.isAlive() && s.entityTags().contains(SQUAD_TAG)) alive++;
         if (alive + REINFORCE_N > SOLDIER_LIMIT) {
             reinforceRefused++;
             p.sendSystemMessage(Component.literal("Reinforcements: " + alive + " soldiers already out (limit " + SOLDIER_LIMIT + ")"), true);
@@ -160,6 +164,7 @@ public final class Radio {
             if (s == null) continue;
             s.setHoldYaw(yaw); s.setYRot(yaw); s.setYHeadRot(yaw); s.setYBodyRot(yaw);
             s.advance(dest);
+            s.addTag(SQUAD_TAG);
             lastSquad.add(s);
         }
         REINFORCE_READY.put(p.getUUID(), l.getGameTime() + REINFORCE_COOLDOWN);

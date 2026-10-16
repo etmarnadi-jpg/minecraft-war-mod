@@ -15,7 +15,8 @@ import java.util.*;
  * War phase 11F (manager's addendum, 15 Oct):
  * <ul>
  * <li>T-E14 the war's ground machines never stand still ({@code WarManager.keepMoving}): after the launch every army
- * ground machine is sampled at 10, 30, 60, 120 and 300 s; none moves under 3 blocks between two samples (except one
+ * ground machine is sampled at 10, 30, 60, 120 and 300 s; none moves under 3 blocks AND drives under 6 blocks in all
+ * between two samples (except one
  * destroyed, one a player rides, one docked in the big tank's bay, the big tank standing for its ramp, a unit that is
  * done, and a machine that had not left yet at the first of the two); none is still inside the base's walls after 60 s;
  * none sits in water or inside blocks at two samples in a row; the roam drives are counted; the big tank still launched
@@ -75,8 +76,10 @@ public final class KeepMovingTests {
                 var p = prev.get(s.id());
                 if (p == null || !s.alive() || !p.alive()) continue;
                 boolean excused = s.player() || p.player() || s.docked() || p.docked() || s.done() || p.done() || !p.departed();
-                double moved = s.pos().subtract(p.pos()).horizontalDistance();
-                if (moved < 3 && !excused) still.add(name(s) + " moved " + String.format(Locale.ROOT, "%.1f", moved) + " from " + AT[k - 1] / 20 + " to " + AT[k] / 20 + " s (stage " + s.stage() + ")");
+                double moved = s.pos().subtract(p.pos()).horizontalDistance(), drove = s.odo() - p.odo();
+                // still = it got under 3 blocks away AND drove under 6 blocks in all (a big tank shuffling 8 forward and 8 back
+                // at its firing place ends where it began but is never stationary)
+                if (moved < 3 && drove < 6 && !excused) still.add(name(s) + " moved " + String.format(Locale.ROOT, "%.1f", moved) + " (drove " + String.format(Locale.ROOT, "%.1f", drove) + ") from " + AT[k - 1] / 20 + " to " + AT[k] / 20 + " s (stage " + s.stage() + ")");
                 if ((s.water() && p.water() || s.inWall() && p.inWall()) && moved < 3 && !s.docked()) wet.add(name(s) + (s.water() ? " in water" : " inside blocks") + " at " + AT[k - 1] / 20 + " and " + AT[k] / 20 + " s");
             }
         }
@@ -101,7 +104,7 @@ public final class KeepMovingTests {
     private static Entity e15Ai;
     private static Vec3 e15Exit;
     private static boolean e15Done, e15Took, e15Seat;
-    private static double e15Rode;
+    private static double e15Rode, e15Odo;
     private static int wheels0;
 
     /** The scripted war only: from 90 s (server time since the launch). Returns true when done. */
@@ -140,6 +143,7 @@ public final class KeepMovingTests {
                 e15Rode = e15Veh.position().subtract(e15Exit).horizontalDistance();
                 np.stopRiding();
                 e15Exit = e15Veh.position();
+                e15Odo = WarManager.odometer(e15Veh);
                 e15At = srv.overworld().getGameTime();
                 e15 = 4;
             });
@@ -158,7 +162,8 @@ public final class KeepMovingTests {
             e15 = 5;
             srv.execute(() -> {
                 boolean alive = e15Veh.isAlive();
-                double moved = e15Veh.position().subtract(e15Exit).horizontalDistance();
+                // how far it got from where he got out, or how far it drove in all (going back and forth counts: never stationary)
+                double moved = Math.max(e15Veh.position().subtract(e15Exit).horizontalDistance(), WarManager.odometer(e15Veh) - e15Odo);
                 boolean back = e15Veh.driverOccupant() == e15Ai;
                 pass(e15Took && (back || !alive) && (moved >= 5 || !alive) && (e15Rode >= 3 || !alive), "T-E15 he got into a war " + e15Veh.getType().toShortString() + " as a passenger with the AI driver at the wheel " + e15Took
                         + ", it went " + String.format(Locale.ROOT, "%.1f", e15Rode) + " blocks with him aboard in 3 s (want 3+), he got out: the AI driver at the wheel " + back + ", it drove "

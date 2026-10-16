@@ -76,8 +76,12 @@ public final class WarManager {
         long stageAt, departAt;
         // keepMoving (Ethan, 15 Oct): the idle clock and the short drive
         Vec3 kmPos, roamTo, roamFrom;
+        /** Self-test (T-E14, T-E15): blocks driven in all this war (each tick's move on the flat, not hops), and where it was last tick. */
+        double odo;
+        Vec3 odoLast;
         long kmAt, roamUntil, roamAt;
-        boolean roamFlip;
+        boolean roamFlip, roamShuffle, roamBack;   // phase 14: the big tank shuffles along its own length (roamBack: in reverse)
+        float roamYaw;
         final List<Vec3> route = new ArrayList<>();
         int wp;
         // stuck detection (ground vehicles)
@@ -113,7 +117,8 @@ public final class WarManager {
         boolean bounding, flankPre, highLogged, stuckLogged;
         long boundPhase = Long.MIN_VALUE, scoutAt = -100000, highAt, highFrom;
         boolean highGave;
-        Vec3 boundTo;
+        Vec3 boundTo, highForce;   // phase 14: sent up to this high ground (Tactics.highSend)
+        long highForceAt;
         List<Vec3> flank;
         int flankWp;
         // Ethan, 15 Oct 2026: the fight waits for him (held: it stands on the line outside the city; its two ends of the line)
@@ -130,6 +135,13 @@ public final class WarManager {
     // ------------------------------------------------------------------ state
     static final List<Unit> UNITS = new ArrayList<>();
     private static final Map<UUID, Unit> BY_ID = new HashMap<>();
+    /** Phase 14: a soldier got out of his seat for the player: he fights on foot with the line from here. Server thread. */
+    public static void gaveSeat(Soldier s) {
+        Unit u = BY_ID.get(s.getUUID());
+        if (u != null && u.role == Role.TROOP) { u.line = lineNext++; u.lastOrder = null; }
+    }
+    /** Phase 14: one of the war's own army (the radio's REINFORCE limit leaves them out). Server thread. */
+    public static boolean armyUnit(Entity e) { Unit u = BY_ID.get(e.getUUID()); return u != null && !u.done; }
     private static boolean running;
     private static long t0;
     /** City fighters near the city (refreshed every 40 ticks). */
@@ -317,7 +329,7 @@ public final class WarManager {
         // phase 11F: the Captain's helicopter waits on the helipad at the start of every war (and flies out with the army)
         try { ethan.warmachines.entity.Helicopter.ensureCaptain(l, true); } catch (RuntimeException ex) { System.out.println("[war] the Captain's helicopter: " + ex); }
         t0 = now;
-        marchAt = now; frontOpened = false; frontAt = -1; heldTicks = 0; holds = 0; heldHits = 0; heldBlasts = 0; himState = ""; highGiveUps = 0; stuckDetail = 0; HELD_BY.clear(); heldInFlight = 0; heldEnv = 0; roadFeet = 0; heldSince = -1;
+        marchAt = now; frontOpened = false; frontAt = -1; heldTicks = 0; holds = 0; heldHits = 0; heldBlasts = 0; himState = ""; highGiveUps = 0; stuckDetail = 0; HELD_BY.clear(); ENV_HELD.clear(); heldInFlight = 0; heldEnv = 0; roadFeet = 0; heldSince = -1;
         KeepDefence.newWar();
         Tactics.newWar();
         warLevel = l;
@@ -364,6 +376,7 @@ public final class WarManager {
             else if (e instanceof Soldier s) {
                 // crews stay with their machines (soldiers still aboard a troop carrier from the last war ride along as troops)
                 if (s.getVehicle() != null && !(s.getVehicle() instanceof Transport && !(s.getVehicle() instanceof Humvee hv0 && hv0.seatOf(s) == Humvee.GUNNER))) continue;
+                if (s.getVehicle() instanceof Machine mv && mv.driverOccupant() == s) continue;   // a driver stays at the wheel (phase 14)
                 Role r = s.kind() == Soldier.Kind.PILOT ? Role.PILOT
                         : s.kind() == Soldier.Kind.SNIPER ? Role.SNIPER
                         : s.kind() == Soldier.Kind.GUNNER && s.getY() >= baseFloor + 6 ? Role.POST : Role.TROOP;
@@ -382,7 +395,12 @@ public final class WarManager {
         pool.sort(Comparator.comparingDouble((Unit u) -> Math.round(local(true, u.e.position())[1] / 5.0) * 1000.0 - local(true, u.e.position())[0]));
         // (phase 11F, T-E14: every machine out of the base within 60 s; was 300 + 50 each, the last of 14 left at 47 s and
         // was still inside at 60 s)
-        for (int i = 0; i < pool.size(); i++) pool.get(i).departAt = now + 200 + i * 28L;
+        // (phase 14, war run 3: 3 of them still inside at 60 s, queued in the lane to the gate: 100 + 20 each, the last
+        // leaves at 18 s)
+        for (int i = 0; i < pool.size(); i++) pool.get(i).departAt = now + 100 + i * 20L;
+        // phase 14 (Ethan: "seat 0 is always an AI soldier"): every Humvee, truck and tank leaves with a driver at the wheel
+        for (Unit u : pool) if (u.e instanceof Machine m && !hasPlayer(m)) m.crewDriver();
+        for (Unit u : tanks) if (u.e instanceof Machine m && !hasPlayer(m)) m.crewDriver();
         seatThePlayer(l, pool);
         // boarding: gunners to the gun Humvees, everyone else of the attack into the troop Humvees and trucks
         List<Soldier> riders = new ArrayList<>();
@@ -412,8 +430,12 @@ public final class WarManager {
         for (Soldier s : riders) { Unit u = BY_ID.get(s.getUUID()); if (u != null) { u.departAt = now + 300 + (k++) * 10L; u.line = lineNext++; } }
         // routes for the ground machines
         for (Unit u : UNITS) if (isGround(u)) planRoute(u);
+        // phase 14 (T-S1, war run 2: the pincer came only with the reinforcement wave, and that war needed none): the gun
+        // Humvees come round the road's end by two routes, left and right in turn, in every war
+        for (Unit u : UNITS) if (u.role == Role.GUN_HUMVEE) Tactics.pincer(u, now);
         int[] n = new int[Role.values().length];
         for (Unit u : UNITS) n[u.role.ordinal()]++;
+        roamStuckLogs = 0;
         StringBuilder sb = new StringBuilder("[war] the army moves out:");
         for (Role r : Role.values()) if (n[r.ordinal()] > 0) sb.append(' ').append(r.name().toLowerCase(Locale.ROOT)).append(' ').append(n[r.ordinal()]);
         System.out.println(sb);
@@ -556,6 +578,7 @@ public final class WarManager {
             if (withHim) {
                 if (frontAt < 0) frontAt = now;
                 if (!HELD_BY.isEmpty()) { System.out.println("[war] while the fight waited the guard stopped: " + HELD_BY); HELD_BY.clear(); }
+                if (!ENV_HELD.isEmpty()) { System.out.println("[war] while the fight waited falls, fire and the like kept off: " + ENV_HELD); ENV_HELD.clear(); }
                 System.out.println("[war] he is at the front (" + st + ", " + (int) hdist(p == null ? Vec3.ZERO : p.position(), Vec3.atCenterOf(WarBuild.cityCentre)) + " from the city's centre): the fight is on");
                 if (p != null) p.sendSystemMessage(net.minecraft.network.chat.Component.literal("You are at the front: ATTACK!").withStyle(net.minecraft.ChatFormatting.RED, net.minecraft.ChatFormatting.BOLD), true);
             } else {
@@ -615,11 +638,13 @@ public final class WarManager {
         if (a == null) {
             if (Side.of(victim) == Side.Team.NONE || src.is(net.minecraft.tags.DamageTypeTags.BYPASSES_INVULNERABILITY)) return false;
             heldEnv++;
+            ENV_HELD.merge(src.getMsgId() + " " + victim.getType().toShortString(), 1, Integer::sum);
             return true;
         }
         if (!Side.enemies(victim, a)) return false;
         if ((Projectiles.LANDING || src.getDirectEntity() != null && src.getDirectEntity() != a) && inFlight(victim.level().getGameTime())) { heldInFlight++; return true; }
         heldHits++;
+        if (a instanceof net.minecraft.world.entity.animal.golem.IronGolem g) Golems.heldSwing(g, victim);
         heldBy(a.getType().toShortString() + (src.getDirectEntity() != null && src.getDirectEntity() != a ? "/" + src.getDirectEntity().getType().toShortString() : "") + " hit " + victim.getType().toShortString());
         return true;
     }
@@ -628,6 +653,8 @@ public final class WarManager {
     public static volatile int heldInFlight;
     /** Falls, fire and the like kept off the war's units while the fight waited. */
     public static volatile int heldEnv;
+    /** What those were (cause and unit, counted): logged when the fight starts again. */
+    public static final java.util.Map<String, Integer> ENV_HELD = new java.util.concurrent.ConcurrentHashMap<>();
     private static long heldSince = -1;
     public static boolean inFlight(long now) { return heldSince >= 0 && now - heldSince < 240; }
 
@@ -986,7 +1013,12 @@ public final class WarManager {
             case PILOT -> { if ((now + i) % 40 == 0) walkHome(u, (Soldier) u.e); }
             case POST, HOWITZER -> {}
         }
-        if ((isGround(u) || u.role == Role.BAY_TANK) && u.e instanceof Machine gm) keepMoving(l, u, gm, now);
+        if ((isGround(u) || u.role == Role.BAY_TANK) && u.e instanceof Machine gm) {
+            Vec3 p = gm.position();
+            if (u.odoLast != null) { double d = p.subtract(u.odoLast).horizontalDistance(); if (d > 0.04 && d < 1.5) u.odo += d; }
+            u.odoLast = p;
+            keepMoving(l, u, gm, now);
+        }
     }
 
     // ---- Ethan, 15 Oct 2026: "all vehicles at the compound should always be moving out during war and never ever
@@ -1008,10 +1040,14 @@ public final class WarManager {
                 // phase 14: three roams in a row that got nowhere (a Humvee sat 3 minutes in a shell crater at 433,59,-461): out of it
                 if (u.roamFails >= 3 && m.getVehicle() == null) {
                     Vec3 a = u.stage == 0 && u.wp < u.route.size() ? u.route.get(u.wp) : u.slot != null ? u.slot : u.home;
-                    if (hopAround(l, u, m, a, 900) || hopFar(l, u, m, a.subtract(m.position()), Math.max(8, hdist(a, m.position())), 900)) { u.roamFails = 0; u.kmPos = m.position(); }
+                    boolean hopped = hopAround(l, u, m, a, 900) || hopFar(l, u, m, a.subtract(m.position()), Math.max(8, hdist(a, m.position())), 900);
+                    if (hopped) { u.roamFails = 0; u.kmPos = m.position(); }
+                    if (roamStuckLogs++ < 30) System.out.println("[war] keep moving: " + u.role + " at " + m.blockPosition().toShortString() + " got nowhere 3 times (stage " + u.stage
+                            + ", bumping " + m.horizontalCollision + ", on the ground " + m.onGround() + ", in water " + m.isInWater() + "), " + (hopped ? "hopped to " + m.blockPosition().toShortString() : "no free spot to hop to"));
                 }
                 return;
             }
+            if (u.roamShuffle) { m.autopilot(u.roamYaw, u.roamBack ? -0.7f : 0.7f); roamTicks++; return; }
             float yaw = yawTo(d);
             if (dist > 10) yaw = avoidWater(l, u, m, yaw, now);
             m.autopilot(yaw, 0.6f);
@@ -1020,15 +1056,47 @@ public final class WarManager {
         }
         if (u.kmPos == null || m.position().distanceTo(u.kmPos) >= 1.5) { u.kmPos = m.position(); u.kmAt = now; return; }
         if (now - u.kmAt < 30) return;
+        // phase 14 (T-E14, war run 6: the 28-block big tank at its firing place among the craters and parked machines got
+        // nowhere on its random drives and stood a whole minute): at its place it shuffles 8 blocks forward and back along its
+        // own length, still facing the gate (blocked one way, the next drive goes the other way)
+        if (m instanceof BigTank && u.stage >= 1) {
+            u.roamShuffle = true;
+            u.roamBack = !u.roamBack;
+            u.roamYaw = m.getYRot();
+            u.roamFrom = m.position();
+            u.roamTo = m.position().add(Vec3.directionFromRotation(0, m.getYRot()).scale(u.roamBack ? -8 : 8));
+            u.roamAt = now;
+            u.roamUntil = now + 100;
+            roams++;
+            if (roams <= 60) System.out.println("[war] keep moving: BIG_TANK at " + m.blockPosition().toShortString() + " shuffles 8 " + (u.roamBack ? "back" : "forward"));
+            return;
+        }
+        u.roamShuffle = false;
         Vec3 anchor = u.stage == 0 && u.wp < u.route.size() ? u.route.get(u.wp) : u.slot != null ? u.slot : War.flag() != null ? Vec3.atCenterOf(War.flag()) : u.home;
+        // phase 14 (T-E14, war run 2: a truck queued at the base's gate, its route point 6 away, was sent off in a random
+        // direction, back into the base, and was still beside the command centre a minute into the war): on its way out
+        // a machine near its route point roams toward the point after it, never back
+        if (u.stage == 0 && u.wp + 1 < u.route.size() && hdist(anchor, m.position()) <= 14) anchor = u.route.get(u.wp + 1);
         Vec3 toA = anchor.subtract(m.position());
         double len = 10 + rnd.nextInt(11);
         float yaw;
-        if (flat(toA).length() > 14) yaw = yawTo(toA) + (u.roamFlip ? -1 : 1) * (15 + rnd.nextInt(55));
+        if (u.stage == 0 && nearBase(m.position())) yaw = yawTo(toA) + (u.roamFlip ? -1 : 1) * rnd.nextInt(20);   // in the base's lanes: on toward the gate
+        else if (flat(toA).length() > 14) yaw = yawTo(toA) + (u.roamFlip ? -1 : 1) * (15 + rnd.nextInt(55));
+        else if (u.stage == 0 || nearBase(m.position())) yaw = yawTo(toA) + (u.roamFlip ? -1 : 1) * rnd.nextInt(30);   // inside the base: on, not round
         else yaw = rnd.nextInt(360);
-        double rad = (yaw + 90) * Mth.DEG_TO_RAD;
+        // phase 14 (T-E14, war run 3: a truck behind the line rolled back into the same blast crater for 3 minutes): a roam
+        // never goes where the ground is 3+ below the machine (a hole) or into deep water; up to 6 headings are tried
+        Vec3 to = null;
+        for (int k = 0; k < 6 && to == null; k++) {
+            float y2 = k == 0 ? yaw : k % 2 == 1 ? yaw + 45f * ((k + 1) / 2) : yaw - 45f * (k / 2);
+            double r2 = (y2 + 90) * Mth.DEG_TO_RAD;
+            Vec3 c = m.position().add(Math.cos(r2) * len, 0, Math.sin(r2) * len);
+            double g = ground(l, c.x, c.z);
+            if (!Double.isNaN(g) && g >= m.getY() - 2 && !deepWater(l, c.x, c.z)) to = c;
+        }
+        if (to == null) { double rad = (yaw + 90) * Mth.DEG_TO_RAD; to = m.position().add(Math.cos(rad) * len, 0, Math.sin(rad) * len); }
         u.roamFrom = m.position();
-        u.roamTo = m.position().add(Math.cos(rad) * len, 0, Math.sin(rad) * len);
+        u.roamTo = to;
         u.roamAt = now;
         u.roamUntil = now + 100;
         roams++;
@@ -1040,11 +1108,17 @@ public final class WarManager {
     }
 
     /** Self-test / log: roam drives started, ticks spent roaming. */
-    public static int roams, roamTicks;
+    public static int roams, roamTicks, roamStuckLogs;
 
     /** Self-test (T-E14, phase 11F): one army ground machine of the war as it is now. */
     public record GroundSample(UUID id, String role, Vec3 pos, boolean alive, boolean departed, boolean inBase, boolean water, boolean inWall,
-                               boolean player, boolean docked, boolean done, int stage) {}
+                               boolean player, boolean docked, boolean done, int stage, double odo) {}
+
+    /** Self-test (T-E15): blocks the war's machine has driven in all (see Unit.odo), -1 if not one of the war's. */
+    public static double odometer(Entity e) {
+        for (Unit u : UNITS) if (u.e == e) return u.odo;
+        return -1;
+    }
 
     /** Self-test (T-E14): every army ground machine (tanks, bay tanks, the big tank, Humvees, trucks) now. Server thread. */
     public static List<GroundSample> groundSamples(ServerLevel l) {
@@ -1059,7 +1133,7 @@ public final class WarManager {
             boolean inBase = Math.abs(lb[0]) < BaseBuilder.HX && Math.abs(lb[1]) < BaseBuilder.HZ;
             boolean wall = alive && e.getVehicle() == null && !l.noBlockCollision(e, e.getBoundingBox().deflate(0.35));
             out.add(new GroundSample(u.id, u.role.name(), p, alive, now >= u.departAt, inBase, alive && e.isInWater(), wall,
-                    alive && hasPlayer(e), e.getVehicle() != null, u.done || alive && e instanceof Machine m && bigTankHolds(m), u.stage));
+                    alive && hasPlayer(e), e.getVehicle() != null, u.done || alive && e instanceof Machine m && bigTankHolds(m), u.stage, u.odo));
         }
         return out;
     }
@@ -1156,7 +1230,7 @@ public final class WarManager {
                 Vec3 to = new Vec3(a.x, Math.floor(m.getY()) + dy, a.z);
                 AABB b = box.move(to.subtract(m.position()));
                 if (!l.hasChunkAt(BlockPos.containing(to)) || !l.noCollision(m, b) || l.noCollision(m, b.move(0, -0.25, 0))) continue;
-                if (!l.getFluidState(BlockPos.containing(to)).isEmpty()) continue;
+                if (!l.getFluidState(BlockPos.containing(to)).isEmpty() || onARoof(m, to.y)) continue;
                 System.out.println("[war] hop: " + u.role + " stuck " + (noProg / 20) + " s at " + m.blockPosition().toShortString() + ", moved to " + BlockPos.containing(to).toShortString());
                 m.snapTo(to.x, to.y, to.z, yawTo(d), 0f);
                 m.setDeltaMovement(Vec3.ZERO);
@@ -1178,7 +1252,7 @@ public final class WarManager {
                 if (!l.hasChunkAt(c)) continue;
                 int top = l.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, c.getX(), c.getZ());
                 BlockPos under = new BlockPos(c.getX(), top - 1, c.getZ());
-                if (!l.getFluidState(under).isEmpty() || Math.abs(top - m.getY()) > 12) continue;
+                if (!l.getFluidState(under).isEmpty() || Math.abs(top - m.getY()) > 12 || onARoof(m, top)) continue;
                 Vec3 to = new Vec3(a.x, top, a.z);
                 AABB b = box.move(to.subtract(m.position()));
                 if (!l.noCollision(m, b)) continue;
@@ -1207,7 +1281,7 @@ public final class WarManager {
             BlockPos c = BlockPos.containing(a.x, 0, a.z);
             if (!l.hasChunkAt(c)) continue;
             int top = l.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, c.getX(), c.getZ());
-            if (!l.getFluidState(new BlockPos(c.getX(), top - 1, c.getZ())).isEmpty() || top - m.getY() > (p.y - m.getY() >= 3 ? 12 : 6) || m.getY() - top > 6) continue;
+            if (!l.getFluidState(new BlockPos(c.getX(), top - 1, c.getZ())).isEmpty() || top - m.getY() > (p.y - m.getY() >= 3 ? 12 : 6) || m.getY() - top > 6 || onARoof(m, top)) continue;
             Vec3 to = new Vec3(a.x, top, a.z);
             if (!l.noCollision(m, box.move(to.subtract(m.position())))) continue;
             System.out.println("[war] side hop: " + u.role + " stuck " + (noProg / 20) + " s at " + m.blockPosition().toShortString() + ", moved to " + BlockPos.containing(to).toShortString());
@@ -1283,6 +1357,14 @@ public final class WarManager {
     public static int roadFeet;
 
     /** Within 40 of the base's walls (base frame). */
+    /** Phase 14 (war run 5: a truck stuck at the barracks' corner hopped 6 up onto its roof and sat there the rest of the
+     *  war, T-E14): inside the base's walls the yard is flat, so a hop never lands more than 2 above the machine (a roof). */
+    private static boolean onARoof(Entity m, double toY) {
+        if (WarBuild.baseCentre == null || toY - m.getY() <= 2) return false;
+        double[] lb = local(true, m.position());
+        return Math.abs(lb[0]) < BaseBuilder.HX + 2 && Math.abs(lb[1]) < BaseBuilder.HZ + 2;
+    }
+
     private static boolean nearBase(Vec3 p) {
         if (WarBuild.baseCentre == null) return false;
         double[] lb = local(true, p);
@@ -1347,15 +1429,26 @@ public final class WarManager {
     private static void bigTank(ServerLevel l, Unit u, BigTank bt, long now, boolean think) {
         if (bt.aiDriver() == null || hasPlayer(bt)) return;   // no driver left (or a player has it): it stands; the crew fights
         if (u.stage == 0) {
-            if (now % 2 == 0 && followRoute(u, bt, 1f, now)) { u.stage = 1; u.slot = city(0, 1, 168); }
+            // phase 14 (T-F3, war run 2: 13 blocks short of the road's end for 15 s, behind the Humvees and a tank parked
+            // there, down in a crater): within 16 of the road's end with others in the way, it is there
+            boolean crowded = !u.route.isEmpty() && u.wp == u.route.size() - 1 && hdist(bt.position(), u.route.get(u.wp)) < 16
+                    && u.blockedSince >= 0 && now - u.blockedSince >= 60;
+            if (crowded) { u.wp = u.route.size(); u.stuckSince = -1; u.progAt = now; u.progTarget = null; }
+            if (now % 2 == 0 && (crowded || followRoute(u, bt, 1f, now))) { u.stage = 1; u.slot = city(0, 1, 168); }
             if (think && hdist(bt.position(), gateOut()) < 140) launchBay(l, u, bt);
             return;
         }
         if (now % 2 == 0) {
             // phase 14 (T-F3: it stopped 9 to 13 blocks short of its place for 22 s, the machines already parked at the
             // gate in front of it): within 16 of its place with others in the way, it is there
-            boolean crowded = hdist(bt.position(), u.slot) < 16 && u.blockedSince >= 0 && now - u.blockedSince >= 60;
-            boolean there = crowded || driveTo(u, bt, u.slot, 5, 0.7f, now);
+            // (war run 4: 17 to 20 blocks short behind the trucks unloading there: within 24, its own length, with others in
+            // the way for 3 s)
+            // (war run 6: back from a shuffle 15 from its place, boxed in by Humvees, 12 s: within 24 and no closer for 5 s is there too)
+            boolean crowded = hdist(bt.position(), u.slot) < 24 && (u.blockedSince >= 0 && now - u.blockedSince >= 60
+                    || u.progTarget != null && u.progTarget.distanceToSqr(u.slot) < 1 && now - u.progAt >= 100);
+            // phase 14 (T-F3, war run 3: 6 to 12 blocks from its place, among the craters and the parked machines there, 20 s):
+            // the 28-block tank is at its place within 14 of it
+            boolean there = crowded || driveTo(u, bt, u.slot, 14, 0.7f, now);
             if (crowded) { u.stuckSince = -1; u.progAt = now; }
             if (there) {
                 // face the gate; its own gunner picks the targets (city units within 80)
@@ -1483,6 +1576,9 @@ public final class WarManager {
                     tr.autopilot(tr.getYRot(), 0f);
                     if (tr.getDeltaMovement().horizontalDistance() < 0.08) {
                         for (Soldier s : tr.soldiersAboard()) {
+                            // phase 14 (war run 8: 4 drivers counted as troops "not home" after the war, their home a spot at the
+                            // front): the driver and the roof gunner stay aboard, crew of the machine, not men of the line
+                            if (tr.driverOccupant() == s || tr instanceof Humvee hv && hv.gunner() == s) continue;
                             Unit su = BY_ID.get(s.getUUID());
                             if (su == null) su = add(s, s.kind() == Soldier.Kind.SNIPER ? Role.SNIPER : Role.TROOP);
                             su.line = lineNext++;
@@ -1506,8 +1602,49 @@ public final class WarManager {
                     }
                 }
             }
-            default -> { if (now % 2 == 0 && driveTo(u, tr, u.slot, 4, 0.45f, now)) tr.autopilot(tr.getYRot(), 0f); }   // behind the line; keepMoving roams it there
+            default -> {   // behind the line; keepMoving roams it there
+                // phase 14 (T-E14, war run 3: a truck's place was at the lip of a blast crater; every hop out of it rolled
+                // back in, 3 minutes still): 15 s without getting closer, it takes a firm, level place near the old one
+                if (u.progTarget != null && u.progTarget.distanceToSqr(u.slot) < 1 && now - u.progAt > 300) {
+                    Vec3 f = firmSpot(l, u.slot, tr.position());
+                    if (f != null) { u.slot = f; u.progTarget = null; System.out.println("[war] a transport behind the line takes a firm place at " + BlockPos.containing(f).toShortString()); }
+                }
+                if (now % 2 == 0 && driveTo(u, tr, u.slot, 4, 0.45f, now)) tr.autopilot(tr.getYRot(), 0f);
+            }
         }
+    }
+
+    /** Phase 14: the nearest point to `near` (8 to 24 away, nearer to `from` first) on firm, level ground: dry, and the
+     *  ground 3 blocks round it within 1 of its own (no crater lip, no hole), no lower than near's ground less 2. */
+    static Vec3 firmSpot(ServerLevel l, Vec3 near, Vec3 from) { return firmSpot(l, near, from, 8); }
+    /** As above, from rMin out (0: the point itself first); also open: no tree trunk or canopy over the spot or round it
+     *  (phase 14, war run 4: two gun Humvees' flank places were in a wood; they bumped into trunks for 3 minutes). */
+    static Vec3 firmSpot(ServerLevel l, Vec3 near, Vec3 from, int rMin) {
+        double g0 = ground(l, near.x, near.z);
+        Vec3 best = null;
+        double bd = 1e18;
+        for (int r = rMin; r <= 24; r += 4) {
+            for (int a = 0; a < (r == 0 ? 1 : 12); a++) {
+                double ang = a * Math.PI / 6;
+                double x = near.x + Math.cos(ang) * r, z = near.z + Math.sin(ang) * r;
+                double g = ground(l, x, z);
+                if (Double.isNaN(g) || !Double.isNaN(g0) && g < g0 - 2 || deepWater(l, x, z)) continue;
+                boolean level = true;
+                for (int k = 0; k < 4 && level; k++) {
+                    double gn = ground(l, x + (k == 0 ? 3 : k == 1 ? -3 : 0), z + (k == 2 ? 3 : k == 3 ? -3 : 0));
+                    if (Double.isNaN(gn) || Math.abs(gn - g) > 1) level = false;
+                }
+                for (int k = 0; k < 5 && level; k++) {
+                    int bx = (int) Math.floor(x) + (k == 1 ? 3 : k == 2 ? -3 : 0), bz = (int) Math.floor(z) + (k == 3 ? 3 : k == 4 ? -3 : 0);
+                    if (l.getHeight(Heightmap.Types.MOTION_BLOCKING, bx, bz) > ground(l, bx + 0.5, bz + 0.5) + 0.5) level = false;   // leaves over it: a tree
+                }
+                if (!level) continue;
+                double d = r * 100 + hdist(new Vec3(x, g, z), from);
+                if (d < bd) { bd = d; best = new Vec3(x, g, z); }
+            }
+            if (best != null) return best;
+        }
+        return null;
     }
 
     private static int transportIndex(Unit u) {
@@ -1524,6 +1661,8 @@ public final class WarManager {
                 int k = 0;
                 for (Unit o : UNITS) { if (o == u) break; if (o.role == Role.GUN_HUMVEE) k++; }
                 u.slot = city((k % 2 == 0 ? -1 : 1) * (66 + 9 * (k / 2)), 1, 170);
+                Vec3 open = firmSpot(l, u.slot, hv.position(), 0);   // phase 14: on open, level ground (never in a wood)
+                if (open != null) u.slot = open;
             }
             return;
         }
@@ -1533,7 +1672,9 @@ public final class WarManager {
             // (phase 14: not a hole: in a crater 3+ below the ground round it, it takes a place 12 back toward the road instead)
             double round = -1e9;
             for (int k = 0; k < 4; k++) { double g = ground(l, hv.getX() + (k == 0 ? 5 : k == 1 ? -5 : 0), hv.getZ() + (k == 2 ? 5 : k == 3 ? -5 : 0)); if (!Double.isNaN(g)) round = Math.max(round, g); }
-            if (round - hv.getY() >= 3) {
+            Vec3 firm = firmSpot(l, hv.position(), hv.position(), 0);   // phase 14: the nearest open, level ground
+            if (firm != null) u.slot = firm;
+            else if (round - hv.getY() >= 3) {
                 Vec3 back = flat(Vec3.atCenterOf(WarBuild.baseCentre).subtract(hv.position()));
                 u.slot = hv.position().add(back.lengthSqr() < 1 ? Vec3.ZERO : back.normalize().scale(12));
             } else u.slot = hv.position();
@@ -1632,6 +1773,25 @@ public final class WarManager {
                 Vec3 f = u.flank.get(u.flankWp);
                 if (!u.flankPre && u.flankWp == u.flank.size() - 1 && hdist(s.position(), f) < 5) u.flank = null;
                 else { u.why = "flank"; return f; }
+            }
+        }
+        if (u.highForce != null) {
+            Vec3 h = u.highForce;
+            if (s.retreating() || (u.highAt == 0 && now - u.highForceAt > 1500)) {
+                if (u.highAt == 0) { Tactics.dropHigh(h); System.out.println("[war] high ground not reached in 75 s: " + s.kind().name().toLowerCase(Locale.ROOT) + " at " + s.blockPosition().toShortString() + ", the spot " + BlockPos.containing(h).toShortString() + " (dropped)"); }
+                u.highForce = null;
+            } else {
+                if (hdist(s.position(), h) < 4 && Math.abs(s.getY() - h.y) < 3) {
+                    if (u.highAt == 0) u.highAt = now;
+                    if (!u.highLogged) {
+                        u.highLogged = true;
+                        Tactics.log(Tactics.HIGH, s.kind().name().toLowerCase(Locale.ROOT) + " " + Tactics.at(s), String.format(Locale.ROOT,
+                                "takes the high ground %.0f above the line, in sight of the gate%s", h.y - ground(l, lineSpot(Math.max(0, u.line)).x, lineSpot(Math.max(0, u.line)).z),
+                                breached ? " (covering fire for the men going in)" : ""), h, now);
+                    }
+                }
+                if (u.highAt > 0 && now - u.highAt > 900) u.highForce = null;   // 45 s of covering fire, then on
+                else { u.why = "high"; return h; }
             }
         }
         // before the breach: from the line; after it: on the way to the gate, 45 s of covering fire from there (then on in);
@@ -1769,14 +1929,20 @@ public final class WarManager {
     }
 
     /**
-     * A soldier on his way somewhere who has not got closer for 45 s (a crater, a cave a shell opened under the ground,
+     * A soldier on his way somewhere who has not got closer for 45 s (15 s with no way there or a machine against him; a crater, a cave a shell opened under the ground,
      * a corner): a few steps on, to free ground; up to 7 up, else onto the ground's top there (out of a cave).
      */
     private static void unstickWalker(Unit u, Soldier s, Vec3 want, long now) {
         double dist = hdist(s.position(), want);
         if (u.progTarget == null || u.progTarget.distanceToSqr(want) > 1) { u.progTarget = want; u.progBest = dist; u.progAt = now; return; }
         if (dist < u.progBest - 1 || dist < 6) { u.progBest = Math.min(u.progBest, dist); u.progAt = now; return; }
-        if (now - u.progAt <= 900) return;
+        // phase 14 (war run 8): plainly stuck (no way there, or wedged against a truck) he is freed after 15 s, not 45
+        var path = s.getNavigation().getPath();
+        // (only while he is trying to walk: a man standing to fire has no path and is not stuck)
+        boolean plain = path != null && (!path.canReach() || !s.getNavigation().isDone()
+                && !s.level().getEntitiesOfClass(Machine.class, s.getBoundingBox().inflate(2.5), m -> m.isAlive()).isEmpty());
+        if (now - u.progAt <= (plain ? 300 : 900)) return;
+        long stuckFor = (now - u.progAt) / 20;
         u.progAt = now;
         u.lastOrder = null;
         Vec3 d = flat(want.subtract(s.position()));
@@ -1791,9 +1957,19 @@ public final class WarManager {
             if (l.hasChunkAt(col)) { int top = l.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, col.getX(), col.getZ()); if (top - s.getY() < 30) ys.add(top); }
             for (int y : ys) {
                 Vec3 p = new Vec3(to.x, y, to.z);
+                if (onARoof(s, y)) continue;   // war run 8: inside the base a stuck man hopped 6 up onto a roof
                 AABB b = s.getBoundingBox().move(p.subtract(s.position()));
                 if (l.noCollision(s, b) && !l.noCollision(s, b.move(0, -0.3, 0)) && l.getFluidState(BlockPos.containing(p)).isEmpty()) {
-                    System.out.println("[war] hop: a soldier stuck 45 s at " + s.blockPosition().toShortString() + ", moved to " + BlockPos.containing(p).toShortString());
+                    if (hops < 60) {
+                        StringBuilder near = new StringBuilder();
+                        for (Entity o : l.getEntities(s, s.getBoundingBox().inflate(3), o -> !(o instanceof net.minecraft.world.entity.item.ItemEntity)))
+                            near.append(near.length() == 0 ? "" : ", ").append(o.getType().toShortString());
+                        BlockPos ahead = BlockPos.containing(s.position().add(d.scale(1.2)));
+                        System.out.println("[war] hop: a soldier stuck " + stuckFor + " s at " + s.blockPosition().toShortString() + " going to " + BlockPos.containing(want).toShortString()
+                                + " (" + (int) dist + " away, route point " + u.wp + "/" + u.route.size() + "), moved to " + BlockPos.containing(p).toShortString()
+                                + "; " + s.debugState() + "; ahead " + l.getBlockState(ahead).getBlock().getDescriptionId() + " / " + l.getBlockState(ahead.above()).getBlock().getDescriptionId()
+                                + " / " + l.getBlockState(ahead.above(2)).getBlock().getDescriptionId() + "; within 3: " + (near.length() == 0 ? "nothing" : near));
+                    } else System.out.println("[war] hop: a soldier stuck " + stuckFor + " s at " + s.blockPosition().toShortString() + ", moved to " + BlockPos.containing(p).toShortString());
                     s.setPos(p);
                     hops++;
                     return;
@@ -2609,6 +2785,7 @@ public final class WarManager {
         if (!(u.e instanceof Transport tr) || !u.alive()) return;
         int k = 0;
         for (Soldier s : tr.soldiersAboard()) {
+            if (tr.driverOccupant() == s) continue;   // the driver stays at the wheel
             s.stopRiding();
             Vec3 p = s.position().add((k % 3 - 1) * 1.2, 0, (k / 3) * 1.2 - 2);
             if (s.level().noCollision(s, s.getBoundingBox().move(p.subtract(s.position())))) s.setPos(p);
@@ -2739,6 +2916,8 @@ public final class WarManager {
         Map<String, int[]> m = new LinkedHashMap<>();
         for (Unit u : UNITS) {
             if (!u.alive()) continue;
+            // a soldier at the wheel or the gun of one of the war's machines is its crew: he goes where it goes (it is counted)
+            if (u.e instanceof Soldier && u.e.getVehicle() != null && BY_ID.get(u.e.getVehicle().getUUID()) != null) continue;
             int[] c = m.computeIfAbsent(u.role.name().toLowerCase(Locale.ROOT), k -> new int[3]);
             c[0]++;
             boolean home = u.home != null && hdist(u.e.position(), u.home) < 8 && Math.abs(u.e.getY() - u.home.y) < 6
@@ -2752,6 +2931,20 @@ public final class WarManager {
             if (fighting) c[2]++;
         }
         return m;
+    }
+
+    /** Self-test (T-F4b): the soldiers not home yet, where they are and what they are doing (up to 12). */
+    public static List<String> soldiersNotHome() {
+        List<String> out = new ArrayList<>();
+        for (Unit u : UNITS) {
+            if (!u.alive() || !(u.e instanceof Soldier s) || u.home == null || out.size() >= 12) continue;
+            if (s.getVehicle() != null && BY_ID.get(s.getVehicle().getUUID()) != null) continue;   // crew of a war machine
+            if (hdist(s.position(), u.home) < 8 && Math.abs(s.getY() - u.home.y) < 6) continue;
+            out.add(u.role.name().toLowerCase(Locale.ROOT) + " at " + s.blockPosition().toShortString() + ", home " + BlockPos.containing(u.home).toShortString()
+                    + " (" + (int) hdist(s.position(), u.home) + " away), route point " + u.wp + "/" + u.route.size() + (s.getVehicle() != null ? ", riding " + s.getVehicle().getType().toShortString() : "")
+                    + ", " + s.debugState());
+        }
+        return out;
     }
 
     /** Self-test: where the flying jets are (the jets' picture). */
