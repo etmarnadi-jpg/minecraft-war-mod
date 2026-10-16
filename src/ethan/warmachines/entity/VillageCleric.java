@@ -177,12 +177,29 @@ public class VillageCleric extends PathfinderMob implements Side.Sided {
             level.sendParticles(ParticleTypes.ENCHANT, p.x, p.y, p.z, 1, 0.03, 0.03, 0.03, 0);
         }
         level.playSound(null, best.getX(), best.getY(), best.getZ(), SoundEvents.AMETHYST_BLOCK_CHIME, SoundSource.HOSTILE, 1.2f, 1.2f);
-        if (war && best != this && shielded.add(best.getUUID())) {
-            best.setAbsorptionAmount(Math.max(best.getAbsorptionAmount(), SHIELD));
+        if (war && best != this && !shielded.contains(best.getUUID()) && shield(best)) {
+            shielded.add(best.getUUID());   // phase 11E: marked only once the shield really took
             shields++; totalShields++;
             level.sendParticles(ParticleTypes.WAX_ON, at.x, at.y, at.z, 12, best.getBbWidth() * 0.5, 0.5, best.getBbWidth() * 0.5, 0.1);
             level.playSound(null, best.getX(), best.getY(), best.getZ(), SoundEvents.ARMOR_EQUIP_GOLD.value(), SoundSource.HOSTILE, 1.0f, 1.0f);
         }
+    }
+
+    /** Phase 11E: the shield's room in the patient's absorption (its maximum is 0 unless something raised it). */
+    private static final net.minecraft.resources.Identifier SHIELD_ID = net.minecraft.resources.Identifier.fromNamespaceAndPath("warmachines", "cleric_shield");
+
+    /**
+     * Phase 11E: gives the patient SHIELD points of absorption. Minecraft clamps absorption to the MAX_ABSORPTION attribute
+     * (0 for most mobs), so the old plain set gave nothing: the maximum is raised by SHIELD first (a transient modifier).
+     * True if the patient now has the shield.
+     */
+    private static boolean shield(LivingEntity e) {
+        var a = e.getAttribute(net.minecraft.world.entity.ai.attributes.Attributes.MAX_ABSORPTION);
+        if (a == null) return false;
+        if (!a.hasModifier(SHIELD_ID)) a.addTransientModifier(new net.minecraft.world.entity.ai.attributes.AttributeModifier(SHIELD_ID, SHIELD,
+                net.minecraft.world.entity.ai.attributes.AttributeModifier.Operation.ADD_VALUE));
+        e.setAbsorptionAmount(Math.max(e.getAbsorptionAmount(), SHIELD));
+        return e.getAbsorptionAmount() >= SHIELD - 0.01f;
     }
 
     private void move(ServerLevel level, long now, boolean war) {

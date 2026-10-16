@@ -468,8 +468,75 @@ public final class WarBuild {
         BlockPos t = p.pos(tx, ty, tz);
         site(base ? "bcamera" : "ccamera", p.pos(x, y, z), "" + t.getX(), "" + t.getY(), "" + t.getZ(), name);
     }
-    static Path runningFile() { return net.fabricmc.loader.api.FabricLoader.getInstance().getGameDir().resolve("warbuild.running"); }
-    static Path sitesFile() { return net.fabricmc.loader.api.FabricLoader.getInstance().getGameDir().resolve("warwar.sites"); }
+    /** Phase 11E: the open world's own folder (set at server start, null between worlds). The places file and the
+     *  unfinished-build note live there, so each world keeps its own city and base (before, one file served every world
+     *  of the installation, and a build in world B moved world A's city). */
+    private static volatile Path worldDir;
+    public static void setWorld(MinecraftServer srv) {
+        worldDir = srv == null ? null : srv.getWorldPath(net.minecraft.world.level.storage.LevelResource.ROOT).toAbsolutePath().normalize();
+    }
+    public static Path worldDir() { return worldDir; }
+    private static Path worldFile(String name) {
+        Path d = worldDir;
+        return (d != null ? d : net.fabricmc.loader.api.FabricLoader.getInstance().getGameDir()).resolve(name);
+    }
+    static Path runningFile() { return worldFile("warbuild.running"); }
+    public static Path sitesFile() { return worldFile("warwar.sites"); }
+    /** Self-test (phase 11E): what the start did with the old installation-wide file ("adopted", "kept out: ...", "none"). */
+    public static volatile String legacySites = "none";
+
+    /**
+     * Phase 11E: the places file of the builds before 11E sat in the game folder, for every world. A world without its own
+     * file takes that old file only if it is the world it was built in: the build set the world's spawn to the line
+     * "spawn x y z", so the world spawn must be within 8 blocks of it. Any other world starts with no city and no base.
+     * The old file is left where it is (copied, not moved).
+     */
+    public static void adoptOldSites(MinecraftServer srv) {
+        try {
+            Path mine = sitesFile(), old = net.fabricmc.loader.api.FabricLoader.getInstance().getGameDir().resolve("warwar.sites");
+            if (worldDir == null || Files.exists(mine) || !Files.exists(old) || mine.toAbsolutePath().normalize().equals(old.toAbsolutePath().normalize())) { legacySites = "none"; return; }
+            BlockPos sp = null;
+            for (String l : Files.readAllLines(old)) {
+                String[] w = l.trim().split("\\s+");
+                if (w.length >= 4 && w[0].equals("spawn")) try { sp = new BlockPos(Integer.parseInt(w[1]), Integer.parseInt(w[2]), Integer.parseInt(w[3])); } catch (Exception ignored) {}
+            }
+            BlockPos ws = srv.overworld().getRespawnData().pos();
+            if (sp != null && Math.abs(sp.getX() - ws.getX()) <= 8 && Math.abs(sp.getZ() - ws.getZ()) <= 8) {
+                Files.copy(old, mine);
+                legacySites = "adopted";
+                log("this world was built before the places moved into the world folder: the old warwar.sites (spawn " + sp.toShortString() + ") is now this world's");
+            } else {
+                legacySites = "kept out: its spawn " + (sp == null ? "unknown" : sp.toShortString()) + ", this world's spawn " + ws.toShortString();
+                log("the old warwar.sites in the game folder belongs to another world (" + legacySites + "): this world has no city or base yet");
+            }
+        } catch (Exception e) { legacySites = "error " + e; log("the old warwar.sites could not be checked: " + e); }
+    }
+
+    /** Phase 11E: forgets the last world's command centre (buttons, sign, spawn) and the militia's spots before the next world loads its own. */
+    public static void clearSites() {
+        red = blue = sign = null; spawn = null; cityCentre = baseCentre = null; cityRot = 0; lastSign = "";
+        Militia.SPOTS.clear();
+        Militia.setBarracks(null);
+    }
+
+    /**
+     * Phase 11E: the world is closing. A build still running stops here (its queue would otherwise go on in the next world
+     * opened, on this world's closed level), its held chunks are let go (they are saved with the world as forced), and its
+     * note stays in this world's folder, so on the next join the player is told to /warbuild again.
+     */
+    public static void serverStopping(MinecraftServer srv) {
+        if (running || !JOBS.isEmpty() || at < n) {
+            log("the world is closing in the middle of a build: the build stops (/warbuild builds it again)");
+            try { if (level != null) releaseAll(); } catch (Exception e) { log("the held chunks could not be let go: " + e); }
+            running = false;
+            status = "stopped: the world closed";
+        }
+        JOBS.clear(); INSERT.clear(); FORCED.clear();
+        for (int i = 0; i < n; i++) W[i] = null;
+        n = 0; at = 0;
+        server = null; level = null;
+        worldDir = null;
+    }
 
     /** Writes warwar.sites: the lines of what was built now, plus the old lines of what was not rebuilt. */
     private static void saveSites(boolean city, boolean base) {

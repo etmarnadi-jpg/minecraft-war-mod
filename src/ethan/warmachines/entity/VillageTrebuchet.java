@@ -131,7 +131,7 @@ public class VillageTrebuchet extends SiegeEngine {
     @Override
     protected boolean sees(Entity e) {
         Vec3 from = releasePoint();
-        if (ethan.warmachines.Smoke.blocks(from, e.getBoundingBox().getCenter())) return false;   // war spec 09: no seeing through smoke
+        if (ethan.warmachines.Smoke.blocks(level(), from, e.getBoundingBox().getCenter())) return false;   // war spec 09: no seeing through smoke
         Vec3 mid = from.add(e.position()).scale(0.5).add(0, from.distanceTo(e.position()) * 0.4, 0);
         return level().clip(new ClipContext(from, mid, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, this)).getType() == HitResult.Type.MISS;
     }

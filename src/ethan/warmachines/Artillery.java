@@ -61,6 +61,8 @@ public final class Artillery {
 
     public static final List<Strike> STRIKES = new CopyOnWriteArrayList<>();
     private static final Map<UUID, Long> READY = new ConcurrentHashMap<>();
+    /** Phase 11E: the world closed: its strikes in flight and the cooldowns (game times of that world) go. */
+    public static void serverReset() { STRIKES.clear(); READY.clear(); last = null; }
     /** Self-test: the last strike, strikes refused in peace and for the cooldown, the last spot (also the ambience's). */
     public static volatile Strike last;
     public static int refusedPeace, refusedCooldown, called;

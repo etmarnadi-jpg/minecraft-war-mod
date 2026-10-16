@@ -28,6 +28,8 @@ public final class Shockwaves {
     }
 
     private static final List<W> LIST = new ArrayList<>();
+    /** Phase 11E: the world closed; its rings go with it. */
+    public static void clearAll() { synchronized (LIST) { LIST.clear(); } }
     /** Counters the self test reads. */
     public static int started, blocksBroken;
     public static Vec3 lastCenter;

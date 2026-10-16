@@ -82,10 +82,13 @@ public class Soldier extends PathfinderMob implements Side.Sided {
      *  round did 1.7 through a knight's plate), the flag never moved and the city held every war; at 0.8 the army won
      *  fair runs 5-6 (8:18, 6:37), so 0.6. Phase 11D: with the tactics (cover, the medics, bounding, high ground, morale) the
      *  army won all three fair wars at 0.6 (6:57 the city wiped out; 10:00 and 10:44 the flag taken by paratroopers and rope
-     *  teams, 19 and 21 joined), so 0.5. */
-    public static final float PARA_WAR_DAMAGE = 0.5f;
+     *  teams, 19 and 21 joined), so 0.5. Phase 11E: with the attacker count fixed (riders were counted twice) and the fix
+     *  round's other fixes, the army won all three fair wars at 0.5 (9:54, 8:25, 8:19, every one by the flag), so 0.4. */
+    public static final float PARA_WAR_DAMAGE = 0.4f;
     /** Self-test: men down a rope, the fastest slide speed seen (blocks a tick), falls taken after a rope (want 0). */
     public static int ropeLanded, ropeFallHurt;
+    /** Self-test (phase 11E): men loaded mid-rope who took their line again. */
+    public static int ropeResumed;
     public static double ropeTopSpeed;
     /** Self-test: paratroopers landed, and how many of them were hurt on the way down. */
     public static int paraLanded, paraHurt;
@@ -364,6 +367,11 @@ public class Soldier extends PathfinderMob implements Side.Sided {
         if (advanceTarget != null) {
             out.putDouble("SoldierTargetX", advanceTarget.x); out.putDouble("SoldierTargetY", advanceTarget.y); out.putDouble("SoldierTargetZ", advanceTarget.z);
         }
+        // phase 11E: a man saved on a fast-rope keeps his line, so after a reload he slides on down it (not hangs there forever)
+        if (ropeFrom >= 0) {
+            out.putBoolean("SoldierOnRope", true);
+            out.putDouble("SoldierRopeX", ropeX); out.putDouble("SoldierRopeZ", ropeZ); out.putFloat("SoldierRopeYaw", ropeYaw); out.putInt("SoldierRopeSide", ropeSide);
+        }
     }
 
     @Override
@@ -378,7 +386,18 @@ public class Soldier extends PathfinderMob implements Side.Sided {
         double tx = in.getDoubleOr("SoldierTargetX", Double.NaN);
         if (!Double.isNaN(tx)) advanceTarget = new Vec3(tx, in.getDoubleOr("SoldierTargetY", 0), in.getDoubleOr("SoldierTargetZ", 0));
         inMag = gun().magazine;
+        // phase 11E: back on his rope after a reload (the helicopter is not known yet: he slides down the saved line). A soldier
+        // only ever floats on a rope, so a man loaded floating without one (saved by an older build) gets his weight back.
+        if (in.getBooleanOr("SoldierOnRope", false)) {
+            ropeX = in.getDoubleOr("SoldierRopeX", getX()); ropeZ = in.getDoubleOr("SoldierRopeZ", getZ());
+            ropeYaw = in.getFloatOr("SoldierRopeYaw", getYRot()); ropeSide = in.getIntOr("SoldierRopeSide", 1);
+            ropeResume = true;
+            setNoGravity(true);
+        } else if (isNoGravity() && !isNoAi()) setNoGravity(false);   // a posed (no-AI) soldier may float on purpose
     }
+
+    /** Phase 11E: loaded mid-rope; the first think takes the rope again. */
+    private boolean ropeResume;
 
     // ------------------------------------------------------------------ tick
     @Override
@@ -452,6 +471,7 @@ public class Soldier extends PathfinderMob implements Side.Sided {
             reloadDoneCount++;
             level.playSound(null, getX(), getY(), getZ(), SoundEvents.CROSSBOW_LOADING_END, SoundSource.HOSTILE, 0.7f, 1.2f);
         }
+        if (ropeResume) { ropeResume = false; ropeHeli = null; ropeFrom = now; jumpedAt = now; landedAt = -1; resetFallDistance(); entityData.set(DATA_FLAGS, (byte) ROPING); ropeResumed++; }
         // phase 11C: on a fast-rope he does nothing else (no aim, no walking: both hands on the rope)
         if (ropeFrom >= 0) { target = null; candidates.clear(); ropeStep(level, now); return; }
         Entity veh = getVehicle();
@@ -584,7 +604,7 @@ public class Soldier extends PathfinderMob implements Side.Sided {
             from = w;
         }
         Vec3 to = new Vec3(e.getX(), e.getY() + e.getBbHeight() * 0.6, e.getZ());
-        if (ethan.warmachines.Smoke.blocks(from, to)) return false;   // war spec 09: no seeing through smoke
+        if (ethan.warmachines.Smoke.blocks(level(), from, to)) return false;   // war spec 09: no seeing through smoke
         var hit = level().clip(new net.minecraft.world.level.ClipContext(from, to, net.minecraft.world.level.ClipContext.Block.COLLIDER,
                 net.minecraft.world.level.ClipContext.Fluid.NONE, this));
         return hit.getType() == net.minecraft.world.phys.HitResult.Type.MISS;

@@ -70,6 +70,7 @@ public class Car extends Machine {
     }
 
     @Override public boolean moveSeat(Entity e, int s) { return own() ? table.move(e, s) : super.moveSeat(e, s); }
+    @Override public Entity driverOccupant() { return own() ? table.occupant(0) : super.driverOccupant(); }
 
     @Override
     protected boolean canAddPassenger(Entity e) {

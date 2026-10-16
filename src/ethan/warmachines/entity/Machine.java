@@ -99,6 +99,26 @@ public abstract class Machine extends Mob implements ethan.warmachines.Side.Side
         return getFirstPassenger() instanceof Player p ? p : null;
     }
 
+    /** Whoever sits in the driver's or pilot's seat (seat 0), or null. */
+    public Entity driverOccupant() { return getFirstPassenger(); }
+
+    /**
+     * Ethan, 15 Oct 2026 ("whenever I get in a vehicle or helicopter that is supposed to move it doesn't move"): a war
+     * machine's driver seat holds an AI soldier, so a player who got in sat in a passenger seat, the AI stopped for him
+     * and nobody drove. Now a player getting in takes the wheel: the AI driver moves to a free rear seat, or climbs out.
+     * Server only. True if there was an AI driver and the seat is free now.
+     */
+    protected boolean yieldWheel(Player player) {
+        Entity d = driverOccupant();
+        if (d == null || d instanceof Player || !(d instanceof LivingEntity)) return false;
+        for (int s = seatCount() - 1; s >= 1; s--) {
+            if (seatPointMesh(s) != null && seatIsFree(s) && moveSeat(d, s)) return true;
+        }
+        d.stopRiding();
+        d.snapTo(player.getX(), player.getY(), player.getZ(), d.getYRot(), 0f);
+        return true;
+    }
+
     @Override
     protected InteractionResult mobInteract(Player player, InteractionHand hand) {
         if (player.isSecondaryUseActive()) {
@@ -113,11 +133,13 @@ public abstract class Machine extends Mob implements ethan.warmachines.Side.Side
             if (player.getVehicle() == this) return InteractionResult.PASS;
             if (level().isClientSide()) return InteractionResult.SUCCESS;
             int s = pickSeat(player);
+            if (yieldWheel(player)) s = 0;   // he takes the wheel from the AI driver
             Vec3 e = player.getEyePosition().subtract(position()), d = player.getLookAngle();
             lastPick = String.format(java.util.Locale.ROOT, "picked %d, eye %.2f,%.2f,%.2f look %.2f,%.2f,%.2f", s, e.x, e.y, e.z, d.x, d.y, d.z);
             if (s >= 0 && takeSeat(player, s)) { seatPicks++; return InteractionResult.SUCCESS; }
             return InteractionResult.PASS;
         }
+        if (!level().isClientSide()) yieldWheel(player);
         if (!isVehicle() || getPassengers().size() < seats()) {
             if (!level().isClientSide()) player.startRiding(this);
             return InteractionResult.SUCCESS;

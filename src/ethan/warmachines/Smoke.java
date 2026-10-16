@@ -48,12 +48,16 @@ public final class Smoke {
         return c;
     }
 
-    /** True if the line a..b passes through a standing cloud (a cylinder 8 wide, 5 high). */
-    public static boolean blocks(Vec3 a, Vec3 b) {
+    /** True if the line a..b in this world passes through a standing cloud (a cylinder 8 wide, 5 high). */
+    public static boolean blocks(net.minecraft.world.level.Level level, Vec3 a, Vec3 b) {
         if (CLOUDS.isEmpty()) return false;
-        for (Cloud c : CLOUDS) if (crosses(c, a, b)) { cut++; return true; }
+        // phase 11E: only this world's clouds (a cloud of another world or dimension blocked sight at the same coordinates)
+        for (Cloud c : CLOUDS) if (c.level == level && crosses(c, a, b)) { cut++; return true; }
         return false;
     }
+
+    /** Phase 11E: the server stopped or started: no cloud outlives its world. */
+    public static void clearAll() { CLOUDS.clear(); }
 
     static boolean crosses(Cloud c, Vec3 a, Vec3 b) {
         double dx = b.x - a.x, dz = b.z - a.z, fx = a.x - c.base.x, fz = a.z - c.base.z;
@@ -93,6 +97,8 @@ public final class Smoke {
         if (CLOUDS.isEmpty()) return;
         long t0 = System.nanoTime();
         for (Cloud c : CLOUDS) {
+            // phase 11E: a cloud of a world this server does not run (left over from a closed one) goes
+            if (server.getLevel(c.level.dimension()) != c.level) { CLOUDS.remove(c); continue; }
             long now = c.level.getGameTime();
             if (now >= c.until) { CLOUDS.remove(c); continue; }
             if (now % 3 == 0) puff(c, now + 40 >= c.until ? 4 : 9);   // thins out in its last 2 s

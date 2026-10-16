@@ -81,6 +81,31 @@ public final class War {
         WarSounds.stopAmbience();
     }
 
+    /**
+     * Phase 11E: the world closed (or the next one is opening). Nothing of the last world's war carries over: before, the
+     * war flag stayed on, so the next world opened in the same game went to war by itself, with the old world's places.
+     */
+    public static void serverReset() {
+        if (active) System.out.println("[war] the world closed during a war: peace for the next world");
+        active = false; startedAt = 0; lastResult = "";
+        cityCentre = cityGate = null; baseCentre = flag = radarWall = null;
+        radarWallFacing = net.minecraft.core.Direction.SOUTH;
+        BASE_GATES.clear();
+        ethan.warmachines.entity.Helicopter.helipad = null;
+        ethan.warmachines.entity.Helicopter.clearAll();
+        WarManager.reset();
+        Flag.serverReset();
+        Militia.reset();
+        KeepDefence.reset();
+        Sandbags.reset();
+        Smoke.clearAll();
+        Artillery.serverReset();
+        Projectiles.clearAll();
+        Shockwaves.clearAll();
+        WarSounds.stopAmbience();
+        WarBuild.clearSites();
+    }
+
     // ---- the city (phase 6; the builder of phase 10 sets these when it builds the city, the war manager reads them) ----
     private static volatile BlockPos cityCentre, cityGate;
 
@@ -125,7 +150,7 @@ public final class War {
      * {@code flag x y z}, {@code radarwall x y z facing}, {@code helipad x y z}. Unknown lines are skipped.
      */
     public static void loadSites() {
-        var f = net.fabricmc.loader.api.FabricLoader.getInstance().getGameDir().resolve("warwar.sites");
+        var f = WarBuild.sitesFile();   // phase 11E: the open world's own file
         if (!java.nio.file.Files.exists(f)) return;
         try {
             BlockPos city = null, cgate = null, base = null;

@@ -279,8 +279,10 @@ public class Helicopter extends Machine implements GunMount {
     /** Who sits in a seat (null = free). */
     public Entity occupant(int s) {
         if (s < 0 || s >= seat.length || seat[s] < 0) return null;
-        Entity e = level().getEntity(seat[s]);
-        return e != null && e.getVehicle() == this ? e : null;
+        // phase 11E: from the rider list, not the world: while a saved helicopter loads, its riders are aboard before the
+        // world knows them, and a world lookup gave every door gunner the first door seat (only the last one kept a gun)
+        for (Entity e : getPassengers()) if (e.getId() == seat[s]) return e;
+        return null;
     }
 
     private boolean free(int s) { return s >= 0 && s < seats() && occupant(s) == null; }
@@ -290,6 +292,7 @@ public class Helicopter extends Machine implements GunMount {
     @Override public boolean seatIsFree(int s) { return free(s); }
     @Override public double[] seatPointMesh(int s) { return s >= 0 && s < seats() ? seatMesh(s, isGunSeat(s) ? gunOutYaw(s) : getYRot()) : null; }
     @Override public boolean takeSeat(Entity e, int s) { return board(e, s); }
+    @Override public Entity driverOccupant() { return isCaptain() ? null : occupant(0); }
     @Override
     public boolean moveSeat(Entity e, int s) {
         int old = seatOf(e);
@@ -679,6 +682,16 @@ public class Helicopter extends Machine implements GunMount {
         PerfStats.of(level()).add("heli", t0);
     }
 
+    /** Phase 11E: every way out of the world (also unloading with its chunk, which skips remove) leaves the fleet list. */
+    @Override
+    public void onRemoval(RemovalReason reason) {
+        super.onRemoval(reason);
+        if (!level().isClientSide()) FLEET.remove(this);
+    }
+
+    /** Phase 11E: the server stopped or started: the fleet and the Captains of the old world are forgotten. */
+    public static void clearAll() { FLEET.clear(); CAPTAINS.clear(); CAPTAIN_LOST.clear(); }
+
     @Override
     public void remove(RemovalReason reason) {
         super.remove(reason);
@@ -916,6 +929,7 @@ public class Helicopter extends Machine implements GunMount {
     private void ai(ServerLevel sl) {
         if (getControllingPassenger() != null || aiPilot() == null) { FLEET.remove(this); return; }
         if (!FLEET.contains(this)) FLEET.add(this);
+        if (sl.getGameTime() % 100 == 0) FLEET.removeIf(h -> h.isRemoved() || h.level() != sl && h.level().getServer() != sl.getServer());   // phase 11E: no stale entries
         long now = sl.getGameTime();
         Vec3 pos = position();
         double gy = getY() - heightAboveGround();
@@ -934,6 +948,8 @@ public class Helicopter extends Machine implements GunMount {
                 }
             }
             case TRANSIT -> {
+                // phase 11E: no destination (an old save, or a lost order): fly home instead of failing on null
+                if (target == null) { setMode(Mode.RETURN); break; }
                 Vec3 to = flat(target).subtract(flat(pos));
                 double d = to.length();
                 double ahead = groundAt(getX() + vx * 25, getZ() + vz * 25);
@@ -1094,6 +1110,8 @@ public class Helicopter extends Machine implements GunMount {
             if (occupant(s) != null) continue;
             Soldier pa = Soldier.spawn(sl, position(), Soldier.Kind.PARATROOPER, blockPosition(), Soldier.CAMO);
             if (pa == null) break;
+            // phase 11E: a reinforcement gunship's fresh men belong to the wave too (they are taken off with it after the war)
+            if (entityTags().contains(ethan.warmachines.WarManager.REINF_TAG)) pa.addTag(ethan.warmachines.WarManager.REINF_TAG);
             if (board(pa, s)) k++; else pa.discard();
         }
         return k;
@@ -1357,6 +1375,12 @@ public class Helicopter extends Machine implements GunMount {
         if (owner != null) out.putString("HeliOwner", owner.toString());
         out.putInt("HeliMode", mode.ordinal());
         if (home != null) { out.putDouble("HeliHomeX", home.x); out.putDouble("HeliHomeY", home.y); out.putDouble("HeliHomeZ", home.z); }
+        // phase 11E: the order's destination and shape too (a TRANSIT or ORBIT reloaded without them had no target)
+        if (target != null) { out.putDouble("HeliTargetX", target.x); out.putDouble("HeliTargetY", target.y); out.putDouble("HeliTargetZ", target.z); }
+        out.putInt("HeliNext", next.ordinal());
+        out.putDouble("HeliAlt", altitude);
+        out.putDouble("HeliRadius", radius);
+        out.putDouble("HeliPhase", phase);
     }
 
     @Override
@@ -1369,6 +1393,16 @@ public class Helicopter extends Machine implements GunMount {
         if (mode == Mode.CALL || mode == Mode.DROP) mode = Mode.HOVER;
         double hx = in.getDoubleOr("HeliHomeX", Double.NaN);
         if (!Double.isNaN(hx)) home = new Vec3(hx, in.getDoubleOr("HeliHomeY", 0), in.getDoubleOr("HeliHomeZ", 0));
+        double tx = in.getDoubleOr("HeliTargetX", Double.NaN);
+        if (!Double.isNaN(tx)) target = new Vec3(tx, in.getDoubleOr("HeliTargetY", 0), in.getDoubleOr("HeliTargetZ", 0));
+        int nx = in.getIntOr("HeliNext", Mode.HOVER.ordinal());
+        next = Mode.values()[Mth.clamp(nx, 0, Mode.values().length - 1)];
+        if (next == Mode.CALL || next == Mode.DROP) next = Mode.HOVER;
+        altitude = in.getDoubleOr("HeliAlt", 35);
+        radius = Math.max(5, in.getDoubleOr("HeliRadius", 35));
+        phase = in.getDoubleOr("HeliPhase", 0);
+        // a flight order whose destination was not saved (older saves): go home rather than fly to nothing
+        if (target == null && mode == Mode.TRANSIT) mode = home != null ? Mode.RETURN : Mode.HOVER;
     }
 
     /** Self-test: forget the Captain bookkeeping between checks. */

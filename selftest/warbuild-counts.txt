@@ -1,0 +1,33 @@
+city|archer|30
+city|ballista|16
+city|cannon|12
+city|catapult|4
+city|cleric|6
+city|golem|20
+city|horse|4
+city|knight|12
+city|swordsman|40
+city|trebuchet|2
+city|villager|108
+base|big tank|1
+base|car|2
+base|engineer|3
+base|engineer aboard|1
+base|gun humvee|6
+base|gunner|20
+base|gunner aboard|44
+base|gunship|10
+base|howitzer|4
+base|jet|10
+base|medic|4
+base|medic aboard|1
+base|paratrooper aboard|20
+base|pilot aboard|20
+base|pistoleer|6
+base|pistoleer aboard|1
+base|rifleman|14
+base|rifleman aboard|2
+base|sniper|4
+base|tank|6
+base|troop humvee|6
+base|troop truck|2

@@ -46,6 +46,23 @@ public class FighterJet extends Machine {
     public static final double STALL = 0.7, CRUISE = 1.8, MAX = 2.8, LIFTOFF = 1.0, LEVEL = 1.0, GEAR_SPEED = 0.9;
     public static final float MAX_YAW_RATE = 3.0f, MAX_PITCH_RATE = 2.2f, ROLL_RATE = 5.5f, MAX_ROLL = 75f, PITCH_LIMIT = 80f;
     public static final float THROTTLE_STEP = 0.012f;
+    /**
+     * Ethan, 15 Oct 2026 (phase 11E): the take-off is W alone. On the runway W brings the throttle to full in 2 s
+     * (GROUND_THROTTLE_STEP a tick); at LIFTOFF speed with W held the jet lifts off by itself and climbs at AUTO_CLIMB degrees
+     * nose-up (eased like every pitch change), whatever the mouse says. The climb hands over to the mouse smoothly (over
+     * AUTO_FADE ticks) once he moves the mouse up or down more than AUTO_MOUSE degrees from where it was at lift-off, or
+     * the jet is AUTO_HANDOVER blocks above the runway. Before: lift-off needed the mouse pitched up 8 degrees at speed 1.0.
+     */
+    public static final float GROUND_THROTTLE_STEP = 0.025f, AUTO_CLIMB = 12f, AUTO_MOUSE = 4f;
+    public static final double AUTO_HANDOVER = 30;
+    public static final int AUTO_FADE = 50;
+    /** Self-test: take-offs by the W-only lift-off. */
+    public static int autoLiftoffs;
+    /** The W-only climb's share of the nose's aim (1 = the climb, 0 = the mouse), the runway's height and the mouse at lift-off. */
+    private float assist;
+    private boolean assistFading;
+    private double liftY;
+    private float liftMouse;
     public static final int HEAT_ROUNDS = 60, COOL_TICKS = 40, GEAR_TICKS = 12;
     public static final float GUN_DAMAGE = 4f, GUN_SPREAD = 0.4f;
     public static final double GUN_RANGE = 300, CONVERGE = 150;
@@ -524,10 +541,22 @@ public class FighterJet extends Machine {
         boolean player = pilot instanceof Player;
         if (pilot instanceof Player p) {
             wantYaw = p.getYRot();
-            wantPitch = -p.getXRot();
-            if (p.zza > 0.01f) throttle = Math.min(1f, throttle + THROTTLE_STEP);
+            float mouse = -p.getXRot();
+            wantPitch = mouse;
+            boolean w = p.zza > 0.01f;
+            if (w) throttle = Math.min(1f, throttle + (ground ? GROUND_THROTTLE_STEP : THROTTLE_STEP));
             else if (p.zza < -0.01f) { throttle = Math.max(0f, throttle - THROTTLE_STEP); brake = true; }
             steer = p.xxa;
+            // Ethan 15 Oct: W alone takes off (see GROUND_THROTTLE_STEP). Armed on the runway at lift-off speed with W held
+            // (a landing, with W let go, never lifts off again by itself); the climb then eases over to the mouse.
+            if (ground) {
+                if (assist <= 0f && w && spd >= LIFTOFF) { assist = 1f; assistFading = false; liftY = getY(); liftMouse = mouse; autoLiftoffs++; }
+                else if (assist > 0f && spd < LIFTOFF) assist = 0f;
+            } else if (assist > 0f) {
+                if (!assistFading && (Math.abs(mouse - liftMouse) > AUTO_MOUSE || getY() - liftY >= AUTO_HANDOVER)) assistFading = true;
+                if (assistFading) assist = Math.max(0f, assist - 1f / AUTO_FADE);
+            }
+            if (assist > 0f && mouse < AUTO_CLIMB) wantPitch = mouse + (AUTO_CLIMB - mouse) * assist;
         } else if (tickCount <= apUntil) {
             wantYaw = apYaw;
             wantPitch = apPitch;

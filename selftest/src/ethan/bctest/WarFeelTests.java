@@ -608,6 +608,9 @@ public final class WarFeelTests {
             run(mc, () -> { guard.discard(); Flag.reset(); cleanFrom = mc.getSingleplayerServer().overworld().getGameTime(); });
         }
         if (phase == 1 && t > 600) { pass(false, "T-W9f: the contested capture did not fall back (" + contestP0 + " -> " + Flag.progress + ")"); phase = 2; run(mc, () -> { if (guard != null) guard.discard(); Flag.reset(); cleanFrom = now(mc); }); }
+        if (phase == 2 && !Flag.captured && t % 40 == 0 && holder != null)
+            log("dbg T-W9f t " + t + " progress " + Flag.progress + " mil " + Flag.lastMil + " city " + Flag.lastCity + " holder " + f1(holder.distanceToSqr(Vec3.atCenterOf(flagPos)) > 0 ? Math.sqrt(holder.distanceToSqr(Vec3.atCenterOf(flagPos))) : 0)
+                    + " from the flag, alive " + holder.isAlive() + " at " + f1(holder.getX() - flagPos.getX()) + "," + f1(holder.getY() - flagPos.getY()) + "," + f1(holder.getZ() - flagPos.getZ()));
         if (phase == 2 && Flag.progress >= 140 && Flag.progress < 160 && !shotFlag) { shotFlag = true; JetViewTests.shot(mc, "phase9-flag.png"); }
         // phase 11C: Flag.captured is set on the server thread just before War.victory ends the war; the 11C full run read
         // the result in between ("the war ended in ," empty). Judge once the war is over, or 40 ticks after the capture.

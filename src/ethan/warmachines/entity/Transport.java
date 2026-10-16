@@ -98,8 +98,9 @@ public abstract class Transport extends Car {
 
     public Entity occupant(int s) {
         if (s < 0 || s >= seat.length || seat[s] < 0) return null;
-        Entity e = level().getEntity(seat[s]);
-        return e != null && e.getVehicle() == this ? e : null;
+        // phase 11E: from the rider list, not the world (a saved vehicle's riders are aboard before the world knows them)
+        for (Entity e : getPassengers()) if (e.getId() == seat[s]) return e;
+        return null;
     }
 
     public boolean free(int s) { return s >= 0 && s < seats() && occupant(s) == null; }
@@ -109,6 +110,7 @@ public abstract class Transport extends Car {
     @Override public boolean seatIsFree(int s) { return free(s); }
     @Override public double[] seatPointMesh(int s) { return s >= 0 && s < seats() ? seatMesh(s) : null; }
     @Override public boolean takeSeat(Entity e, int s) { return board(e, s); }
+    @Override public Entity driverOccupant() { return occupant(0); }
     @Override
     public boolean moveSeat(Entity e, int s) {
         int old = seatOf(e);

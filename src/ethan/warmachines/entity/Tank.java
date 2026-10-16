@@ -83,6 +83,7 @@ public class Tank extends Machine {
     }
 
     @Override public boolean moveSeat(Entity e, int s) { return own() ? table.move(e, s) : super.moveSeat(e, s); }
+    @Override public Entity driverOccupant() { return own() ? table.occupant(0) : super.driverOccupant(); }
 
     @Override
     protected boolean canAddPassenger(Entity e) {
@@ -237,6 +238,16 @@ public class Tank extends Machine {
      * blocks per column of distance over a dug column. Only columns the blasts dug, and the ground around them, are touched;
      * air that was there before (a cave, the open air under a floating island) never counts as dug. Returns how many blocks fell.
      */
+    /**
+     * Phase 11E: a block the shell's blast itself spares stays when the crater settles too: unbreakable blocks (bedrock,
+     * barriers, end portal frames) and the ones the war keeps ({@link ethan.warmachines.Shooting#keepBlock}).
+     */
+    static boolean spared(ServerLevel level, net.minecraft.core.BlockPos p, net.minecraft.world.level.block.state.BlockState st) {
+        if (st.getDestroySpeed(level, p) < 0f) return true;
+        var keep = ethan.warmachines.Shooting.keepBlock;
+        return keep != null && keep.test(p);
+    }
+
     static int settleCrater(ServerLevel level, boolean[] before, int cx, int iy, int cz, int R, int DOWN, int UP, int STEP) {
         final int W = 2 * R + 1, H = DOWN + UP + 1, yBot = iy - DOWN, yTop = iy + UP;
         net.minecraft.core.BlockPos.MutableBlockPos mp = new net.minecraft.core.BlockPos.MutableBlockPos();
@@ -257,7 +268,8 @@ public class Tank extends Machine {
                 // 1. the ground over the deepest dug cell caves in
                 for (int y = low + 1; y < H; y++) {
                     mp.set(wx, yBot + y, wz);
-                    if (!level.getBlockState(mp).isAir()) { level.setBlock(mp, air, 3); fell++; }
+                    var st = level.getBlockState(mp);
+                    if (!st.isAir() && !spared(level, mp, st)) { level.setBlock(mp, air, 3); fell++; }
                 }
                 top[x * W + z] = yBot + low - 1;
                 dug[x * W + z] = true;
@@ -290,7 +302,8 @@ public class Tank extends Machine {
             if (t == NONE) continue;
             for (int y = Math.min(t, yTop); y > w && y >= yBot; y--) {
                 mp.set(cx + x - R, y, cz + z - R);
-                if (!level.getBlockState(mp).isAir()) { level.setBlock(mp, air, 3); fell++; }
+                var st = level.getBlockState(mp);
+                if (!st.isAir() && !spared(level, mp, st)) { level.setBlock(mp, air, 3); fell++; }
             }
         }
         return fell;

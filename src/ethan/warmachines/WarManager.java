@@ -74,6 +74,10 @@ public final class WarManager {
         String homeMode = "";
         int stage;
         long stageAt, departAt;
+        // keepMoving (Ethan, 15 Oct): the idle clock and the short drive
+        Vec3 kmPos, roamTo, roamFrom;
+        long kmAt, roamUntil, roamAt;
+        boolean roamFlip;
         final List<Vec3> route = new ArrayList<>();
         int wp;
         // stuck detection (ground vehicles)
@@ -266,7 +270,8 @@ public final class WarManager {
             if (!running && now % 20 == 0) reinfGoHome(l);
             if (!running && now % 100 == 0) {
                 boolean any = false;
-                for (Unit u : UNITS) if (!u.done && u.alive()) { any = true; break; }
+                // phase 11E: the wave's units still standing keep the list until they are taken off (reinfGoHome)
+                for (Unit u : UNITS) if (u.alive() && (!u.done || u.e.entityTags().contains(REINF_TAG))) { any = true; break; }
                 if (!any) { System.out.println("[war] everyone is home"); UNITS.clear(); BY_ID.clear(); }
             }
         } finally {
@@ -621,7 +626,46 @@ public final class WarManager {
             case PILOT -> { if ((now + i) % 40 == 0) walkHome(u, (Soldier) u.e); }
             case POST, HOWITZER -> {}
         }
+        if ((isGround(u) || u.role == Role.BAY_TANK) && u.e instanceof Machine gm) keepMoving(l, u, gm, now);
     }
+
+    // ---- Ethan, 15 Oct 2026: "all vehicles at the compound should always be moving out during war and never ever
+    // stationary". A ground machine that has moved under 1.5 blocks in the last 1.5 s while the war runs (waiting at its
+    // place, boxed in at the motor pool, a tank aiming) is sent on a short drive of its own (10 to 20 blocks, toward its
+    // next route point or its place, otherwise round it); the unit's own orders go on underneath and fire when it points
+    // right. A big tank that still has a small tank to launch from its bay stands for the ramp first.
+    private static void keepMoving(ServerLevel l, Unit u, Machine m, long now) {
+        if (hasPlayer(m) || m.getVehicle() != null || u.done || !m.isAlive() || m.isRemoved()) { u.kmPos = null; u.roamUntil = 0; return; }
+        if (m instanceof BigTank bt && (bt.aiDriver() == null || bt.docked(0) != null && hdist(bt.position(), gateOut()) < 150 || bt.docked(1) != null && hdist(bt.position(), gateOut()) < 150)) { u.kmPos = null; u.roamUntil = 0; return; }
+        if (now < u.roamUntil) {
+            Vec3 d = u.roamTo.subtract(m.position());
+            double dist = d.horizontalDistance();
+            boolean blocked = now - u.roamAt >= 50 && m.position().distanceTo(u.roamFrom) < 2.0;
+            if (dist < 3 || blocked) { if (blocked) u.roamFlip = !u.roamFlip; u.roamUntil = 0; u.kmPos = m.position(); u.kmAt = now; return; }
+            float yaw = yawTo(d);
+            if (dist > 10) yaw = avoidWater(l, u, m, yaw, now);
+            m.autopilot(yaw, 0.6f);
+            roamTicks++;
+            return;
+        }
+        if (u.kmPos == null || m.position().distanceTo(u.kmPos) >= 1.5) { u.kmPos = m.position(); u.kmAt = now; return; }
+        if (now - u.kmAt < 30) return;
+        Vec3 anchor = u.stage == 0 && u.wp < u.route.size() ? u.route.get(u.wp) : u.slot != null ? u.slot : War.flag() != null ? Vec3.atCenterOf(War.flag()) : u.home;
+        Vec3 toA = anchor.subtract(m.position());
+        double len = 10 + rnd.nextInt(11);
+        float yaw;
+        if (flat(toA).length() > 14) yaw = yawTo(toA) + (u.roamFlip ? -1 : 1) * (15 + rnd.nextInt(55));
+        else yaw = rnd.nextInt(360);
+        double rad = (yaw + 90) * Mth.DEG_TO_RAD;
+        u.roamFrom = m.position();
+        u.roamTo = m.position().add(Math.cos(rad) * len, 0, Math.sin(rad) * len);
+        u.roamAt = now;
+        u.roamUntil = now + 100;
+        roams++;
+        if (roams <= 60) System.out.println("[war] keep moving: " + u.role + " at " + m.blockPosition().toShortString() + " was still, drives on to " + BlockPos.containing(u.roamTo).toShortString() + " (stage " + u.stage + ")");
+    }
+    /** Self-test / log: roam drives started, ticks spent roaming. */
+    public static int roams, roamTicks;
 
     // ---- driving
     /** Steers a ground machine along its route and to a point; true when there. Backs up 8 and turns 30 when stuck for 4 s. */
@@ -1726,7 +1770,14 @@ public final class WarManager {
     /** After the war the wave goes back where it came from: each of its units is taken off once no player is within 64. */
     private static void reinfGoHome(ServerLevel l) {
         for (Unit u : UNITS) {
-            if (u.done || !u.alive() || !u.e.entityTags().contains(REINF_TAG)) continue;
+            // phase 11E: a unit that got home (done) while a player was near is taken off too, once he has gone
+            // (before, a done unit was skipped for good and stayed until the next war's start)
+            if (u.e == null || !u.e.entityTags().contains(REINF_TAG)) continue;
+            if (!u.alive()) {
+                Entity e = l.getEntity(u.id);   // unloaded and loaded again as a new object
+                if (e == null || !e.isAlive() || e.isRemoved()) continue;
+                u.e = e;
+            }
             Entity root = u.e.getRootVehicle();
             if (l.getNearestPlayer(root.getX(), root.getY(), root.getZ(), 64, false) != null) continue;
             reinfRemove(root);
@@ -1882,8 +1933,10 @@ public final class WarManager {
             switch (u.role) {
                 case TANK, BAY_TANK, BIG_TANK -> att++;
                 case TROOP, SNIPER -> att++;
-                case GUN_HUMVEE -> { if (((Humvee) u.e).gunner() != null) att++; }
-                case TRANSPORT -> att += ((Transport) u.e).soldiersAboard().size();
+                // phase 11E: a rider who is a unit of his own (the foot troops boarded at the start) is counted once, as a
+                // troop above; only riders who are not units count with their machine (they were counted twice before)
+                case GUN_HUMVEE -> { var g = ((Humvee) u.e).gunner(); if (g != null && !BY_ID.containsKey(g.getUUID())) att++; }
+                case TRANSPORT -> { for (Soldier s : ((Transport) u.e).soldiersAboard()) if (!BY_ID.containsKey(s.getUUID())) att++; }
                 default -> {}
             }
         }

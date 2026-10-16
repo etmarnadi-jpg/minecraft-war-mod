@@ -53,6 +53,8 @@ public final class Flag {
 
     /** A new flag: forget the old banner's look. */
     public static void newFlag() { original = null; reset(); }
+    /** Phase 11E: the world closed: nothing of its flag (colours, war state, the bar) carries into the next world. */
+    public static void serverReset() { reset(); wasWar = false; original = null; bar = null; }
 
     public static void reset() {
         progress = 0; recapture = 0; captured = false; capturedAt = -1;
@@ -108,7 +110,13 @@ public final class Flag {
                 capturedAt = now;
                 b.setName(Component.literal("THE KEEP IS TAKEN"));
                 System.out.println("[war] flag: the keep is taken");
-                for (ServerPlayer p : server.getPlayerList().getPlayers()) if (p.distanceToSqr(c) <= CONTEST * CONTEST) Medals.flagTaken(p);
+                // phase 11E: the medal reaches as far as the capture does (the keep's hall under the flag counted for the
+                // capture but was outside the old 18-block sphere), and still everyone within 18 of the flag
+                for (ServerPlayer p : server.getPlayerList().getPlayers()) {
+                    double dx = p.getX() - c.x, dz = p.getZ() - c.z, dy = p.getY() - c.y;
+                    boolean inKeep = dy >= -DEPTH && dy <= 3 && dx * dx + dz * dz <= HALL * HALL;
+                    if (p.level() == l && (p.distanceToSqr(c) <= CONTEST * CONTEST || inKeep)) Medals.flagTaken(p);
+                }
                 War.victory(server, "The keep's flag is taken.");
             }
         } else {

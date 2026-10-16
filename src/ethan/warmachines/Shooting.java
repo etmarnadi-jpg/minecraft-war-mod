@@ -147,6 +147,19 @@ public final class Shooting {
     /** Where the bullet being applied struck (set with SHOOTING), so armour can spark at the spot. */
     public static Vec3 lastHitAt;
 
+    /**
+     * Phase 11E: how far a ray from here may go through loaded ground only (in steps of 8; the whole range if all of it is
+     * loaded). A block ray into a chunk that is not loaded makes the server load (or generate) it on the spot.
+     */
+    public static double loadedRange(ServerLevel level, Vec3 from, Vec3 dir, double range) {
+        for (double d = 0; d <= range; d += 8) {
+            Vec3 p = from.add(dir.scale(d));
+            if (level.getChunkSource().getChunkNow(Mth.floor(p.x) >> 4, Mth.floor(p.z) >> 4) == null) return Math.max(0, d - 8);
+        }
+        Vec3 e = from.add(dir.scale(range));
+        return level.getChunkSource().getChunkNow(Mth.floor(e.x) >> 4, Mth.floor(e.z) >> 4) == null ? Math.max(0, range - 8) : range;
+    }
+
     /** Returns where the shot landed, or null if it hit nothing. */
     public static Vec3 shoot(ServerPlayer shooter, Vec3 from, Vec3 dir, double range, float spreadDeg,
                              float damage, float blastPower, SoundEvent sound, float pitch, float volume) {
@@ -246,6 +259,7 @@ public final class Shooting {
             Vec3 realUp = right.cross(dir).normalize();
             dir = dir.add(right.scale((rnd.nextDouble() - 0.5) * 2 * s)).add(realUp.scale((rnd.nextDouble() - 0.5) * 2 * s)).normalize();
         }
+        range = loadedRange(level, from, dir, range);   // phase 11E: never a ray into ground that is not loaded
         Vec3 to = from.add(dir.scale(range));
         Entity ignore = shooter.getRootVehicle();
         BlockHitResult blockHit = level.clip(new ClipContext(from, to, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, shooter));
@@ -361,6 +375,7 @@ public final class Shooting {
             Vec3 realUp = right.cross(dir).normalize();
             dir = dir.add(right.scale((rnd.nextDouble() - 0.5) * 2 * s)).add(realUp.scale((rnd.nextDouble() - 0.5) * 2 * s)).normalize();
         }
+        range = loadedRange(level, from, dir, range);   // phase 11E: never a ray into ground that is not loaded
         Vec3 to = from.add(dir.scale(range));
         Entity ignore = shooter.getRootVehicle();
         BlockHitResult blockHit = level.clip(new ClipContext(from, to, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, shooter));
@@ -427,6 +442,9 @@ public final class Shooting {
         // look and sound only: no damage, no blocks
         level.explode(owner, null, new ExplosionDamageCalculator() {
             @Override public boolean shouldDamageEntity(Explosion e, Entity en) { return false; }
+            // phase 11E: no push either (the real blast below pushes every mob and machine; this one pushed them a second
+            // time). A player keeps this one's push: only this blast's message carries it to his game (the real one sends none)
+            @Override public float getKnockbackMultiplier(Entity en) { return en instanceof net.minecraft.world.entity.player.Player ? super.getKnockbackMultiplier(en) : 0f; }
         }, at.x, at.y, at.z, power, false, Level.ExplosionInteraction.NONE);
         // the real blast (DESTROY = no drop decay)
         new net.minecraft.world.level.ServerExplosion(level, owner, null, new NoSelfHarm(owner, soft), at, power, false,

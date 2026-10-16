@@ -32,8 +32,10 @@ final class SeatTable {
 
     Entity occupant(int s) {
         if (s < 0 || s >= ids.length || ids[s] < 0) return null;
-        Entity e = owner.level().getEntity(ids[s]);
-        return e != null && e.getVehicle() == owner ? e : null;
+        // phase 11E: from the rider list, not the world: while a saved vehicle loads, its riders are aboard before the
+        // world knows them, and a world lookup took every earlier rider's seat for free (riders overwrote each other's seats)
+        for (Entity e : owner.getPassengers()) if (e.getId() == ids[s]) return e;
+        return null;
     }
 
     boolean free(int s) { return s >= 0 && s < ids.length && occupant(s) == null; }

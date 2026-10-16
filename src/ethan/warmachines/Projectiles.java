@@ -207,6 +207,8 @@ public final class Projectiles {
     }
 
     private static final List<P> LIST = new ArrayList<>();
+    /** Phase 11E: the world closed; shells still in the air belonged to it. */
+    public static void clearAll() { synchronized (LIST) { LIST.clear(); } }
     /** Counters the self test reads. */
     public static int launched, exploded;
     /** Self-test: projectiles that ran out of life, flew into unloaded land, or lost their shooter; the last blast point. */
@@ -222,7 +224,9 @@ public final class Projectiles {
     public static Vec3 aimPoint(ServerPlayer p, double range) {
         Vec3 eye = p.getEyePosition();
         Vec3 far = eye.add(p.getLookAngle().scale(range));
-        BlockHitResult h = p.level().clip(new ClipContext(eye, far, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, p));
+        // phase 11E: the ray only through loaded ground (a 600-block ray loaded far chunks on the server thread); past it, the far point
+        Vec3 near = eye.add(p.getLookAngle().scale(Shooting.loadedRange(p.level(), eye, p.getLookAngle(), range)));
+        BlockHitResult h = p.level().clip(new ClipContext(eye, near, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, p));
         return h.getType() == HitResult.Type.MISS ? far : h.getLocation();
     }
 

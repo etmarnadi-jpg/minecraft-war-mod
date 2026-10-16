@@ -62,7 +62,20 @@ public final class Militia {
         PerfStats.SERVER.add("militia", t0);
     }
 
+    /** Phase 11E: every militia fighter carries this tag, so the cap can count the ones still in the world after a reload. */
+    public static final String TAG = "war_militia";
+
+    /** Phase 11E: the militia still standing in the world (saved from an earlier war or game) join the count for the cap. */
+    private static void adopt(ServerLevel level) {
+        BlockPos c = War.cityCentre();
+        if (c == null) return;
+        var box = new net.minecraft.world.phys.AABB(c).inflate(300, 192, 300);
+        for (VillageDefender d : level.getEntitiesOfClass(VillageDefender.class, box, d -> d.isAlive() && d.entityTags().contains(TAG)))
+            if (!FIGHTERS.contains(d)) FIGHTERS.add(d);
+    }
+
     private static void spawnWave(MinecraftServer server, ServerLevel level, long now) {
+        adopt(level);
         wave++;
         waves++;
         WAVE_TIMES.add(now);
@@ -81,6 +94,7 @@ public final class Militia {
             if (p == null) p = Vec3.atBottomCenterOf(at);
             VillageDefender d = VillageDefender.spawn(level, p, ranks.get(i), ranks.get(i) == VillageDefender.Rank.KNIGHT ? keep : post, r.nextFloat() * 360f);
             if (d == null) continue;
+            d.addTag(TAG);
             FIGHTERS.add(d);
             spawned++;
             level.sendParticles(net.minecraft.core.particles.ParticleTypes.POOF, p.x, p.y + 1, p.z, 6, 0.3, 0.5, 0.3, 0.02);

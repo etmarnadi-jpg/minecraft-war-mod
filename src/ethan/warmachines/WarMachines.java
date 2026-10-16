@@ -281,8 +281,11 @@ public class WarMachines implements ModInitializer {
         tickEv.register(WarSounds::tick);
         tickEv.register(Flag::tick);
         tickEv.register(Medals::tick);
+        // Ethan, 15 Oct 2026 (phase 11E): hunger always full, in peace and in war (every tick, and on join and respawn; once a
+        // second left the saturation at 18 between top-ups: the test reads it at any moment. Two number checks a player a tick.)
+        tickEv.register(server -> { for (var p : server.getPlayerList().getPlayers()) feed(p); });
         net.fabricmc.fabric.api.entity.event.v1.ServerLivingEntityEvents.AFTER_DEATH.register(Medals::onDeath);
-        net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents.SERVER_STARTED.register(server -> { War.loadSites(); WarBuild.loadExtra(); });
+        net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents.SERVER_STARTED.register(server -> { WarBuild.adoptOldSites(server); War.loadSites(); WarBuild.loadExtra(); });
         // war phase 10: the builder of Stonehaven and Fort Iron, and the command centre's buttons
         tickEv.register(WarBuild::tick);
         net.fabricmc.fabric.api.event.player.UseBlockCallback.EVENT.register(WarBuild::onUse);
@@ -290,8 +293,9 @@ public class WarMachines implements ModInitializer {
         tickEv.register(WarManager::tick);
         net.fabricmc.fabric.api.entity.event.v1.ServerLivingEntityEvents.AFTER_DEATH.register(WarManager::onDeath);
         net.fabricmc.fabric.api.event.lifecycle.v1.ServerEntityEvents.ENTITY_LOAD.register(WarManager::onLoad);
-        net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents.SERVER_STARTING.register(server -> WarManager.reset());
-        net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents.SERVER_STOPPING.register(server -> { Flares.stopAll(); Medals.save(); });
+        net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents.SERVER_STARTING.register(server -> { War.serverReset(); WarBuild.setWorld(server); });   // phase 11E: each world starts clean, with its own places
+        net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents.SERVER_STOPPED.register(server -> War.serverReset());
+        net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents.SERVER_STOPPING.register(server -> { Flares.stopAll(); Medals.save(); WarBuild.serverStopping(server); });
         net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents.DISCONNECT.register((handler, server) -> {
             var id = handler.getPlayer().getUUID();
             Radar.forget(id); Radio.forget(id); Medals.forget(id);
@@ -299,6 +303,7 @@ public class WarMachines implements ModInitializer {
 
         net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents.JOIN.register((handler, sender, server) -> {
             Weapons.refill(handler.getPlayer());   // every magazine full on joining
+            feed(handler.getPlayer());             // and the hunger bar full (Ethan, 15 Oct)
             giveKit(handler.getPlayer());           // also sweeps out any rocket launcher
             BeamFx.sweep(server);
             // one-time clean-up the user asked for: a marker file in the game folder triggers it on the next join
@@ -314,6 +319,7 @@ public class WarMachines implements ModInitializer {
         // always come back with the kit after dying
         net.fabricmc.fabric.api.entity.event.v1.ServerPlayerEvents.AFTER_RESPAWN.register((oldPlayer, newPlayer, alive) -> {
             Weapons.refill(newPlayer);   // every magazine full after respawning
+            feed(newPlayer);             // and the hunger bar full (Ethan, 15 Oct)
             giveKit(newPlayer);          // also sweeps out any rocket launcher
         });
         // no fall damage for players or the vehicles
@@ -476,5 +482,12 @@ public class WarMachines implements ModInitializer {
             out.accept(ModItems.RED_SMOKE_GRENADE);
             out.accept(ModItems.FLARE_GUN);
         });
+    }
+
+    /** Ethan, 15 Oct 2026 (phase 11E): the hunger bar is always full (food 20, saturation full), so no hunger and no starving. */
+    public static int fed;
+    public static void feed(net.minecraft.server.level.ServerPlayer p) {
+        var f = p.getFoodData();
+        if (f.getFoodLevel() < 20 || f.getSaturationLevel() < 20f) { f.setFoodLevel(20); f.setSaturation(20f); fed++; }
     }
 }

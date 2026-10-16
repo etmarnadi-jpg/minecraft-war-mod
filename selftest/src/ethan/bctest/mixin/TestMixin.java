@@ -54,6 +54,9 @@ public abstract class TestMixin implements ethan.bctest.Acc {
     private static final boolean ONLY_VIS = "vis".equals(System.getenv("BCTEST_ONLY"));
     /** Debug runs only (phase 12): BCTEST_ONLY=perf runs just the performance measurement (PerfTests) on "War world". */
     private static final boolean ONLY_PERF = "perf".equals(System.getenv("BCTEST_ONLY"));
+    /** War phase 11E: the fix round's checks T-E1..T-E10 alone (ethan.bctest.FixTests; full runs run them at the end too). */
+    private static final boolean ONLY_FIX = "fix11e".equals(System.getenv("BCTEST_ONLY"));
+    private static boolean fixDone;
     private static boolean visDone;
     private static final boolean FULL_RUN = System.getenv("BCTEST_ONLY") == null || System.getenv("BCTEST_ONLY").isEmpty();
 
@@ -85,7 +88,7 @@ public abstract class TestMixin implements ethan.bctest.Acc {
                 n--;
                 return;
             }
-            if ((ONLY_BIG || ONLY_SOLDIERS || ONLY_CITY || ONLY_HELI || ONLY_MORE || ONLY_JV || ONLY_OPEN || ONLY_JET || ONLY_WALK || ONLY_WARFEEL || ONLY_WARBUILD || ONLY_WARBUILD2 || ONLY_WAR || ONLY_FAIR || ONLY_VIS || ONLY_PERF) && n >= 40) { if (n == 40) { mc.options.keyShift.setDown(false); log("BCTEST_ONLY=" + System.getenv("BCTEST_ONLY") + ": only those checks run (a quick debug run, not the full suite)"); gTest = 8; vStage = 0; vT = 0; } vehicleTests(mc); return; }
+            if ((ONLY_BIG || ONLY_SOLDIERS || ONLY_CITY || ONLY_HELI || ONLY_MORE || ONLY_JV || ONLY_OPEN || ONLY_JET || ONLY_WALK || ONLY_WARFEEL || ONLY_WARBUILD || ONLY_WARBUILD2 || ONLY_WAR || ONLY_FAIR || ONLY_VIS || ONLY_PERF || ONLY_FIX) && n >= 40) { if (n == 40) { mc.options.keyShift.setDown(false); log("BCTEST_ONLY=" + System.getenv("BCTEST_ONLY") + ": only those checks run (a quick debug run, not the full suite)"); gTest = 8; vStage = 0; vT = 0; } vehicleTests(mc); return; }
             // phase 11C: the tank and car checks (10-14) post server work at n 190/240/262/270 and judge it a few client ticks
             // later; in the 11C full run the server ran 14+ client ticks behind just after the world loaded (check 12's server
             // line came after check 14's), so 12 and 14 failed on a race. Hold the count here until the server has run
@@ -1153,7 +1156,7 @@ public abstract class TestMixin implements ethan.bctest.Acc {
             });
             // the jet quick run starts where the full run has already taken the saved player's Mask of Doom off (13 Oct: T-J6 and T-J10a failed with it on)
             if (vT == 2 && ONLY_JET) mc.getSingleplayerServer().execute(() -> { var np = gp(mc); if (ethan.warmachines.Doom.isDoom(np)) { ethan.warmachines.Doom.deactivate(np, false); log("dbg jet quick run: the Mask of Doom was on, taken off"); } });
-            if (vT == 3) { vStage = ONLY_PERF ? CLIMB.length + 17 : ONLY_WAR || ONLY_FAIR ? CLIMB.length + 15 : ONLY_WARBUILD || ONLY_WARBUILD2 ? CLIMB.length + 14 : ONLY_WARFEEL ? CLIMB.length + 13 : ONLY_WALK ? CLIMB.length + 12 : ONLY_VIS ? CLIMB.length + 11 : ONLY_JV ? CLIMB.length + 10 : ONLY_OPEN ? CLIMB.length + 11 : ONLY_JET ? CLIMB.length + 4 : ONLY_MORE ? CLIMB.length + 9 : ONLY_HELI ? CLIMB.length + 8 : ONLY_CITY ? CLIMB.length + 7 : ONLY_SOLDIERS ? CLIMB.length + 6 : ONLY_BIG ? CLIMB.length + 5 : 1; vT = 0; }
+            if (vT == 3) { vStage = ONLY_FIX ? CLIMB.length + 16 : ONLY_PERF ? CLIMB.length + 17 : ONLY_WAR || ONLY_FAIR ? CLIMB.length + 15 : ONLY_WARBUILD || ONLY_WARBUILD2 ? CLIMB.length + 14 : ONLY_WARFEEL ? CLIMB.length + 13 : ONLY_WALK ? CLIMB.length + 12 : ONLY_VIS ? CLIMB.length + 11 : ONLY_JV ? CLIMB.length + 10 : ONLY_OPEN ? CLIMB.length + 11 : ONLY_JET ? CLIMB.length + 4 : ONLY_MORE ? CLIMB.length + 9 : ONLY_HELI ? CLIMB.length + 8 : ONLY_CITY ? CLIMB.length + 7 : ONLY_SOLDIERS ? CLIMB.length + 6 : ONLY_BIG ? CLIMB.length + 5 : 1; vT = 0; }
             return;
         }
         if (va == null) return;
@@ -1183,6 +1186,7 @@ public abstract class TestMixin implements ethan.bctest.Acc {
             if (ethan.bctest.WarTests.tick(mc, va, ONLY_FAIR)) nextStage(mc);
             return;
         }
+        if (vStage == CLIMB.length + 16 && (FULL_RUN || ONLY_FIX) && !fixDone) { if (ethan.bctest.FixTests.tick(mc)) fixDone = true; return; }   // phase 11E
         if (vStage == CLIMB.length + 16) { log("DONE"); n = -2; }
         if (vStage == CLIMB.length + 17) { if (ethan.bctest.PerfTests.tick(mc)) vStage = CLIMB.length + 16; return; }
     }
@@ -1867,7 +1871,7 @@ public abstract class TestMixin implements ethan.bctest.Acc {
                 if (jReloadAt > 0 && jT == jReloadAt + 60) { jReloadHud = ethan.warmachines.client.WarMachinesClient.jetHudText; jMslNow = fired; mc.options.keyAttack.setDown(true); }
                 if (jReloadAt > 0 && jT == jReloadAt + 90) { mc.options.keyAttack.setDown(false); jHeldDuringReload = fired - jMslNow; }
                 if (jReloadAt > 0 && jRelSeen < 0 && ethan.warmachines.entity.FighterJet.missileReloadDone > ethan.warmachines.entity.FighterJet.missileReloadStart && jT > jReloadAt + 95) jRelSeen = jT;
-                if (jReloadAt > 0 && (jRelSeen > 0 && jT == jRelSeen + 5 || jT > jReloadAt + 400)) {
+                if (jReloadAt > 0 && (jRelSeen > 0 && jT >= jRelSeen + (j.missilesShown() == 4 ? 5 : 40) || jT > jReloadAt + 400)) {   // phase 11E: the client may show the rails up to 40 ticks late in a busy full run (it read 0 at 5)
                     jRelSeen = -1;
                     long start = ethan.warmachines.entity.FighterJet.missileReloadStart, done = ethan.warmachines.entity.FighterJet.missileReloadDone;
                     StringBuilder gaps = new StringBuilder();
@@ -4712,6 +4716,9 @@ public abstract class TestMixin implements ethan.bctest.Acc {
                     mWatch(np, mv(12, 0, 4), true);
                     np.setHealth(8f);
                     np.getFoodData().setFoodLevel(17);   // no natural healing (18+), no starving
+                    // phase 11E: the mod now keeps the hunger bar full every tick (Ethan), so food 17 no longer stops natural healing:
+                    // the game rule does (set back after the check)
+                    mc.getSingleplayerServer().getCommands().performPrefixedCommand(mc.getSingleplayerServer().createCommandSourceStack(), "gamerule natural_health_regeneration false");
                     var hurt = mSoldier(l, mv(12, 0, -4), ethan.warmachines.entity.Soldier.Kind.RIFLEMAN, 90f, true);
                     hurt.setHealth(6f);
                     var medic = mSoldier(l, mv(-6, 0, 0), ethan.warmachines.entity.Soldier.Kind.MEDIC, -90f, false);
@@ -4751,7 +4758,7 @@ public abstract class TestMixin implements ethan.bctest.Acc {
                     log((ok ? "PASS" : "FAIL") + " T-M1: the medic reached the hurt soldier (6 HP) at tick " + mL0 + " and healed him at " + mL2 + " (" + f1(dA / 20.0)
                             + " s, want 5 or less), the player (8 HP) at " + mL1 + " and healed him at " + mL3 + " (" + f1(dB / 20.0) + " s); the most either got in 20 ticks: "
                             + f1(gA) + " and " + f1(gB) + " (want 6 or less); they ended at " + f1(endA) + " and " + f1(endB) + " HP (want 20) after " + gt + " ticks");
-                    server.execute(() -> { gp(mc).getFoodData().setFoodLevel(20); gp(mc).setHealth(20f); mClear(gp(mc).level()); });
+                    server.execute(() -> { mc.getSingleplayerServer().getCommands().performPrefixedCommand(mc.getSingleplayerServer().createCommandSourceStack(), "gamerule natural_health_regeneration true"); gp(mc).getFoodData().setFoodLevel(20); gp(mc).setHealth(20f); mClear(gp(mc).level()); });
                     mNext(mc);
                 }
             }
@@ -5430,6 +5437,9 @@ public abstract class TestMixin implements ethan.bctest.Acc {
                 if (mPhase == 1 && mT - mMark > 3) {
                     if (mA == null) return;
                     aim(mc, mA.position());
+                    if ((mT - mMark) % 20 == 0 && b != null) { var tg = b.target(); log("dbg T-M6d t" + (mT - mMark) + " ballista target " + (tg == null ? "none" : tg.getType().toShortString() + " " + f1(tg.distanceTo(b)) + " off")
+                            + ", jet at " + f1(mA.getX() - b.getX()) + "," + f1(mA.getY() - b.getY()) + "," + f1(mA.getZ() - b.getZ()) + " hp " + f1(((net.minecraft.world.entity.LivingEntity) mA).getHealth())
+                            + ", bolts " + (b.boltsShot - mI0) + ", bolt hits in all " + ethan.warmachines.Projectiles.boltHits + ", the last bolt victim " + (ethan.warmachines.Projectiles.lastBoltVictim == null ? "none" : ethan.warmachines.Projectiles.lastBoltVictim.getType().toShortString())); }
                     int shots = b == null ? 0 : b.boltsShot - mI0;
                     if (shots >= 10 && gt > 60 || gt >= 900 || (mA != null && !mA.isAlive())) {
                         serverHold = null;

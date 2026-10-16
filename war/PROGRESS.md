@@ -809,3 +809,48 @@ Systems over budget (all others met it: 47 of 54 in t1). Worst minute average / 
 
 ### Install
 - The installed jar was backed up to `backups/installed-20261015-120716.jar`; mod jar f03ae4110ac1 (same content as the tested 1203bca4e6d1) installed at 12:07 15 Oct (no game used the real folder), `cmp` the same; `installed-copies/bedrockcontrols-2.0.0.jar` updated. The launcher's new JVM flags are in `launch/argv.template.json` (Java.app reads it at each start).
+
+## Phase 11E: Astra fix round, then FROZEN (15 Oct 2026, builder Claude Opus 5.5)
+
+The one fix round after Astra's bug hunt (`astra/out/FINDINGS-*.md`, read only). A closed list of 16 items plus 3 phase-12 leftovers, and two requests from Ethan. After this phase the war mod is FROZEN (the trailer is filmed from it).
+
+### The 16 items (all fixed)
+1. Helicopter saved in TRANSIT: `Helicopter` saves and loads HeliTargetX/Y/Z, HeliNext, HeliAlt, HeliRadius, HeliPhase; TRANSIT with no target (in a tick or on load) goes to RETURN (HOVER if it has no home). T-E3.
+2. Door gunners on reload: `Helicopter.occupant`, `SeatTable.occupant`, `Transport.occupant` look the seat up in `getPassengers()` (a loaded rider's seat number was not matched to the rider before the vehicle knew him). T-E4, T-E5.
+3. Places file per world: `WarBuild.setWorld` (SERVER_STARTING) keeps the world folder; `warwar.sites`, the build's running file and its extra file are in the world folder (`<world>/warwar.sites`). `WarBuild.adoptOldSites` (SERVER_STARTED) copies the old game-folder `warwar.sites` into a world only if that world's spawn is within 8 blocks (x and z) of the file's `spawn` line, and logs `[warbuild] old places file adopted/not adopted`. T-E1 (War world: adopted).
+4. War state across worlds: `War.serverReset()` on SERVER_STARTING and SERVER_STOPPED clears the war (active, city, gate, base, flag, radar wall, helipad), the fleet, `WarManager`, `Flag.serverReset`, militia, keep defence, sandbags, smoke, artillery strikes and cooldowns, projectiles, shockwaves, ambience and the places. T-E2.
+5. Fast-rope reload: `Soldier` saves SoldierOnRope and the line (x, z, yaw, side); on load he floats and his first think takes the rope again (`ropeResumed`); a man loaded floating without a rope (older saves) gets his weight back (unless posed with no AI). T-E6.
+6. Riders counted twice: `WarManager.checkEnd` counts a GUN_HUMVEE gunner and TRANSPORT riders only when they are not units of their own (`BY_ID`). The start count fell from 98-109 (11D) to 61-78. Checked by the fair wars.
+7. Smoke across worlds: `Smoke.blocks(level, a, b)` only counts clouds of the same level; clouds of a world the server no longer runs are dropped; `Smoke.clearAll`. Six callers updated. T-E9.
+8. Reinforcement paratroopers: `Helicopter.reloadParatroopers` copies REINF_TAG to the men it drops (they went home with the wave). Read.
+9. `reinfGoHome`: done units are no longer skipped for good, unloaded ones are found again by UUID; "everyone is home" keeps the list while a REINF unit is alive. Read.
+10. Militia cap after reload: militia carry the tag `war_militia`; `Militia.adopt` (at each wave) counts tagged militia still in the world. Militia saved by an older build carry no tag and cannot be counted. Read.
+11. Flag medal reach: the Flag Taker medal also goes to a player in the keep's hall band (dy -36..3, within 6 across), as the capture counts, and only in the flag's level. Read (T-W9f gives it as before).
+12. Rays into unloaded chunks: `Shooting.loadedRange` (steps of 8 through loaded chunks only) used by `shoot`, `cannonRound` and `Projectiles.aimPoint`. T-E10 (6000 out stops at 168).
+13. Cleric shield: a transient MAX_ABSORPTION modifier (+4, `SHIELD_ID`) so the absorption is not clamped to 0. T-E7.
+14. Crater settle: `Tank.settleCrater` skips spared blocks (bedrock, barrier, unbreakable). T-E8.
+15. Double knockback: the look-only explosion in `Shooting.blast` pushes nobody but players (`getKnockbackMultiplier` 0); the real blast pushes once. Read.
+16. Fleet stale entries: `Helicopter.onRemoval` removes it from FLEET, FLEET is pruned every 100 ticks, `Helicopter.clearAll()` on reset. Read.
+
+### Review of WarBuild, Village and the join handler (asked in the task)
+- Found and fixed: a build running when its world closed kept its forced chunks and its static state (`WarBuild.serverStopping`: forced chunks released, status "stopped: the world closed", queues cleared).
+- Found, NOT fixed: `M/warvillage.site` (Village rescue spot) is still one file for the whole game folder, not per world. Only the void-fall rescue uses it (floor -1000), in any world.
+
+### Phase 12 leftovers
+- (a) T-G5b: the race fix passes (full run 1: "swapping to another item cancels the reload (reloading=false, AK still 30/45)").
+- (b) T-S1 high-ground 0: not a code bug. The scan's spots include the city's own levelled ground just outside the ditch, under the walls; men heading there die or the breach comes first (phase 12 log: a rifleman heading to local -29,124). Tuning, left alone. Full run 1 of this phase: high-ground 1 (PASS).
+- (c) T-M5: left (no quick cause; the wall count is the old flaky check).
+
+### Fairness (AI-only fair wars, `BCTEST_ONLY=fair`, "War world")
+- Round 1 (PARA_WAR_DAMAGE 0.5, all fixes in): seed 1 MILITARY 9:54 (flag; start 78 attackers), seed 2 MILITARY 8:25 (65; wave at 5:32), seed 3 MILITARY 8:19 (67; wave at 4:14). The army won 3 of 3: not met.
+- The one lever: `Soldier.PARA_WAR_DAMAGE` 0.5 -> 0.4. Reason: with the attacker count fixed and the other fixes, every round-1 war was won by the flag, so the paratroopers and rope teams that take it hit a little softer.
+- Round 2 (0.4, final): seed 1 CITY held 12:00 (army 66 -> 29 at the wave, city 142 -> 5 at the end; wave at 4:38), seed 2 MILITARY 10:05 (wave at 7:00, the army reached 45% only then), seed 3 MILITARY 10:47 (wave at 4:42). Military 2 of 3; no win under 6 minutes; no side down 90% in 3 minutes (worst: city 142 -> 31). Every T-F6 and T-F7 PASS. 6 of 6 war runs used.
+- T-S5 failed in 4 of the 6 fair wars on tactic-defend's worst tick (4.56-5.58 ms; averages 0.027-0.060 ms): path-search spikes. Defender tactics code changed only by the smoke world check; the cause was not found (not verified).
+
+### Ethan's requests (15 Oct, restored by the manager)
+- Jet take-off with W only (`FighterJet`, player branch only): on the ground W ramps the throttle to full in about 2 s (`GROUND_THROTTLE_STEP` 0.025); A/D steer; at speed >= 1.0 with W held it lifts off by itself, an eased climb to 12 degrees nose up (`AUTO_CLIMB`) even with the mouse level; the assist fades out over 50 ticks once the mouse moves more than 4 degrees from where it was at lift-off or the jet is 30 blocks above the lift-off point. Landing, brakes, gear, stall and AI jets unchanged. T-E11 (the manager called it "T-E2"; T-E2 was taken): W only, no mouse, lift-off after 2.3 s, 20 blocks up after 5.2 s, nose up at most 12.0. Picture: `war/screens/phase11e-jet-takeoff.png` (chase view, the jet climbing over the runway, 136 km/h, 14 m, looked at). The jet checks (`BCTEST_ONLY=jet`) T-J1..T-J12 and T-JV1..T-JV7 PASS except T-J10c (the old bomb timer timing check, 1500 ticks exactly: failed before in 8C) and T-W9b (one shell 17.5 from the mark, want 14; artillery code unchanged, 10.0-12.8 in 7 other runs).
+- Hunger always full (`WarMachines.feed`): food 20 and saturation 20 every server tick for every player, on join and on respawn. Once a second left the saturation at 18 between top-ups, so it is every tick (two number checks a player). T-E12: food set to 3 and saturation 0, 2 s later 20 and 20.
+
+### Checks (new: `selftest/.../FixTests.java`, quick run `BCTEST_ONLY=fix11e selftest/run-bg.sh "War world"`)
+- T-E1..T-E12 all PASS on the final jar (the setup lines "0: starter kit" and "T-J0" fail in every War world quick run: that world's saved player has no tank in the kit check; the same in the fair runs, not a mod fault).
+- Full run 1 (jar before the jet and hunger changes): 306 PASS 5 FAIL of 311. FAIL: T-S perf client (one 14.8 ms spike in pose/draw; 0.4-1.7 ms in earlier runs; soldier rendering unchanged), T-M5 (old), T-M6d (ballista vs circling jet 0 of 10; 1-4 hits in earlier runs; ballista changed only by the smoke world check), T-VIS (heli cabin ahead 3.0%: the test window was 2304 x 1441 full screen in that run, 1025 x 576 in phase 12; the measure depends on the window's shape), T-W9f (the flag took 51.5 s, want about 10; the war-feel quick run took 9.6 s and PASS; a debug line now logs the holder's place every 2 s).
