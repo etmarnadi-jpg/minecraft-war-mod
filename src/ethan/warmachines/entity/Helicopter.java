@@ -1454,8 +1454,21 @@ public class Helicopter extends Machine implements GunMount {
             wantYaw = yawTo(to);
         } else {
             // above him: come down, hover 3 above the ground, land if it is flat, and wait with the ramp seat free
-            if (!descended) { descended = true; waitUntil = now + CALL_WAIT; captain("arrived above the player; descending"); }
-            Vec3 spot = p.position().add(meshDir(1, 0, 0).scale(6));
+            if (!descended) { descended = true; waitUntil = now + CALL_WAIT; landSpot = openSpotNear(sl, p, false); captain("arrived above the player; descending"
+                    + (landSpot != null ? " to open ground at " + BlockPos.containing(landSpot).toShortString() + " (he is under a roof)" : "")); }
+            // phase 14 (T-WH6: he came back to life inside a base building and it landed on the roof above him): under a
+            // roof it lands on the nearest open ground at his own level and tells him where
+            if (landSpot != null && now % 40 == 0) {
+                Vec3 dl = landSpot.subtract(p.position());
+                p.sendSystemMessage(net.minecraft.network.chat.Component.literal("The Captain's helicopter is waiting outside: " + Math.round(dl.horizontalDistance())
+                        + " blocks " + compass(dl) + " of you - walk out to it"), true);
+            }
+            Vec3 spot = landSpot != null ? landSpot : p.position().add(meshDir(1, 0, 0).scale(6));
+            // the spot beside him is on a roof or down a drop (T-WH6: it landed on the roof 12 above him): open ground at his level
+            if (landSpot == null && !openFlat(sl, (int) Math.floor(spot.x), (int) Math.floor(spot.z), p.getY())) {
+                landSpot = openSpotNear(sl, p, true);
+                if (landSpot != null) { spot = landSpot; captain("the ground beside him is not at his level: lands on open ground at " + BlockPos.containing(landSpot).toShortString()); }
+            }
             Vec3 tt = flat(spot).subtract(flat(pos));
             double td = tt.length();
             vel = td > 1e-3 ? tt.scale(Math.min(0.4, td * 0.05) / td) : Vec3.ZERO;
@@ -1465,13 +1478,47 @@ public class Helicopter extends Machine implements GunMount {
             if (onGround() && !landedLogged) { landedLogged = true; captain("landed; waiting with seat 1 free"); }
             // in a war it waits for him as long as it takes (it is his ride to the fight); he walked off: after him
             if (ethan.warmachines.WarManager.running()) {
-                if (td > 40) { descended = false; hovered = false; landedLogged = false; }
+                if (landSpot == null ? td > 40 : flat(p.position()).distanceTo(flat(landSpot)) > 60) { descended = false; hovered = false; landedLogged = false; landSpot = null; }
             } else if (now > waitUntil) { captain("waited 30 s; following"); callPoint = position(); setMode(Mode.FOLLOW); return; }
         }
         autopilot(vel.add(separation()), wantY, wantYaw);
     }
 
     private boolean hovered, landedLogged;
+    /** Where it lands when he is under a roof (open ground at his level near him), else null. */
+    private Vec3 landSpot;
+
+    /** He stands under a roof (the top block over him is 3+ above his feet), or any: the nearest open, flat ground within 40 blocks at his own level, else null. */
+    private Vec3 openSpotNear(ServerLevel sl, ServerPlayer p, boolean any) {
+        int px = p.getBlockX(), pz = p.getBlockZ();
+        double py = p.getY();
+        if (!any && sl.getHeight(Heightmap.Types.MOTION_BLOCKING, px, pz) - py < 3) return null;
+        for (int r = 6; r <= 40; r += 2)
+            for (int k = 0; k < 24; k++) {
+                double a = Math.PI * 2 * k / 24;
+                int x = px + (int) Math.round(Math.cos(a) * r), z = pz + (int) Math.round(Math.sin(a) * r);
+                if (!sl.hasChunkAt(new BlockPos(x, (int) py, z))) continue;
+                if (openFlat(sl, x, z, py)) return new Vec3(x + 0.5, sl.getHeight(Heightmap.Types.MOTION_BLOCKING, x, z), z + 0.5);
+            }
+        return null;
+    }
+
+    /** Open sky and flat ground at about height y over the whole helicopter (its centre and 8 points out to its rotor's reach). */
+    private static boolean openFlat(ServerLevel sl, int x, int z, double y) {
+        int g = sl.getHeight(Heightmap.Types.MOTION_BLOCKING, x, z);
+        if (Math.abs(g - y) > 2) return false;
+        for (int[] c : new int[][]{{5, 5}, {-5, 5}, {5, -5}, {-5, -5}, {0, 7}, {0, -7}, {7, 0}, {-7, 0}}) {
+            if (!sl.hasChunkAt(new BlockPos(x + c[0], (int) y, z + c[1]))) return false;
+            if (Math.abs(sl.getHeight(Heightmap.Types.MOTION_BLOCKING, x + c[0], z + c[1]) - g) > 2) return false;
+        }
+        return true;
+    }
+
+    private static String compass(Vec3 d) {
+        String[] n = {"south", "south-west", "west", "north-west", "north", "north-east", "east", "south-east"};
+        double deg = Math.toDegrees(Math.atan2(-d.x, d.z));
+        return n[Math.floorMod((int) Math.round(deg / 45.0), 8)];
+    }
 
     /** The ground under the skids is within 1 block of level at the four corners. */
     private boolean flatBelow() {

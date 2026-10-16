@@ -137,6 +137,8 @@ public class WarMachinesClient implements ClientModInitializer {
         int w = militiaWave;
         if (mc.player == null || w <= 0) { militiaHudText = ""; return; }
         String text = "City militia: wave " + w;
+        militiaHudText = text;
+        if (panel.war()) return;   // phase 14: in a war it is a line of the war panel (drawn here it covered the panel's lines)
         var font = mc.font;
         int x = (g.guiWidth() - font.width(text)) / 2, y = 22;
         g.fill(x - 4, y - 3, x + font.width(text) + 4, y + font.lineHeight + 1, 0x80000000);
@@ -173,6 +175,7 @@ public class WarMachinesClient implements ClientModInitializer {
             cols.add(pl.fighting() ? 0xFFFF5050 : 0xFFFFA030);
             lines.add("Army " + pl.army() + "    City " + pl.city() + "    Flag " + pl.flagPct() + "%");
             cols.add(0xFFE0E0E0);
+            if (militiaWave > 0) { lines.add("City militia: wave " + militiaWave); cols.add(0xFFFFD060); }
         } else { lines.add("PEACE"); cols.add(0xFF60E060); }
         // what he is in
         String you;

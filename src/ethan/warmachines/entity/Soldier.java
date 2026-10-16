@@ -486,7 +486,8 @@ public class Soldier extends PathfinderMob implements Side.Sided {
         // (phase 14: while the fight waits for him nobody fires back either: a golem's blocked swing no longer starts a duel)
         boolean held = War.active() && !War.fighting();
         boolean mayFight = (held ? tankGun : War.fighting() || hitByCityRecently(now) || tankGun) || forced != null;
-        if (held && target != null && target != forced && !(target instanceof net.minecraft.world.entity.monster.Enemy)) { target = null; targetVisible = false; }   // the big tank's gunners: monsters only
+        if (held && target != null && target != forced && !(target instanceof net.minecraft.world.entity.monster.Enemy)) { target = null; targetVisible = false; }
+        if (held) lastTargetPos = null;   // phase 14 (T-WH7): no suppressing fire at where the city's men were while the fight waits   // the big tank's gunners: monsters only
         // in a helicopter only a door gunner fights (the pilot flies, the cabin waits for the jump); a pilot never fires; nor does anyone under a canopy;
         // in any other machine only the man at a mounted gun and the big tank's crew at their windows
         if (kind() == Kind.PILOT || veh instanceof Parachute || heli && !(kind() == Kind.GUNNER && gunSeat)) mayFight = false;
@@ -543,7 +544,7 @@ public class Soldier extends PathfinderMob implements Side.Sided {
             Vec3 aimAt = aimPoint(target);
             face(aimAt);
             if (reloadDoneAt == 0 && raysThisTick == 0 && now >= nextShotAt) tryFire(level, now, gun, aimAt, seated);
-        } else if (mayFight && War.active() && gun == ModItems.MACHINE_GUN && lastTargetPos != null && now - lastSawTarget >= 10 && now - lastSawTarget <= SUPPRESS_TICKS
+        } else if (mayFight && War.fighting() && gun == ModItems.MACHINE_GUN && lastTargetPos != null && now - lastSawTarget >= 10 && now - lastSawTarget <= SUPPRESS_TICKS
                 && !tacRun && reloadDoneAt == 0 && raysThisTick == 0 && now >= nextShotAt && distanceToSqr(lastTargetPos) < range * range) {
             // phase 11D, suppressing fire: the machine gunner keeps firing at where the enemy was last seen (the rounds make
             // the city's men there duck: Tactics.suppress at each burst)

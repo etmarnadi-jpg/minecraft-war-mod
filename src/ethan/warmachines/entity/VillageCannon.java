@@ -189,6 +189,8 @@ public class VillageCannon extends SiegeEngine {
 
     private void flakBursts(ServerLevel level, long now) {
         if (bursts.isEmpty()) return;
+        // phase 14 (T-WH7): flak still to burst when the fight stopped to wait for him never bursts
+        if (War.active() && !War.fighting()) { bursts.clear(); return; }
         var it = bursts.iterator();
         while (it.hasNext()) {
             long[] b = it.next();

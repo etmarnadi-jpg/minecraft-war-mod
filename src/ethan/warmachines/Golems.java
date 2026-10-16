@@ -37,7 +37,7 @@ public final class Golems {
     /** The target the war gave each golem (dropped again in peace). */
     private static final Map<IronGolem, LivingEntity> WAR_TARGET = new WeakHashMap<>();
     /** Self-test: golems buffed so far, war targets set, golems sent to the gate. */
-    public static int buffed, warTargets, sentToGate;
+    public static int buffed, warTargets, sentToGate, standDownLogs;
 
     public static void init() {
         net.fabricmc.fabric.api.event.lifecycle.v1.ServerEntityEvents.ENTITY_LOAD.register((e, level) -> {
@@ -81,8 +81,23 @@ public final class Golems {
         for (IronGolem g : work) {
             if (g.isRemoved() || !g.isAlive() || !(g.level() instanceof ServerLevel level)) continue;
             long now = level.getGameTime();
+            // phase 14 (T-WH7): while the fight waits for him a golem stands down at once (every tick, its anger gone too),
+            // so it never swings at a soldier or a tank in the wait; he himself it may still fight
+            if (War.active() && !War.fighting() && g.getTarget() != null && Side.of(g.getTarget()) == Side.Team.MILITARY
+                    && !(g.getTarget() instanceof net.minecraft.world.entity.player.Player)) {
+                if (standDownLogs < 12) {
+                    standDownLogs++;
+                    LivingEntity t = g.getTarget();
+                    System.out.println("[war] golem stand-down: " + g.blockPosition().toShortString() + " had " + t.getType().toShortString() + " " + Math.round(g.distanceTo(t))
+                            + " away; hurt by " + (g.getLastHurtByMob() == null ? "none" : g.getLastHurtByMob().getType().toShortString() + " " + (g.tickCount - g.getLastHurtByMobTimestamp()) + " ticks ago")
+                            + ", angry " + g.isAngry() + ", test " + Tactics.testOn + ", order " + Tactics.hasGolemOrder(g) + ", persistent " + g.getPersistentAngerTarget());
+                }
+                g.setTarget(null); g.stopBeingAngry(); g.getNavigation().stop(); WAR_TARGET.remove(g);
+            }
             if ((now + g.getId()) % 10 != 0) continue;
-            if ((war || Tactics.testOn) && Tactics.golemOrder(level, g, now)) continue;   // phase 11D: out on a sortie, or in the breach
+            // phase 11D: out on a sortie, or in the breach; phase 14 (T-WH7): never while the fight waits for him (the order
+            // picked a soldier every 10 ticks, and the golem swung before the stand-down above dropped it)
+            if ((war || Tactics.testOn && !War.active()) && Tactics.golemOrder(level, g, now)) continue;
             if (!war) {
                 // peace: the war's targets are dropped (a provoked golem keeps the player who hit it: Village.provoke)
                 LivingEntity t = WAR_TARGET.remove(g);

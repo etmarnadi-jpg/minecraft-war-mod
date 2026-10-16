@@ -181,11 +181,14 @@ public final class WithHimTests {
             if (t >= 10 && t < 14) mc.options.keyUse.setDown(true);
             else mc.options.keyUse.setDown(false);
         }
-        if (pendingShot != null) { JetViewTests.hideHud(mc, false); JetViewTests.shot(mc, pendingShot); pendingShot = null; }
+        // a picture right after he got in waits until his own screen shows him aboard (1.5 s)
+        if (pendingShot != null && shotNotBefore < 0) shotNotBefore = now(mc) + (pendingShot.contains("came-back") || pendingShot.contains("after-respawn") ? 30 : 0);
+        if (pendingShot != null && now(mc) >= shotNotBefore) { JetViewTests.hideHud(mc, false); JetViewTests.shot(mc, pendingShot); pendingShot = null; shotNotBefore = -1; }
         return false;
     }
 
     private static volatile String pendingShot;
+    private static volatile long shotNotBefore = -1;
     private static long droppedAt = -1;
     private static boolean stopChecked;
 
@@ -288,7 +291,9 @@ public final class WithHimTests {
                 Helicopter h = captain(l);
                 if (boardAt < 0 && h != null && t > 20 && p.isAlive()) {
                     double dh = Math.hypot(h.getX() - p.getX(), h.getZ() - p.getZ());
-                    if (dh < 10 && h.getY() - p.getY() < 6) {
+                    // by him, or (he is under a roof) landed on open ground at his level that he walks out to
+                    if (dh < 10 && h.getY() - p.getY() < 6 || dh < 45 && Math.abs(h.getY() - p.getY()) < 4 && h.lowOrLanded()) {
+                        if (dh >= 10) why += "; he was under a roof: it landed on open ground " + Math.round(dh) + " blocks away and he walked out to it";
                         // a right-click on it, like him
                         p.teleportTo(h.getX() + 2.5, p.getY(), h.getZ());
                         h.interact(p, net.minecraft.world.InteractionHand.MAIN_HAND, new Vec3(0.5, 1.0, 0.0));

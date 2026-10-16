@@ -507,6 +507,8 @@ public final class Tactics {
 
     // ------------------------------------------------------------------ golems' orders (sortie, plug)
     /** Golems.tick asks: a golem with an order goes for the army near its spot, else walks to the spot. True if it has one. */
+    public static boolean hasGolemOrder(IronGolem g) { return GOLEM.containsKey(g); }
+
     public static boolean golemOrder(ServerLevel l, IronGolem g, long now) {
         Object[] o = GOLEM.get(g);
         if (o == null) return false;

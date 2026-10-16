@@ -12,8 +12,9 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * War spec 08: the city's militia. In war, a wave every {@link #period} ticks (105 s; 90 s before the phase 11 fairness tuning), at most {@link #MAX_WAVES} waves:
- * each is 6 swordsmen, 4 archers and 1 knight, half at the keep (the city centre) and half at the barracks
+ * War spec 08: the city's militia. In war, a wave every {@link #period} ticks (75 s since 15 Oct 2026; the first one after
+ * 45 s), at most {@link #MAX_WAVES} waves, waiting while the fight waits for him: each is {@link #SWORDS} swordsmen,
+ * {@link #ARCHERS} archers and {@link #KNIGHTS} knights, half at the keep (the city centre) and half at the barracks
  * ({@link #setBarracks}; the gate if none). Never more than {@link #CAP} wave fighters alive at once. Waves stop when
  * the war ends. Every player sees "City militia: wave N" (MilitiaPayload) while a war has had a wave.
  */

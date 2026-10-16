@@ -113,7 +113,8 @@ public final class Shooting {
         BlockHitResult blockHit = level.clip(new ClipContext(from, to, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, shooter));
         Vec3 end = blockHit.getType() == HitResult.Type.MISS ? to : blockHit.getLocation();
         EntityHitResult entityHit = ProjectileUtil.getEntityHitResult(level, shooter, from, end, new AABB(from, end).inflate(1.0),
-                e -> !e.isSpectator() && e.isPickable() && e != shooter && e != ignore && e.getRootVehicle() != ignore, 0.5f);
+                e -> !e.isSpectator() && e.isPickable() && e != shooter && e != ignore && e.getRootVehicle() != ignore
+                        && !Side.friendly(shooter, e), 0.5f);   // a shell flies past its own side (friendly fire is off)
         Vec3 impact = entityHit != null ? entityHit.getLocation() : end;
         boolean hit = entityHit != null || blockHit.getType() != HitResult.Type.MISS;
         if (entityHit != null) {
@@ -345,7 +346,7 @@ public final class Shooting {
         // and its crew at the pintle guns shoot out past their own tank and everyone aboard it
         Entity root = shooter.getRootVehicle();
         if (root instanceof ethan.warmachines.entity.BigTank && (e == root || e.getRootVehicle() == root)) return true;
-        if (shooter instanceof net.minecraft.world.entity.player.Player) return e instanceof ethan.warmachines.entity.Soldier;
+        // his rounds and every unit's fly past their own side (Ethan, 15 Oct 2026: friendly fire off): soldiers, machines, him
         return Side.friendly(shooter, e);
     }
 

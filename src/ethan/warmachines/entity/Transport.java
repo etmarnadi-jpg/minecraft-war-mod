@@ -256,6 +256,7 @@ public abstract class Transport extends Car {
         int k = 0;
         for (Soldier so : soldiersAboard()) {
             if (isGunnerSeat(seatOf(so))) continue;   // a gunner stays at his gun
+            if (seatOf(so) == 0) continue;   // phase 14: the driver stays at the wheel (the machine drives on with the army)
             so.stopRiding();
             // spread them a little behind the machine so they do not stand in one block
             Vec3 p = so.position().add(meshDir((k % 3 - 1) * 1.1, 0, (k / 3) * 0.9));

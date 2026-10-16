@@ -330,7 +330,6 @@ public final class Projectiles {
         }
         if (!p.warned && (p.kind == Kind.BOMB || p.kind == Kind.BOULDER || p.kind == Kind.ARTY_SHELL) && p.age % 4 == 1 && War.active()) warn(p);
         double radius = p.kind == Kind.DOOM_GIANT ? 2.2 : p.kind == Kind.DOOM_BALL ? 0.7 : p.kind == Kind.BOULDER ? 0.6 : 0.5;
-        boolean sided = p.kind == Kind.CANNONBALL || p.kind == Kind.BOULDER || p.kind == Kind.ARTY_SHELL || p.kind == Kind.BOLT;   // flies through its own side
         int sub = (int) Math.ceil(p.vel.length() / 1.2);
         Vec3 stepV = p.vel.scale(1.0 / sub);
         for (int i = 0; i < sub; i++) {
@@ -341,7 +340,7 @@ public final class Projectiles {
             EntityHitResult eh = ProjectileUtil.getEntityHitResult(p.level, p.owner, p.pos, next,
                     new AABB(p.pos, next).inflate(radius + 0.6),
                     e -> !e.isSpectator() && e.isPickable() && e != p.owner && e != ignore && !e.isPassengerOfSameVehicle(p.owner)
-                            && !(sided && Side.friendly(p.owner, e)),
+                            && !Side.friendly(p.owner, e),   // every shot flies through its own side (friendly fire is off, Ethan 15 Oct 2026)
                     (float) radius);
             Vec3 hit = null;
             Entity victim = null;
@@ -352,7 +351,8 @@ public final class Projectiles {
             }
             trail(p, hit != null ? hit : next);
             if (hit != null) {
-                detonate(p, hit, victim);
+                LANDING = true;
+                try { detonate(p, hit, victim); } finally { LANDING = false; }
                 return false;
             }
             p.pos = next;
@@ -429,6 +429,9 @@ public final class Projectiles {
             }
         }
     }
+
+    /** True while a shot that was flying lands (its hits count as "already in the air" if the fight just stopped). */
+    public static boolean LANDING;
 
     private static void detonate(P p, Vec3 at, Entity victim) {
         exploded++;

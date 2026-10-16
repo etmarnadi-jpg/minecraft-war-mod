@@ -326,7 +326,15 @@ public final class FixTests {
             d1.hurtServer(l, ds.playerAttack(pl), 6f);
             d3.hurtServer(l, ds.mobAttack(s1), 6f);
             boolean enemy = d1.getHealth() < e1 && d3.getHealth() < e3;
-            pass(wrong.isEmpty() && enemy && guard, "T-E16 (Ethan) friendly fire is off: " + (wrong.isEmpty() ? "no hit on its own side did damage (8 kinds)" : String.join("; ", wrong))
+            // his bullet flies past two of his soldiers and hits the city fighter behind them
+            d3.setPos(s1.position().add(4, 0, 0));
+            s2.setPos(s1.position().add(2, 0, 0));
+            float p3 = d3.getHealth(), ps1 = s1.getHealth(), ps2 = s2.getHealth();
+            ethan.warmachines.Shooting.shoot((net.minecraft.world.entity.LivingEntity) pl, s1.position().add(-3, 1.0, 0), new Vec3(1, 0, 0), 12, 0f, 4f, 0f,
+                    net.minecraft.sounds.SoundEvents.ARROW_HIT, 1f, 0.2f, 0);
+            boolean past = d3.getHealth() < p3 && s1.getHealth() >= ps1 && s2.getHealth() >= ps2;
+            if (!past) wrong.add("his bullet past two soldiers: the city fighter lost " + f1(p3 - d3.getHealth()) + ", the soldiers " + f1(ps1 - s1.getHealth()) + " and " + f1(ps2 - s2.getHealth()));
+            pass(wrong.isEmpty() && enemy && guard, "T-E16 (Ethan) friendly fire is off: " + (wrong.isEmpty() ? "no hit on its own side did damage (8 kinds), his bullet flew past 2 soldiers and hit the city fighter behind" : String.join("; ", wrong))
                     + "; the enemy is still hurt " + enemy + " (his gun on a city fighter " + f1(e1 - d1.getHealth()) + ", a soldier's shot " + f1(e3 - d3.getHealth()) + "); the war's guard kept off the golem's hit " + guard + " (" + ethan.warmachines.WarMachines.friendlyBlocked + " in all)");
         } finally { s1.discard(); s2.discard(); d1.discard(); d2.discard(); d3.discard(); }
     }

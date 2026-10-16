@@ -223,7 +223,8 @@ public final class WarManager {
         }
         if (!war) musterAt = -1;
         if (!war && running) end(l, now);
-        if (now % 20 == 11) sendPanels(server, l, now);
+        if (now % 20 == 11) sendPanels(server, l, now, false);
+        else if (now % 4 == 3) sendPanels(server, l, now, true);   // phase 14: what he should do now changed (he got in): at once
         // phase 11F: a destroyed Captain's helicopter is replaced on the helipad after its 120 s (war or peace)
         if (now % 100 == 47 && ethan.warmachines.entity.Helicopter.captainLostAt >= 0) ethan.warmachines.entity.Helicopter.ensureCaptain(l, false);
         if (now % 40 == 17) ItemSweep.sweep(l);   // phase 14: the war's loose blocks into fuller stacks (lag; nothing lost)
@@ -573,12 +574,15 @@ public final class WarManager {
     }
 
     /** Phase 14: the war panel's facts for every player, once a second. */
-    private static void sendPanels(MinecraftServer server, ServerLevel l, long now) {
+    private static final java.util.Map<java.util.UUID, String> SENT_TODO = new java.util.concurrent.ConcurrentHashMap<>();
+    private static void sendPanels(MinecraftServer server, ServerLevel l, long now, boolean changedOnly) {
         boolean war = War.active();
         int secs = war ? (int) Math.max(0, (now - War.startedAt()) / 20) : 0;
         int flag = Flag.FULL > 0 ? Math.round(100f * Flag.progress / Flag.FULL) : 0;
         for (net.minecraft.server.level.ServerPlayer p : server.getPlayerList().getPlayers()) {
             String todo = todoFor(p, war);
+            if (changedOnly && todo.equals(SENT_TODO.get(p.getUUID()))) continue;
+            SENT_TODO.put(p.getUUID(), todo);
             lastTodo = todo;
             net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking.send(p, new WarPanelPayload(war, War.fighting(), secs,
                     war ? Medals.lastMilitaryUnits : 0, war ? Medals.lastCityFighters : 0, war ? Math.max(0, Math.min(100, flag)) : 0, todo));
@@ -614,7 +618,7 @@ public final class WarManager {
             return true;
         }
         if (!Side.enemies(victim, a)) return false;
-        if (src.getDirectEntity() != null && src.getDirectEntity() != a && inFlight(victim.level().getGameTime())) { heldInFlight++; return true; }
+        if ((Projectiles.LANDING || src.getDirectEntity() != null && src.getDirectEntity() != a) && inFlight(victim.level().getGameTime())) { heldInFlight++; return true; }
         heldHits++;
         heldBy(a.getType().toShortString() + (src.getDirectEntity() != null && src.getDirectEntity() != a ? "/" + src.getDirectEntity().getType().toShortString() : "") + " hit " + victim.getType().toShortString());
         return true;
@@ -1093,7 +1097,9 @@ public final class WarManager {
                 near.merge((ahead > 0 ? "ahead " : "behind ") + e.getType().toShortString() + (e.getVehicle() != null ? " (riding)" : ""), 1, Integer::sum);
             }
             System.out.println("[war] stuck: " + u.role + " at " + m.blockPosition().toShortString() + " for 10 s, going to " + BlockPos.containing(p).toShortString()
-                    + " (" + (int) dist + " away), round it within 9: " + near + ", the block ahead " + m.level().getBlockState(BlockPos.containing(m.position().add(f.scale(m.getBbWidth() / 2 + 1)).add(0, 1, 0))).getBlock().getDescriptionId());
+                    + " (" + (int) dist + " away), round it within 9: " + near + ", the block ahead " + m.level().getBlockState(BlockPos.containing(m.position().add(f.scale(m.getBbWidth() / 2 + 1)).add(0, 1, 0))).getBlock().getDescriptionId()
+                    + ", at its feet ahead " + m.level().getBlockState(BlockPos.containing(m.position().add(f.scale(m.getBbWidth() / 2 + 1)).add(0, 0.2, 0))).getBlock().getDescriptionId()
+                    + ", bumping " + m.horizontalCollision + ", facing off by " + Math.round(Mth.wrapDegrees(m.getYRot() - yawTo(d))) + ", departs in " + (u.departAt - now) / 20 + " s, backing " + (now < u.backUntil));
         }
         if (noProg >= 200 && noProg % 200 == 0)
             System.out.println("[war] stuck: " + u.role + " at " + m.blockPosition().toShortString() + " for " + noProg / 20 + " s, going to " + BlockPos.containing(p).toShortString()
@@ -1483,6 +1489,13 @@ public final class WarManager {
                         }
                         int got = tr.unload(null);
                         unloads += got;
+                        // phase 14 (Ethan: never left out): he rode with the squad, so he gets out with them; before, he was
+                        // left sitting in the truck as it drove back behind the line
+                        for (Entity pe : new ArrayList<>(tr.getPassengers())) if (pe instanceof net.minecraft.server.level.ServerPlayer sp) {
+                            sp.stopRiding();
+                            sp.sendSystemMessage(net.minecraft.network.chat.Component.literal("Your squad is out at the front: fight with them (the Captain's helicopter comes if you want a ride)"), true);
+                            System.out.println("[war] he gets out with his squad at the front");
+                        }
                         for (Unit su : UNITS) if ((su.role == Role.TROOP || su.role == Role.SNIPER) && su.e.getVehicle() == null && su.lastOrder == null) soldier(l, su, (Soldier) su.e, now);
                         System.out.println("[war] a transport unloads " + got + " soldiers 45 from the gate");
                         // phase 14 (Ethan: "all vehicles ... always moving out during war and never ever stationary"): it stays with

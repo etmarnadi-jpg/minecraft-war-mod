@@ -297,7 +297,8 @@ public class VillageDefender extends PathfinderMob implements Side.Sided {
         LivingEntity cur = getTarget();
         boolean war = War.fighting();
         // drop a target that is gone, unfair, or (in peace) on the other side and not one who just hit me
-        if (cur != null && (!cur.isAlive() || !fair(cur) || (!war && Side.of(cur) == Side.Team.MILITARY && !hitBy(cur, now)))) {
+        // phase 14 (T-WH7): while the fight waits for him, not even one who just hit me (he himself excepted)
+        if (cur != null && (!cur.isAlive() || !fair(cur) || (!war && Side.of(cur) == Side.Team.MILITARY && (!hitBy(cur, now) || waitsFor(cur))))) {
             setTarget(null);
             cur = null;
         }
@@ -353,7 +354,7 @@ public class VillageDefender extends PathfinderMob implements Side.Sided {
         }
         if (cur == null) {
             LivingEntity h = getLastHurtByMob();
-            if (h != null && hitBy(h, now) && h.isAlive() && fair(h)) { setTarget(h); cur = h; }
+            if (h != null && hitBy(h, now) && h.isAlive() && fair(h) && !waitsFor(h)) { setTarget(h); cur = h; }
         }
         if (cur != null) return;
         var nav = getNavigation();
@@ -425,7 +426,7 @@ public class VillageDefender extends PathfinderMob implements Side.Sided {
                     if (e.getRootVehicle() instanceof LivingEntity v && Side.of(v) == Side.Team.MILITARY) t = v; else continue;
                 }
             } else if (!(e instanceof net.minecraft.world.entity.monster.Enemy && Side.of(e) == Side.Team.NONE && e.distanceToSqr(post.getX(), post.getY(), post.getZ()) < MONSTERS * MONSTERS * 4)
-                    && !(hitBy(e, now) && fair(e))) continue;
+                    && !(hitBy(e, now) && fair(e) && !waitsFor(e))) continue;
             if (distanceToSqr(t) <= ARCHER_RANGE * ARCHER_RANGE && !found.contains(t)) found.add(t);
         }
         // men first: an arrow does next to nothing to armour, so a tank or a Humvee counts as 40 blocks farther off
@@ -511,6 +512,11 @@ public class VillageDefender extends PathfinderMob implements Side.Sided {
             vx *= 0.99; vy *= 0.99; vy -= 0.05;
         }
         return new double[]{Double.NaN, Double.NaN, Double.NaN};
+    }
+
+    /** The war waits for him: one of the army's units (not him) is no one to fight back at now. */
+    private static boolean waitsFor(LivingEntity e) {
+        return War.active() && !War.fighting() && Side.of(e) == Side.Team.MILITARY && !(e instanceof net.minecraft.world.entity.player.Player);
     }
 
     private boolean hitBy(LivingEntity e, long now) {
