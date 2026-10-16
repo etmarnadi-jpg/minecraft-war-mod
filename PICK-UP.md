@@ -63,3 +63,6 @@ Last full self-test before the village work: 47/47. Later runs: test 34 (Shift+S
 
 ## Play copy (13 Oct)
 ~/builds/minecraft-play = Ethan's own frozen copy (Spotlight "java play"). Build/agents/tests use only the real folder and testrun/. Refresh its mod jar with ~/builds/minecraft-play/refresh-mod.sh (needs the play game closed).
+
+## 15 Oct 22:10 (manager, Sonnet 5.5)
+Phase 11F builder STOPPED (Ethan: a local Opus 5.5 high session without subagents does the deep fix). Everything is on GitHub (private): https://github.com/etmarnadi-jpg/minecraft-war-mod (see war/GITHUB.md). Start the Opus session with war/OPUS-SESSION-PROMPT.md (also on the clipboard) and war/ETHAN-COMPLAINTS.md. Installed + in Java Play: jar ec4df5ab5fa8 (passenger-only, seatThePlayer at war start, Captain flies to the fight, full kit incl. ender-chest overflow, keepMoving). Known failing checks: T-E11 (jet now refuses the player: test needs a hook), T-E13 big tank (walk-in path), T-S5, T-E1 in the plain world. Not verified in the real game: seatThePlayer, Captain flight, keepMoving over a full war.
