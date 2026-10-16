@@ -100,6 +100,13 @@ public final class Radio {
             else note("captain refused");
             return;
         }
+        // Ethan, 15 Oct 2026 ("the captain isn't coming to me"): a second press while it is still on its way used to switch it to FOLLOW,
+        // which stopped it where it was; now it just says it is coming
+        if (h.mode() == Helicopter.Mode.CALL && p.getVehicle() != h) {
+            p.sendSystemMessage(Component.literal(String.format(java.util.Locale.ROOT, "Captain: already on my way, %d blocks", (int) h.distanceTo(p))).withStyle(ChatFormatting.AQUA));
+            note("captain already coming");
+            return;
+        }
         int o = Math.floorMod(ORDER.getOrDefault(p.getUUID(), -1) + 1, ORDERS.length);
         ORDER.put(p.getUUID(), o);
         h.order(ORDERS[o]);
