@@ -126,9 +126,36 @@ public class HeliRenderer extends EntityRenderer<Helicopter, HeliRenderer.State>
             s.pivot[seat] = e.gunPivot(seat);
             s.gunYaw[seat] = Mth.wrapDegrees(e.drawGunYaw(seat, partial) - s.yaw);
             s.gunPitch[seat] = e.drawGunPitch(seat, partial);
+            if (o instanceof net.minecraft.world.entity.player.Player pl && (s.pitchUp != 0f || s.roll != 0f)) aimAlongView(e, s, seat, pl, partial);
             s.firing[seat] = (fire & (1 << seat)) != 0;
         }
     }
+
+    private static final org.joml.Quaternionf AIM_Q = new org.joml.Quaternionf(), AIM_Q0 = new org.joml.Quaternionf();
+    private static final org.joml.Vector3f AIM_V = new org.joml.Vector3f();
+
+    /**
+     * Phase 14 (withme run 18's pictures: at the Captain's ramp gun in flight the gun's body stood over his sights, a
+     * quarter of his view): a player's gun is turned in the helicopter's own frame, and with the helicopter tipped forward
+     * (or banked) that frame is tipped too, so the gun pointed 10 to 15 degrees off where he looks. His gun is drawn along
+     * his real line of sight: his look is taken into the tipped frame and back out as the yaw and pitch of the level one.
+     */
+    static void aimAlongView(Helicopter e, State s, int seat, net.minecraft.world.entity.player.Player pl, float partial) {
+        float vy = pl.getViewYRot(partial) * Mth.DEG_TO_RAD, vp = pl.getViewXRot(partial) * Mth.DEG_TO_RAD;
+        AIM_V.set(-Mth.sin(vy) * Mth.cos(vp), -Mth.sin(vp), Mth.cos(vy) * Mth.cos(vp));
+        AIM_Q.rotationY((180f - s.yaw) * Mth.DEG_TO_RAD).rotateX(s.pitchUp * Mth.DEG_TO_RAD).rotateZ(-s.roll * Mth.DEG_TO_RAD).conjugate();
+        AIM_Q0.rotationY((180f - s.yaw) * Mth.DEG_TO_RAD);
+        AIM_Q.transform(AIM_V);
+        AIM_Q0.transform(AIM_V);
+        float yaw = (float) Math.toDegrees(Math.atan2(-AIM_V.x, AIM_V.z));
+        float pitch = (float) Math.toDegrees(-Math.asin(Mth.clamp(AIM_V.y, -1f, 1f)));
+        s.gunYaw[seat] = Mth.wrapDegrees(e.clampGunYaw(seat, yaw) - s.yaw);
+        s.gunPitch[seat] = e.clampGunPitch(seat, pitch);
+        aimed++;
+    }
+
+    /** Self-test: guns drawn along a player's line of sight in a tipped helicopter. */
+    public static int aimed;
 
     @Override
     public void submit(State s, PoseStack pose, SubmitNodeCollector out, CameraRenderState camera) {

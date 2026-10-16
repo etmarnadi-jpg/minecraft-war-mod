@@ -69,6 +69,8 @@ public final class VisTests {
             new Case("heli_cabin", "heli", 5, FLR, FLR_N),
             // phase 14: his own seat, the Captain's ramp gun, looking out of the back (withme run 17: the tail cone over his sights)
             new Case("captain_ramp_gun", "captain", 1, new float[]{180f, 130f, -130f}, new String[]{"out", "outright", "outleft"}),
+            // phase 14 (withme run 18's pictures): the same, the helicopter tipped 12 degrees nose down as in forward flight
+            new Case("captain_ramp_tipped", "captain_tip", 1, new float[]{180f, 130f, -130f}, new String[]{"out", "outright", "outleft"}),
             new Case("car_passenger", "car", 1, FLR, FLR_N),
             new Case("humvee_gun_passenger", "humvee_gun", 1, FLR, FLR_N),
             new Case("humvee_gun_rear", "humvee_gun", 2, FLR, FLR_N),
@@ -107,7 +109,7 @@ public final class VisTests {
 
     static EntityType<? extends Entity> typeOf(String k) {
         return switch (k) {
-            case "heli", "captain" -> ModEntities.HELICOPTER;
+            case "heli", "captain", "captain_tip" -> ModEntities.HELICOPTER;
             case "car" -> ModEntities.CAR;
             case "humvee_gun" -> ModEntities.HUMVEE_GUN;
             case "humvee_troop" -> ModEntities.HUMVEE_TROOP;
@@ -137,7 +139,10 @@ public final class VisTests {
         Entity v = typeOf(c.type).create(l, EntitySpawnReason.COMMAND);
         v.snapTo(at(0, 0, 0).x, at(0, 0, 0).y, at(0, 0, 0).z, 180f, 0f);
         if (v instanceof FighterJet j) j.displayPose(0f, 0f, true);
-        if ("captain".equals(c.type) && v instanceof ethan.warmachines.entity.Helicopter h) h.makeCaptain(null);
+        if (c.type.startsWith("captain") && v instanceof ethan.warmachines.entity.Helicopter h) {
+            h.makeCaptain(null);
+            h.displayPose(0f, TIP.equals(c.type) ? TIP_PITCH : 0f, 0f);   // held, no flight (its AI pilot lifted it off in vis runs 4 and 5)
+        }
         l.addFreshEntity(v);
         sv = v;
         np.setGameMode(net.minecraft.world.level.GameType.SURVIVAL);
@@ -162,10 +167,14 @@ public final class VisTests {
     }
 
     /** Every client tick: the vehicle stays still, nose north; the look is held. */
+    static final String TIP = "captain_tip";
+    static final float TIP_PITCH = 12f;
+
     static void hold(Minecraft mc, Case c, float look) {
         Entity v = cv(mc, c);
         if (v == null) return;
         v.setYRot(180f); v.yRotO = 180f;
+        if (TIP.equals(c.type)) { v.setXRot(TIP_PITCH); v.xRotO = TIP_PITCH; }
         v.setDeltaMovement(Vec3.ZERO);
         if (v instanceof Machine m) { m.yBodyRot = 180f; m.yBodyRotO = 180f; }
         float yaw = 180f + look;
@@ -243,13 +252,13 @@ public final class VisTests {
         float look = c.looks[li];
         String label = c.labels[li];
         hold(mc, c, look);
-        if ("captain".equals(c.type) && sv != null) {
+        if (c.type.startsWith("captain") && sv != null) {
             // vis runs 4 and 5: the Captain's helicopter takes an AI pilot and lifted off (30 blocks up, turning) while the
             // pictures were taken; it is held on the ground where it was put, nose north
             Entity h = sv;
             server.execute(() -> {
                 Vec3 a = at(0, 0, 0);
-                h.snapTo(a.x, a.y, a.z, 180f, 0f);
+                h.snapTo(a.x, a.y, a.z, 180f, TIP.equals(c.type) ? TIP_PITCH : 0f);
                 h.setDeltaMovement(Vec3.ZERO);
                 h.needsSync = true;
             });
