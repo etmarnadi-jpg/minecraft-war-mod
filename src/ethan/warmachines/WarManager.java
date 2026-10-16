@@ -220,6 +220,7 @@ public final class WarManager {
         long t = System.nanoTime();
         try {
             Set<Long> tickets = (now % 20 == 0) ? new HashSet<>() : null;
+            boolean gated = running && gateHolds(l, now);
             if (running) {
                 if (now % 40 == 3) refreshCity(l, now);
                 if (now % 40 == 23) checkEnd(server, l, now);
@@ -248,7 +249,7 @@ public final class WarManager {
                 }
                 long ut = System.nanoTime(), sh0 = Shooting.shellNanos;
                 try {
-                    if (running) warStep(l, u, i, now);
+                    if (running) { if (!gated) warStep(l, u, i, now); }
                     else homeStep(l, u, i, now);
                 } catch (RuntimeException ex) {
                     errors++;
@@ -405,6 +406,7 @@ public final class WarManager {
      * or truck of the motor pool, else a tank's back seat; he is a passenger, never the driver or pilot, and Shift gets him off.
      */
     private static void seatThePlayer(ServerLevel l, List<Unit> pool) {
+        gateWho = null; gateStart = -1;
         net.minecraft.server.level.ServerPlayer who = null;
         double best = Double.MAX_VALUE;
         for (net.minecraft.server.level.ServerPlayer p : l.players()) {
@@ -412,7 +414,17 @@ public final class WarManager {
             double d = p.position().distanceToSqr(Vec3.atCenterOf(WarBuild.baseCentre));
             if (d < best) { best = d; who = p; }
         }
-        if (who == null || best > 400.0 * 400.0) return;
+        if (who == null) return;
+        if (best > 60.0 * 60.0) {
+            // Ethan, 15 Oct 2026 ("I want it to come to me before I attack the city, otherwise the attack happens without me"): he is away from the
+            // base, so the Captain's helicopter is sent to him and the army holds at the base until he is aboard something (or 5 minutes)
+            if (ethan.warmachines.entity.Helicopter.callCaptain(who) != null) {
+                gateWho = who.getUUID(); gateStart = l.getGameTime();
+                who.sendSystemMessage(net.minecraft.network.chat.Component.literal("WAR! The army waits for you. The Captain's helicopter is coming to you: get in. (/war captain calls it again)"), false);
+                System.out.println("[war] the army waits for the player (" + (int) Math.sqrt(best) + " blocks from the base); the Captain is sent to him");
+            }
+            return;
+        }
         Machine ride = null;
         String name = "";
         for (Helicopter h : l.getEntitiesOfClass(Helicopter.class, new AABB(Vec3.atCenterOf(WarBuild.baseCentre), Vec3.atCenterOf(WarBuild.baseCentre)).inflate(200, 120, 200), h -> h.isCaptain() && h.isAlive()))
@@ -424,6 +436,27 @@ public final class WarManager {
         who.sendSystemMessage(net.minecraft.network.chat.Component.literal("WAR! You ride with the army in " + name + ". The crew drive. Shift = get off, B = change seat."), false);
         who.sendSystemMessage(net.minecraft.network.chat.Component.literal("You ride with the army: Shift = get off"), true);
         System.out.println("[war] the player rides with the army in " + name);
+    }
+    private static UUID gateWho;
+    private static long gateStart = -1;
+    public static int gatedWars;
+
+    /** True while the army holds for the player to get aboard; on release every clock shifts by the wait. */
+    private static boolean gateHolds(ServerLevel l, long now) {
+        if (gateStart < 0) return false;
+        net.minecraft.server.level.ServerPlayer p = gateWho == null ? null : l.getServer().getPlayerList().getPlayer(gateWho);
+        boolean over = p == null || !p.isAlive() || p.getVehicle() != null || now - gateStart > 6000;
+        if (!over) {
+            if ((now - gateStart) % 400 == 200) p.sendSystemMessage(net.minecraft.network.chat.Component.literal("The army waits for you: get into the Captain's helicopter (/war captain)"), true);
+            return true;
+        }
+        long waited = now - gateStart;
+        for (Unit u : UNITS) u.departAt += waited;
+        t0 += waited;
+        gateStart = -1; gateWho = null; gatedWars++;
+        if (p != null) p.sendSystemMessage(net.minecraft.network.chat.Component.literal("The army moves out!"), true);
+        System.out.println("[war] the army moves out after waiting " + waited / 20 + " s for the player");
+        return false;
     }
     /** Self-test / log: wars in which the player was put in a vehicle at the start. */
     public static int playerSeated;
