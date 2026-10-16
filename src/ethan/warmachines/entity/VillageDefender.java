@@ -450,6 +450,8 @@ public class VillageDefender extends PathfinderMob implements Side.Sided {
     }
 
     /** One arrow at the target: lead for its motion, the angle found by flying the arrow (drag 0.99, gravity 0.05). */
+    /** Self-test: shots not taken because the target was out of the bow's reach. */
+    public static int outOfReach;
     private void loose(ServerLevel level, LivingEntity t) {
         ItemStack bow = getMainHandItem().isEmpty() ? new ItemStack(Items.BOW) : getMainHandItem();
         net.minecraft.world.entity.projectile.arrow.Arrow a = new net.minecraft.world.entity.projectile.arrow.Arrow(level, this, new ItemStack(Items.ARROW), bow);
@@ -468,6 +470,9 @@ public class VillageDefender extends PathfinderMob implements Side.Sided {
         double h = Math.hypot(aim.x - from.x, aim.z - from.z);
         double ang = sol[0];
         Vec3 dir = new Vec3((aim.x - from.x) / Math.max(1e-6, h) * Math.cos(ang), Math.sin(ang), (aim.z - from.z) / Math.max(1e-6, h) * Math.cos(ang));
+        // phase 11F: a target out of the bow's reach has no flight time (NaN), so the lead and the aim were NaN: the
+        // 192 "Invalid entity rotation: NaN" lines of 15 Oct were these arrows (they flew nowhere); no arrow is loosed then
+        if (!Double.isFinite(dir.x) || !Double.isFinite(dir.y) || !Double.isFinite(dir.z) || !Double.isFinite(sol[2])) { outOfReach++; return; }
         a.shoot(dir.x, dir.y, dir.z, (float) ARROW_SPEED, 1.0f);
         // the hit does ceil(speed x base damage): set the base so the arrow arriving at its impact speed does 7
         a.setBaseDamage((ARROW_DAMAGE - 0.01) / Math.max(0.5, sol[2]));

@@ -19,6 +19,8 @@ public class WarMachines implements ModInitializer {
         var inv = p.getInventory();
         for (int i = 0; i < inv.getContainerSize(); i++) if (inv.getItem(i).is(it)) return true;
         for (var slot : net.minecraft.world.entity.EquipmentSlot.values()) if (p.getItemBySlot(slot).is(it)) return true;   // worn gear counts
+        var ender = p.getEnderChestInventory();
+        for (int i = 0; i < ender.getContainerSize(); i++) if (ender.getItem(i).is(it)) return true;   // the kit's overflow waits there
         return false;
     }
 
@@ -33,11 +35,17 @@ public class WarMachines implements ModInitializer {
                 ModItems.COMBAT_HELMET, ModItems.TACTICAL_VEST, ModItems.COMBAT_PANTS, ModItems.COMBAT_BOOTS,
                 ModItems.HELICOPTER,   // phase 7
                 ModItems.SNIPER_RIFLE, ModItems.HUMVEE_GUN, ModItems.HUMVEE_TROOP, ModItems.TROOP_TRUCK, ModItems.HOWITZER,   // phase 8   // phase 5: the soldiers' gear, so he can wear it too
-                ModItems.COMMAND_RADIO, ModItems.FLARE_GUN, ModItems.SMOKE_GRENADE}) {   // phase 9 (8 smoke grenades)
+                ModItems.COMMAND_RADIO, ModItems.FLARE_GUN, ModItems.SMOKE_GRENADE,   // phase 9 (8 smoke grenades)
+                // Ethan, 15 Oct 2026: "give me all of the weapons and the vehicles and the military stuff in the inventory"
+                ModItems.CANNON, ModItems.CATAPULT, ModItems.RED_SMOKE_GRENADE,
+                ModItems.BLACK_COMBAT_HELMET, ModItems.BLACK_TACTICAL_VEST, ModItems.BLACK_COMBAT_PANTS, ModItems.BLACK_COMBAT_BOOTS,
+                ModItems.BULLET, ModItems.TANK_SHELL}) {
             boolean h = has(p, it);
             if (h) continue;
-            var st = new net.minecraft.world.item.ItemStack(it, it == ModItems.SMOKE_GRENADE ? 8 : 1);
-            if (!p.getInventory().add(st) && !st.isEmpty()) p.spawnAtLocation(p.level(), st);
+            int n = it == ModItems.SMOKE_GRENADE || it == ModItems.RED_SMOKE_GRENADE ? 8 : it == ModItems.BULLET ? 64 : it == ModItems.TANK_SHELL ? 16 : 1;
+            var st = new net.minecraft.world.item.ItemStack(it, n);
+            if (!p.getInventory().add(st) && !st.isEmpty()) p.getEnderChestInventory().addItem(st);   // a full bag: the rest waits in his ender chest
+            if (!st.isEmpty()) p.spawnAtLocation(p.level(), st);
         }
     }
 

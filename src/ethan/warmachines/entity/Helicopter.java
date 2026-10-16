@@ -150,6 +150,9 @@ public class Helicopter extends Machine implements GunMount {
 
     // ---- self-test counters ----
     public static int landings, hardLandings, wallHits, doorShots, playerDoorShots, refusedSeats, bailouts, crashes, drops, ejected;
+    /** Phase 11F self-test: riders who left up high by Shift (on a parachute); this helicopter's own door-gun shots. */
+    public static int shiftOffs;
+    public int shots;
     /** Phase 11C self-test: ropes put out and pulled in (per helicopter drop), men who took a rope; where the last ropes went out. */
     public static int ropesOut, ropesIn, ropeSlides;
     public static Vec3 lastRopeAt;
@@ -292,7 +295,15 @@ public class Helicopter extends Machine implements GunMount {
     @Override public boolean seatIsFree(int s) { return free(s); }
     @Override public double[] seatPointMesh(int s) { return s >= 0 && s < seats() ? seatMesh(s, isGunSeat(s) ? gunOutYaw(s) : getYRot()) : null; }
     @Override public boolean takeSeat(Entity e, int s) { return board(e, s); }
-    @Override public Entity driverOccupant() { return isCaptain() ? null : occupant(0); }
+    // phase 11F: the Captain's pilot is seat 0 like every other's (it was null for the Captain, so an empty pilot's seat
+    // was never refilled)
+    @Override public Entity driverOccupant() { return occupant(0); }
+    /** Phase 11F (Ethan: "the one left is for me"): a right-click on the Captain's helicopter puts him at the ramp gun (seat 1) while it is free. */
+    @Override
+    public int pickSeat(Player p) {
+        if (isCaptain() && free(1)) return 1;
+        return super.pickSeat(p);
+    }
     @Override
     public boolean moveSeat(Entity e, int s) {
         int old = seatOf(e);
@@ -322,7 +333,6 @@ public class Helicopter extends Machine implements GunMount {
         int door0 = firstDoorSeat(), cab0 = firstCabinSeat(), n = seats();
         if (e instanceof Player) {
             if (isCaptain()) { if (free(1)) return 1; }
-            else if (free(0)) return 0;
             for (int s = door0; s < cab0; s++) if (free(s)) return s;
             for (int s = cab0; s < n; s++) if (free(s)) return s;
             return -1;
@@ -528,6 +538,7 @@ public class Helicopter extends Machine implements GunMount {
         if (pitchDown > ARC_DOWN || pitchDown < -(isRampSeat(s) ? RAMP_UP : ARC_UP)) return null;
         if (fire) {
             doorShots++;
+            shots++;
             seatShots[s]++;
             entityData.set(DATA_FIRING, entityData.get(DATA_FIRING) | (1 << s));
             firingAt = tickCount;
@@ -595,9 +606,10 @@ public class Helicopter extends Machine implements GunMount {
                 ejected++;
                 k++;
             }
-            if (isCaptain() && owner != null) {
-                CAPTAINS.remove(owner);
-                CAPTAIN_LOST.put(owner, sl.getGameTime());
+            if (isCaptain()) {
+                if (owner != null) { CAPTAINS.remove(owner); CAPTAIN_LOST.put(owner, sl.getGameTime()); }
+                captainLostAt = sl.getGameTime();
+                captainsLost++;
                 captain("Captain's helicopter destroyed; another in " + CAPTAIN_COOLDOWN / 20 + " s");
             }
             sl.playSound(null, getX(), getY(), getZ(), SoundEvents.GENERIC_EXPLODE.value(), SoundSource.HOSTILE, 2f, 1.3f);
@@ -656,6 +668,9 @@ public class Helicopter extends Machine implements GunMount {
         rotorAngleO = rotorAngle;
         tailAngleO = tailAngle;
         super.tick();
+        // Ethan, 15 Oct 2026: the Captain's helicopter is never left standing in a war ("the captain helicopter isn't moving"): the crew fly
+        // it to the fight, with him aboard or not (he is a passenger, never the pilot)
+        if (isCaptain() && level() instanceof ServerLevel csl && tickCount % 20 == 0 && isAlive()) captainDuty(csl);
         boolean auth = isLocalInstanceAuthoritative();
         if (level().isClientSide()) {
             if (!auth) { roll = entityData.get(DATA_ROLL); rotor = entityData.get(DATA_ROTOR); }
@@ -690,7 +705,7 @@ public class Helicopter extends Machine implements GunMount {
     }
 
     /** Phase 11E: the server stopped or started: the fleet and the Captains of the old world are forgotten. */
-    public static void clearAll() { FLEET.clear(); CAPTAINS.clear(); CAPTAIN_LOST.clear(); }
+    public static void clearAll() { FLEET.clear(); CAPTAINS.clear(); CAPTAIN_LOST.clear(); captainLostAt = -1; }
 
     @Override
     public void remove(RemovalReason reason) {
@@ -720,7 +735,10 @@ public class Helicopter extends Machine implements GunMount {
         for (Entity e : new ArrayList<>(getPassengers())) {
             if (!(e instanceof ServerPlayer sp)) continue;
             var in = sp.getLastClientInput();
-            if (in.shift() && in.jump() && heightAboveGround() >= BAIL_HEIGHT) {
+            // phase 11F (Ethan: he rides "ready to get off"; the crew always fly): Shift alone up high gets him off too, on
+            // a parachute (low or landed, Shift steps off as before)
+            if (in.shift() && (in.jump() && heightAboveGround() >= BAIL_HEIGHT || heightAboveGround() > LOW && !onGround())) {
+                shiftOffs++;
                 int s = seatOf(sp);
                 double side = s >= 0 && seatMesh(s, getYRot())[0] < 0 ? -1 : 1;
                 sp.stopRiding();
@@ -967,6 +985,19 @@ public class Helicopter extends Machine implements GunMount {
             case ORBIT, FOLLOW, ATTACK -> {
                 Vec3 c = mode == Mode.FOLLOW ? followCentre(sl) : mode == Mode.ATTACK ? attackCentre(sl) : target;
                 if (c == null) { setMode(Mode.HOVER); break; }
+                // Ethan, 15 Oct 2026 ("the captain helicopter was moving in circles"): the figure-eight is for over the fight; a long
+                // way out it flies there first (it used to circle where it stood, the city being past the 300-block search),
+                // and with him aboard "follow" holds still instead of circling round himself
+                if (mode == Mode.ATTACK && flat(c).subtract(flat(pos)).length() > 110) {
+                    Vec3 to = flat(c).subtract(flat(pos));
+                    double dd = to.length();
+                    double ahead0 = groundAt(getX() + vx * 25, getZ() + vz * 25);
+                    wantY = Math.max(gy, ahead0) + altitude;
+                    vel = to.scale(FWD / dd);
+                    wantYaw = yawTo(to);
+                    break;
+                }
+                if (mode == Mode.FOLLOW && ownerPlayer(sl) != null && ownerPlayer(sl).getVehicle() == this) { vel = Vec3.ZERO; wantY = getY(); break; }
                 double r = mode == Mode.FOLLOW ? 25 : radius, alt = mode == Mode.FOLLOW ? 30 : altitude;
                 double omega = 0.6 / r;
                 double t = now * omega + phase;
@@ -1215,14 +1246,14 @@ public class Helicopter extends Machine implements GunMount {
     private Vec3 attackCentre(ServerLevel sl) {
         if (attackAt != null && sl.getGameTime() - attackFound < 200) return attackAt;
         Entity best = null;
-        double bd = 300 * 300;
-        for (Entity e : sl.getEntities((Entity) null, getBoundingBox().inflate(300, 128, 300), e -> e.isAlive() && Side.of(e) == Side.Team.CITY
+        double bd = 700 * 700;
+        for (Entity e : sl.getEntities((Entity) null, getBoundingBox().inflate(700, 200, 700), e -> e.isAlive() && Side.of(e) == Side.Team.CITY
                 && !(e instanceof net.minecraft.world.entity.npc.villager.AbstractVillager))) {
             double d = e.distanceToSqr(this);
             if (d < bd) { bd = d; best = e; }
         }
         attackFound = sl.getGameTime();
-        attackAt = best != null ? best.position() : (attackAt != null ? attackAt : position());
+        attackAt = best != null ? best.position() : (attackAt != null ? attackAt : ethan.warmachines.War.cityCentre() != null ? Vec3.atCenterOf(ethan.warmachines.War.cityCentre()) : position());
         if (best != null) captain("ATTACK_CITY centred on " + best.getType().toShortString() + String.format(java.util.Locale.ROOT, " at %.0f %.0f %.0f", best.getX(), best.getY(), best.getZ()));
         return attackAt;
     }
@@ -1230,6 +1261,126 @@ public class Helicopter extends Machine implements GunMount {
     private Vec3 attackAt;
     private long attackFound = -1000;
     private boolean descended;
+
+    // ---- phase 11F (Ethan, 15 Oct 2026): "a captain helicopter that is clearly the captain helicopter that has 5 machine
+    // guns, 4 soldiers operate them and the one left is for me" ----
+    /** When a Captain's helicopter was last destroyed (game time, -1 none since the server started); how many were lost. */
+    public static long captainLostAt = -1;
+    public static int captainsLost, captainsMade;
+    /** This one was sent to the war (it goes back to the helipad when the war ends); it flies a patrol with him aboard in peace. */
+    private boolean warSent, patrol;
+    private int crewChecks;
+
+    /**
+     * Every second on the server, for the Captain's helicopter: it has an owner (the first player), it is always crewed (its
+     * gold-helmet pilot; a lost door gunner is replaced within 10 s), and in a war it flies to the fight with the army, with
+     * him aboard or not (it is never left standing: parked, hovering or following it is sent again). When the war ends it
+     * flies back to the helipad and lands. In peace, when he gets aboard it takes off and circles where it is (40 out, 30
+     * up), and back to the helipad when he gets off.
+     */
+    private void captainDuty(ServerLevel sl) {
+        if (owner == null) {
+            for (ServerPlayer p : sl.players()) if (!p.isSpectator()) { owner = p.getUUID(); CAPTAINS.putIfAbsent(owner, this); break; }
+        }
+        if (occupant(0) == null) {
+            Soldier pilot = Soldier.spawn(sl, position(), Soldier.Kind.PILOT, blockPosition(), Soldier.GOLD);
+            if (pilot != null && !board(pilot, 0)) pilot.discard();
+            else if (pilot != null) captain("a new pilot took the controls");
+        }
+        if (++crewChecks % 10 == 0)
+            for (int s = firstDoorSeat(); s < firstCabinSeat(); s++) {
+                if (!free(s)) continue;
+                Soldier g = Soldier.spawn(sl, position(), Soldier.Kind.GUNNER, blockPosition(), -1);
+                if (g == null) continue;
+                g.aircrewHelmet();
+                if (!board(g, s)) g.discard();
+            }
+        if (aiPilot() == null) return;
+        boolean war = ethan.warmachines.WarManager.running();
+        boolean him = false;
+        for (Entity e : getPassengers()) if (e instanceof Player) { him = true; break; }
+        if (war) {
+            if (!warSent || mode == Mode.PARKED || mode == Mode.HOVER || mode == Mode.FOLLOW || mode == Mode.LAND || mode == Mode.ORBIT && patrol) {
+                if (!warSent) { warFlights++; captain("the war: flies to the fight with the army" + (him ? ", the player aboard" : "")); }
+                warSent = true;
+                patrol = false;
+                order(Order.ATTACK_CITY);
+            }
+        } else {
+            if (warSent) {
+                warSent = false;
+                if (mode == Mode.ATTACK || mode == Mode.ORBIT || mode == Mode.HOVER) { captain("the war is over: back to the helipad"); returnBase(); }
+            }
+            if (him && !patrol && (mode == Mode.PARKED || mode == Mode.HOVER || mode == Mode.FOLLOW)) {
+                patrol = true;
+                captain("the player is aboard: a patrol round here");
+                orbit(position(), 40, 30, 0);
+            } else if (!him && patrol && mode == Mode.ORBIT) {
+                patrol = false;
+                captain("the player got off: back to the helipad");
+                returnBase();
+            }
+        }
+    }
+
+    /** Self-test: wars the Captain's helicopter was sent to. */
+    public static int warFlights;
+
+    /** Every Captain's helicopter loaded in this world now (alive). */
+    public static List<Helicopter> captainsLoaded(ServerLevel sl) {
+        List<Helicopter> out = new ArrayList<>();
+        for (Helicopter h : CAPTAINS.values()) if (h.isAlive() && !h.isRemoved() && h.level() == sl && !out.contains(h)) out.add(h);
+        if (helipad != null)
+            for (Helicopter h : sl.getEntitiesOfClass(Helicopter.class, new AABB(helipad, helipad).inflate(600, 300, 600), h -> h.isCaptain() && h.isAlive()))
+                if (!out.contains(h)) out.add(h);
+        return out;
+    }
+
+    /**
+     * Phase 11F: one Captain's helicopter waits on the base's helipad: made when the base is built and at the start of every
+     * war if there is none (make = true), and again 120 s after one is destroyed (war or peace). Never two: an extra one (an old save
+     * loaded next to a new one) without him aboard is taken away with its crew. Returns the one there is, or null (no
+     * helipad, its ground not loaded, or the 120 s not over yet). Server.
+     */
+    public static Helicopter ensureCaptain(ServerLevel sl, boolean make) {
+        if (helipad == null) return null;
+        List<Helicopter> have = captainsLoaded(sl);
+        if (have.size() > 1) {
+            Helicopter keep = have.get(0);
+            for (Helicopter h : have) for (Entity e : h.getPassengers()) if (e instanceof Player) keep = h;
+            for (Helicopter h : have) {
+                if (h == keep) continue;
+                boolean him = false;
+                for (Entity e : h.getPassengers()) if (e instanceof Player) him = true;
+                if (him) continue;
+                for (Entity e : new ArrayList<>(h.getPassengers())) { e.stopRiding(); e.discard(); }
+                h.captain("a second Captain's helicopter: taken away");
+                h.discard();
+            }
+            return keep;
+        }
+        if (!have.isEmpty()) return have.get(0);
+        long now = sl.getGameTime();
+        boolean lostWait = captainLostAt >= 0 && now - captainLostAt < CAPTAIN_COOLDOWN && now >= captainLostAt;
+        // in peace only a destroyed one is replaced (a Captain flown far off is not loaded, but it is not gone either)
+        if (lostWait || !make && captainLostAt < 0) return null;
+        BlockPos pad = BlockPos.containing(helipad);
+        if (!(make ? sl.hasChunkAt(pad) : sl.isPositionEntityTicking(pad))) return null;
+        UUID who = null;
+        for (ServerPlayer p : sl.players()) if (!p.isSpectator()) { who = p.getUUID(); break; }
+        if (who == null && !sl.players().isEmpty()) who = sl.players().get(0).getUUID();
+        float yaw = 180f;
+        Helicopter h = spawnGunship(sl, helipad, yaw, true, who);
+        if (h == null) return null;
+        h.home = helipad;
+        h.mode = Mode.PARKED;
+        h.modeSince = now;
+        if (who != null) CAPTAINS.put(who, h);
+        captainLostAt = -1;
+        captainsMade++;
+        h.captain("waits on the helipad at " + pad.toShortString() + (make ? "" : " (after the last was destroyed)"));
+        return h;
+    }
 
     private void callStep(ServerLevel sl, long now, Vec3 pos, double gy) {
         ServerPlayer p = ownerPlayer(sl);
@@ -1406,7 +1557,7 @@ public class Helicopter extends Machine implements GunMount {
     }
 
     /** Self-test: forget the Captain bookkeeping between checks. */
-    public static void resetCaptains() { CAPTAINS.clear(); CAPTAIN_LOST.clear(); }
+    public static void resetCaptains() { CAPTAINS.clear(); CAPTAIN_LOST.clear(); captainLostAt = -1; }
 
     /** Self-test: every AI helicopter flying now. */
     public static List<Helicopter> fleet() { return FLEET; }

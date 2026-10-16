@@ -90,6 +90,9 @@ public class WarMachinesClient implements ClientModInitializer {
         net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry.attachElementAfter(
                 net.fabricmc.fabric.api.client.rendering.v1.hud.VanillaHudElements.HOTBAR,
                 Identifier.fromNamespaceAndPath("warmachines", "militia"), WarMachinesClient::drawMilitia);
+        net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry.attachElementAfter(
+                net.fabricmc.fabric.api.client.rendering.v1.hud.VanillaHudElements.HOTBAR,
+                Identifier.fromNamespaceAndPath("warmachines", "captain"), WarMachinesClient::drawCaptain);
         // the pilot helmet's visor, oxygen mask and hose in 3D on every person (players, zombies, later the AI pilots)
         net.fabricmc.fabric.api.client.rendering.v1.LivingEntityRenderLayerRegistrationCallback.EVENT.register((type, renderer, helper, ctx) -> {
             if (renderer.getModel() instanceof net.minecraft.client.model.HumanoidModel<?>) registerGear(renderer, helper);
@@ -137,6 +140,22 @@ public class WarMachinesClient implements ClientModInitializer {
         g.fill(x - 4, y - 3, x + font.width(text) + 4, y + font.lineHeight + 1, 0x80000000);
         g.text(font, text, x, y, 0xFFFFD060, true);
         militiaHudText = text;
+    }
+
+    /** Phase 11F: the HUD line last drawn aboard the Captain's helicopter (self-test). */
+    public static volatile String captainHudText = "";
+
+    /** Phase 11F (Ethan: "clearly the captain helicopter"): aboard it, a gold line at the top: "Captain's helicopter". */
+    private static void drawCaptain(net.minecraft.client.gui.GuiGraphicsExtractor g, net.minecraft.client.DeltaTracker delta) {
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.player == null || !(mc.player.getVehicle() instanceof ethan.warmachines.entity.Helicopter h) || !h.isCaptain()) { captainHudText = ""; return; }
+        String text = "Captain's helicopter" + (h.isRampSeat(h.seatOf(mc.player)) ? "  -  your gun is the ramp gun" : "") + "  -  Shift = get off";
+        var font = mc.font;
+        int x = (g.guiWidth() - font.width(text)) / 2, y = 8;
+        g.fill(x - 5, y - 3, x + font.width(text) + 5, y + font.lineHeight + 1, 0xA0101010);
+        g.fill(x - 5, y + font.lineHeight + 1, x + font.width(text) + 5, y + font.lineHeight + 2, 0xFFD6AC40);
+        g.text(font, text, x, y, 0xFFFFD060, true);
+        captainHudText = text;
     }
 
     /** "AK 23/30" bottom right, just above the hotbar line; orange RELOADING while reloading, red when empty. */

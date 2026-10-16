@@ -99,25 +99,41 @@ public abstract class Machine extends Mob implements ethan.warmachines.Side.Side
         return getFirstPassenger() instanceof Player p ? p : null;
     }
 
+    /** Self-test only (old wheel hand-back counter; unused since Ethan's 15 Oct 21:00 rule that he never drives). */
+    public static int wheelsBack;
+
     /** Whoever sits in the driver's or pilot's seat (seat 0), or null. */
     public Entity driverOccupant() { return getFirstPassenger(); }
 
     /**
-     * Ethan, 15 Oct 2026 ("whenever I get in a vehicle or helicopter that is supposed to move it doesn't move"): a war
-     * machine's driver seat holds an AI soldier, so a player who got in sat in a passenger seat, the AI stopped for him
-     * and nobody drove. Now a player getting in takes the wheel: the AI driver moves to a free rear seat, or climbs out.
-     * Server only. True if there was an AI driver and the seat is free now.
+     * Ethan, 15 Oct 2026 (21:00): "I should never be the pilot or the driver for any vehicle, I should be part of the guys
+     * sitting down for the ride." The driver's or pilot's seat (seat 0) is always an AI soldier's: an empty one gets a
+     * soldier as soon as a player gets in, and a player is never left in it (see {@link #keepOutOfDriverSeat}).
+     * Server only.
      */
-    protected boolean yieldWheel(Player player) {
-        Entity d = driverOccupant();
-        if (d == null || d instanceof Player || !(d instanceof LivingEntity)) return false;
-        for (int s = seatCount() - 1; s >= 1; s--) {
-            if (seatPointMesh(s) != null && seatIsFree(s) && moveSeat(d, s)) return true;
-        }
-        d.stopRiding();
-        d.snapTo(player.getX(), player.getY(), player.getZ(), d.getYRot(), 0f);
-        return true;
+    protected void ensureAiDriver() {
+        if (TEST_PLAYER_MAY_DRIVE || !(level() instanceof ServerLevel sl) || seatPointMesh(0) == null || driverOccupant() != null) return;
+        Soldier.Kind k = this instanceof Helicopter || this instanceof FighterJet ? Soldier.Kind.PILOT : Soldier.Kind.RIFLEMAN;
+        Soldier s = Soldier.spawn(sl, position(), k, blockPosition());
+        if (s != null && !takeSeat(s, 0)) s.discard();
     }
+
+    /** Server, every tick: a player who ended up in the driver's or pilot's seat (any way in) moves to a passenger seat, or gets out. */
+    private void keepOutOfDriverSeat() {
+        if (TEST_PLAYER_MAY_DRIVE || !(driverOccupant() instanceof Player p)) return;
+        boolean moved = false;
+        for (int s = 1; s < seatCount() && !moved; s++) if (seatPointMesh(s) != null && seatIsFree(s)) moved = moveSeat(p, s);
+        if (!moved) p.stopRiding();
+        ensureAiDriver();
+        if (p instanceof net.minecraft.server.level.ServerPlayer sp) sp.sendSystemMessage(net.minecraft.network.chat.Component.literal("You ride along: the crew drive"), true);
+    }
+
+    /**
+     * Self-test only (phase 11F): the older driving and flying checks put the test player at the controls; while this is
+     * true a player may drive or fly as before 15 Oct (no AI driver is added, he is not moved out of seat 0). The real game
+     * never sets it: it is false unless the self-test mod turns it on.
+     */
+    public static volatile boolean TEST_PLAYER_MAY_DRIVE;
 
     @Override
     protected InteractionResult mobInteract(Player player, InteractionHand hand) {
@@ -132,19 +148,22 @@ public abstract class Machine extends Mob implements ethan.warmachines.Side.Side
         if (seatPointMesh(0) != null) {
             if (player.getVehicle() == this) return InteractionResult.PASS;
             if (level().isClientSide()) return InteractionResult.SUCCESS;
+            ensureAiDriver();   // seat 0 is always the crew's
             int s = pickSeat(player);
-            if (yieldWheel(player)) s = 0;   // he takes the wheel from the AI driver
+            // he looked at the driver's seat: the nearest other free seat instead (phase 11F: he still gets in)
+            if (s == 0 && !TEST_PLAYER_MAY_DRIVE) { s = -1; for (int k = 1; k < seatCount() && s < 0; k++) if (seatPointMesh(k) != null && seatIsFree(k)) s = k; }
             Vec3 e = player.getEyePosition().subtract(position()), d = player.getLookAngle();
             lastPick = String.format(java.util.Locale.ROOT, "picked %d, eye %.2f,%.2f,%.2f look %.2f,%.2f,%.2f", s, e.x, e.y, e.z, d.x, d.y, d.z);
             if (s >= 0 && takeSeat(player, s)) { seatPicks++; return InteractionResult.SUCCESS; }
             return InteractionResult.PASS;
         }
-        if (!level().isClientSide()) yieldWheel(player);
-        if (!isVehicle() || getPassengers().size() < seats()) {
+        if (TEST_PLAYER_MAY_DRIVE && (!isVehicle() || getPassengers().size() < seats())) {   // the self-test's old jet checks
             if (!level().isClientSide()) player.startRiding(this);
             return InteractionResult.SUCCESS;
         }
-        return InteractionResult.PASS;
+        // one seat and it is the pilot's (the jet): he never flies it
+        if (!level().isClientSide()) player.sendOverlayMessage(net.minecraft.network.chat.Component.literal("The pilot flies it: no seat for passengers"));
+        return InteractionResult.SUCCESS;
     }
 
     // ---------------------------------------------------------------- war spec 07B: seat freedom, safe exits
@@ -507,6 +526,7 @@ public abstract class Machine extends Mob implements ethan.warmachines.Side.Side
     @Override
     public void tick() {
         super.tick();
+        if (!level().isClientSide()) keepOutOfDriverSeat();
         updateTilt();
         if (level() instanceof ServerLevel sl && getControllingPassenger() != null) {
             Vec3 v = getDeltaMovement();

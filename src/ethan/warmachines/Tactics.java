@@ -164,7 +164,9 @@ public final class Tactics {
         if (now != foldTick) fold(now);
         tickNs[sys] += d;
         // a slow call: was the JVM's garbage collector at work in this tick (its pause lands in whatever code runs)?
-        if (d > 1_000_000 && !gcTick[sys] && gcCount() != gcAtFold) gcTick[sys] = true;
+        // (phase 11F: against the count at the tick's start, so a pause inside the tick's first call counts too: the fold
+        // below runs after that call and read the count with the pause already in it)
+        if (d > 1_000_000 && !gcTick[sys] && gcCount() != (tickWall > 0 && tickWall <= t0 ? gcAtTickStart : gcAtFold)) gcTick[sys] = true;
         // a slow call: did the server thread run all that time? Its own CPU time since the tick began (read only now, for a
         // slow call; the tick's start is read by tickStart) against the clock: the gap is time it was not running (the Mac
         // busy with other programs, a JVM-wide pause); half the call or more not running marks the tick
@@ -193,8 +195,10 @@ public final class Tactics {
         if (TMX == null || !War.active() && !testOn) { tickWall = 0; return; }
         if (!TMX.isThreadCpuTimeEnabled()) TMX.setThreadCpuTimeEnabled(true);
         tickCpu = TMX.getCurrentThreadCpuTime();
+        gcAtTickStart = gcCount();
         tickWall = System.nanoTime();
     }
+    private static long gcAtTickStart;
 
     /** What the tactics code was doing (the slow-call lines). */
     public static String ctx = "";
@@ -361,10 +365,19 @@ public final class Tactics {
      * up to 11 ms). No path: straight at it. False when the tick's budget is used up (the caller tries again later).
      */
     public static boolean path(Mob m, double x, double y, double z, double speed, long now) {
-        if (now != budgetTick) { budgetTick = now; budget = 0; }
-        if (budget >= PATHS_PER_TICK) { pathsDeferred++; return false; }
+        if (now != budgetTick) { budgetTick = now; budget = 0; pathNsTick = 0; }
+        if (budget >= PATHS_PER_TICK || pathNsTick >= PATH_NS_PER_TICK) { pathsDeferred++; return false; }
         budget++;
         paths++;
+        long f0 = System.nanoTime();
+        try { return path0(m, x, y, z, speed); } finally { pathNsTick += System.nanoTime() - f0; }
+    }
+
+    /** Phase 11F: once the tick's tactic paths took this long, the next one waits a tick (T-S5: three slow path searches in one tick made the 4.6-5.6 ms worst ticks of 15 Oct). */
+    static final long PATH_NS_PER_TICK = 1_200_000;
+    private static long pathNsTick;
+
+    private static boolean path0(Mob m, double x, double y, double z, double speed) {
         Vec3 p = m.position();
         double dx = x - p.x, dz = z - p.z, dist = Math.sqrt(dx * dx + dz * dz);
         if (dist > LEG && m.level() instanceof ServerLevel l) {

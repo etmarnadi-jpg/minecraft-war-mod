@@ -246,7 +246,10 @@ public final class Village {
         for (ServerPlayer p : server.getPlayerList().getPlayers()) {
             if (p.level() != l || p.isSpectator() || p.getAbilities().flying) continue;
             boolean nearVillage = Math.abs(p.getX() - site[1]) < 400 && Math.abs(p.getZ() - site[3]) < 400;
-            if ((nearVillage && p.getY() < site[0]) || p.getY() < l.getMinY() + 4) {
+            // phase 11F (Astra C #8): only someone really falling (off the ground, 6+ blocks of fall), or already below the
+            // world's floor; a player standing deep in a mine or a cave under the village stays where he is
+            boolean falling = !p.onGround() && p.fallDistance > 6 && p.getVehicle() == null;
+            if (p.getY() < l.getMinY() || falling && ((nearVillage && p.getY() < site[0]) || p.getY() < l.getMinY() + 4)) {
                 p.teleportTo(l, site[1] + 0.5, site[2] + 1.0, site[3] + 0.5, java.util.Set.of(), p.getYRot(), p.getXRot(), true);
                 p.resetFallDistance();
                 System.out.println("[village] rescued " + p.getGameProfile().name() + " from falling");

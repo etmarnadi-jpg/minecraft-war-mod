@@ -79,7 +79,7 @@ public class TroopTruck extends Transport {
 
     @Override
     public int seatFor(Entity e) {
-        if (e instanceof Player) return firstFree(0, 1, 2, 3, 4, 5, 6, 7, 8, 9);
+        if (e instanceof Player) return firstFree(1, 2, 3, 4, 5, 6, 7, 8, 9);
         if (!(e instanceof LivingEntity)) return -1;
         return firstFree(2, 3, 4, 5, 6, 7, 8, 9, 1, 0);
     }

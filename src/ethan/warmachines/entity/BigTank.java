@@ -88,7 +88,7 @@ public class BigTank extends Tank implements GunMount {
     public static final int DRIVER = 0, CODRIVER = 1, GUNNER = 2, COMMANDER = 3, LOADER = 4, MG_FIRST = 5, MG_LAST = 8,
             MEDIC = 9, BAY_FIRST = 10, SEAT_COUNT = 12;
     /** Seats a player may take with a right-click or B. */
-    public static final int[] PLAYER_SEATS = {DRIVER, CODRIVER, 5, 6, 7, 8};
+    public static final int[] PLAYER_SEATS = {CODRIVER, 5, 6, 7, 8};   // never the driver (Ethan, 15 Oct)
     /** Feet of the fixed seats (mesh); the gunner and loader ride the turret basket (basketFeet), the gunners sit behind their gun. */
     public static final double[] DRIVER_FEET = {0, DECK_Y, -11.55}, CODRIVER_FEET = {2.4, DECK_Y, -11.55},
             COMMANDER_FEET = {0, DECK_Y + 0.95, TURRET_Z + 1.85}, MEDIC_FEET = {-4.05, DECK_Y, -11.3};
@@ -520,10 +520,7 @@ public class BigTank extends Tank implements GunMount {
     @Override
     public boolean takeSeat(Entity e, int s) {
         if (s < 0) return e.startRiding(this);
-        if (e instanceof Player && s == DRIVER && seats.occupant(DRIVER) instanceof Soldier so && seats.free(CODRIVER)) {
-            // the player takes the controls: the soldier driver moves over to the co-driver's seat
-            seats.move(so, CODRIVER);
-        }
+        if (e instanceof Player && s == DRIVER) return false;   // Ethan, 15 Oct: he never drives
         if (!seats.free(s)) return false;
         boolean was = Inside.serverTank(e) == this;
         seats.pending = s;
@@ -588,6 +585,8 @@ public class BigTank extends Tank implements GunMount {
     }
 
     /** The soldier at the controls (seat 0), or null. */
+    @Override public Entity driverOccupant() { return seats.occupant(DRIVER); }
+
     public Soldier aiDriver() { return seats.occupant(DRIVER) instanceof Soldier s && s.isAlive() ? s : null; }
 
     /** The crosshair finds the whole 28-block body (its box is the middle 12). */
@@ -736,7 +735,9 @@ public class BigTank extends Tank implements GunMount {
         ServerPlayer sp = (ServerPlayer) player;
         if (Inside.serverTank(sp) == this) {
             // walking inside: right-click a seat to sit in it
+            ensureAiDriver();   // phase 11F: the driver's seat is always an AI soldier's (Ethan, 15 Oct: he never drives)
             int s = pickSeat(player);
+            if (s >= 0 && !playerSeat(s)) s = firstFree(PLAYER_SEATS);   // he looked at a crew seat: the nearest one of his instead
             if (s >= 0 && takeSeat(player, s)) { seatPicks++; return InteractionResult.SUCCESS; }
             return InteractionResult.PASS;
         }

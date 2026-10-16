@@ -38,9 +38,9 @@ import java.util.*;
  * T-E8 a settling crater spares bedrock; T-E9 a smoke cloud blocks sight only in its own world; T-E10 a shot's reach stops
  * at ground that is not loaded; T-E11 (Ethan, 15 Oct) a jet on a runway with only W held (no mouse input) lifts off by
  * itself and is 20+ blocks up within 20 seconds (picture phase11e-jet-takeoff.png); T-E12 (Ethan, 15 Oct) the hunger bar
- * is always full: food set to 3 is back to 20 (saturation full) within 2 seconds; T-E13 (Ethan, 15 Oct) getting into a
- * machine whose driver seat holds an AI soldier takes the wheel (Humvee, tank, helicopter, jet), and W moves the Humvee
- * and the tank 15+ blocks in 5 seconds.
+ * is always full: food set to 3 is back to 20 (saturation full) within 2 seconds; T-E13 (Ethan, 15 Oct 21:10: never the
+ * driver or pilot) getting into a troop Humvee, tank, helicopter, troop truck or big tank, with an AI driver or with the
+ * driver's seat empty, leaves him a passenger with an AI soldier at the controls; the jet refuses him.
  */
 public final class FixTests {
     private FixTests() {}
@@ -94,6 +94,11 @@ public final class FixTests {
     // ------------------------------------------------------------------ T-E1, T-E2
     private static void places(Minecraft mc) throws Exception {
         var dir = WarBuild.worldDir();
+        // phase 11F: judged only in the War world (a plain test world has no city and no places file of its own)
+        if (dir == null || !dir.getFileName().toString().equals("War world")) {
+            log("SKIP T-E1 the places file check runs in the War world only (this world: " + (dir == null ? "none" : dir.getFileName()) + ")");
+            return;
+        }
         var f = WarBuild.sitesFile();
         var old = net.fabricmc.loader.api.FabricLoader.getInstance().getGameDir().resolve("warwar.sites");
         boolean inWorld = dir != null && f.toAbsolutePath().normalize().startsWith(dir) && !f.toAbsolutePath().normalize().equals(old.toAbsolutePath().normalize());
@@ -416,17 +421,24 @@ public final class FixTests {
     }
 
     // ------------------------------------------------------------------ T-E13
+    // Ethan, 15 Oct 2026 (21:10): "I should never be the pilot or the driver for any vehicle, I should be part of the guys
+    // sitting down for the ride, ready to get off." Each machine twice: with an AI soldier in the driver's seat, and with
+    // the driver's seat empty. A right-click gets him in as a passenger; an AI soldier is at the controls (an empty seat 0
+    // gets one); 1 s later he is still a passenger. The jet (one seat, the pilot's) refuses him.
     private static int dIdx = -1, dT0, dLoop;
     private static BlockPos dR;
-    private static Vec3 dBack, dStart;
+    private static Vec3 dBack;
     private static net.minecraft.world.level.GameType dMode;
     private static Entity dVeh, dAi;
     private static boolean dTook;
-    private static final String[] D_NAME = {"troop Humvee", "tank", "helicopter", "jet"};
+    private static String dWhat = "";
+    private static final String[] D_NAME = {"troop Humvee", "tank", "helicopter", "troop truck", "big tank", "jet"};
+    private static int dPass, dRuns;
 
     private static boolean wheel(Minecraft mc) {
         if (dIdx < 0) {
-            dIdx = 0; dT0 = t; busy = true;
+            dIdx = 0; dT0 = t; busy = true; dPass = 0; dRuns = 0;
+            ethan.warmachines.entity.Machine.TEST_PLAYER_MAY_DRIVE = false;
             run(mc, () -> {
                 try {
                     ServerLevel l = level(mc);
@@ -448,12 +460,15 @@ public final class FixTests {
             return false;
         }
         if (busy) return false;
-        if (dR == null) return true;
-        int k = t - dT0;
-        if (dLoop == 0) {   // set up the next machine with an AI driver, and he walks up and gets in
-            if (dIdx >= D_NAME.length) { wheelDone(mc); return true; }
+        if (dR == null) { ethan.warmachines.entity.Machine.TEST_PLAYER_MAY_DRIVE = true; return true; }
+        if (dLoop == 0) {   // the next machine (an AI driver in it on the first go, the driver's seat empty on the second); he gets in
+            if (dIdx >= D_NAME.length * 2) {
+                pass(dPass == dRuns && dRuns == D_NAME.length * 2, "T-E13 (Ethan: never the driver or pilot) " + dPass + " of " + dRuns + " machines took him as a passenger only, an AI soldier at the controls (the jet refused him)");
+                wheelDone(mc); return true;
+            }
             dLoop = 1; dT0 = t; busy = true; dTook = false;
-            final int idx = dIdx;
+            final int idx = dIdx % D_NAME.length;
+            final boolean withAi = dIdx < D_NAME.length;
             run(mc, () -> {
                 try {
                     ServerLevel l = level(mc);
@@ -464,41 +479,57 @@ public final class FixTests {
                         case 0 -> ModEntities.HUMVEE_TROOP;
                         case 1 -> ModEntities.TANK;
                         case 2 -> ModEntities.HELICOPTER;
+                        case 3 -> ModEntities.TROOP_TRUCK;
+                        case 4 -> ModEntities.BIG_TANK;
                         default -> ModEntities.FIGHTER_JET;
                     };
                     var v = (ethan.warmachines.entity.Machine) mt.create(l, EntitySpawnReason.COMMAND);
                     v.snapTo(at.x, at.y, at.z, 0f, 0f);
                     l.addFreshEntity(v);
-                    Soldier ai = Soldier.spawn(l, at, idx == 2 || idx == 3 ? Soldier.Kind.PILOT : Soldier.Kind.RIFLEMAN, dR);
-                    boolean in = idx == 3 ? ai.startRiding(v) : v.takeSeat(ai, 0);
+                    Soldier ai = null;
+                    if (withAi) {
+                        ai = Soldier.spawn(l, at, idx == 2 || idx == 5 ? Soldier.Kind.PILOT : Soldier.Kind.RIFLEMAN, dR);
+                        boolean in = idx == 5 ? ai.startRiding(v) : v.takeSeat(ai, 0);
+                        if (!in) log("dbg T-E13 " + D_NAME[idx] + ": the AI soldier did not get into the driver's seat");
+                    }
                     dVeh = v; dAi = ai;
-                    np.teleportTo(at.x + 4, at.y, at.z);
-                    log("dbg T-E13 " + D_NAME[idx] + " has its AI driver: " + in + " (" + (v.driverOccupant() == ai) + ")");
-                    // what a right-click does
-                    v.interact(np, net.minecraft.world.InteractionHand.MAIN_HAND, new Vec3(1.0, 1.0, 0.0));
-                    dTook = np.getVehicle() == v && v.getControllingPassenger() == np;
-                    dStart = v.position();
+                    // he stands beside it, looking at its middle (the driver's seat for the small ones), and right-clicks
+                    Vec3 stand = at.add(v.getBbWidth() / 2 + 2.5, 0, 0);
+                    np.teleportTo(stand.x, stand.y, stand.z);
+                    np.setYRot(90f); np.setXRot(20f);
+                    v.interact(np, net.minecraft.world.InteractionHand.MAIN_HAND, new Vec3(v.getBbWidth() / 2, 1.0, 0.0));
+                    dTook = idx == 5 ? np.getVehicle() == null
+                            : np.getVehicle() == v && v.getControllingPassenger() != np && v.driverOccupant() instanceof Soldier && v.driverOccupant() != np;
+                    dWhat = idx == 5 ? "he is " + (np.getVehicle() == null ? "not aboard (refused)" : "aboard") + (ai != null ? ", its pilot " + (ai.getVehicle() == v ? "in it" : "out") : "")
+                            : "aboard " + (np.getVehicle() == v) + ", at the controls " + (v.getControllingPassenger() == np) + ", seat " + v.seatNumberOf(np)
+                              + ", the driver's seat holds " + (v.driverOccupant() == null ? "nobody" : v.driverOccupant() instanceof Soldier ? "an AI soldier" + (v.driverOccupant() == ai ? " (the one put there)" : " (new)") : v.driverOccupant().getType().toShortString());
                 } catch (Throwable e) { fail("T-E13 " + D_NAME[idx], e); dTook = false; dVeh = null; }
                 busy = false;
             });
             return false;
         }
         if (busy) return false;
-        if (dVeh == null) { dIdx++; dLoop = 0; return false; }
+        if (dVeh == null) { dRuns++; dIdx++; dLoop = 0; return false; }
         int w = t - dT0;
-        boolean ground = dIdx <= 1;
-        if (ground && w >= 10 && w < 110) mc.options.keyUp.setDown(true);
-        if (!ground && w == 10) {
-            pass(dTook, "T-E13 (Ethan) the " + D_NAME[dIdx] + ": he got in, an AI soldier had the driver's seat, and now he is the driver (" + dTook + ")");
-            dIdx++; dLoop = 0; cleanupWheel(mc);
+        if (w == 20) {   // 1 s later: still only a passenger (the server moves a player out of seat 0 every tick)
+            final int idx = dIdx % D_NAME.length;
+            final boolean withAi = dIdx < D_NAME.length;
+            final Entity v = dVeh;
+            busy = true;
+            run(mc, () -> {
+                var np = JetViewTests.gp(mc);
+                var m = (ethan.warmachines.entity.Machine) v;
+                boolean still = idx == 5 ? np.getVehicle() == null : np.getVehicle() == v && m.getControllingPassenger() != np && m.driverOccupant() instanceof Soldier;
+                boolean ok = dTook && still;
+                dRuns++;
+                if (ok) dPass++;
+                pass(ok, "T-E13 the " + D_NAME[idx] + (withAi ? " with an AI driver" : " with the driver's seat empty") + ": " + (idx == 5 ? "the jet refuses him: " : "he rides as a passenger: ") + dWhat
+                        + "; 1 s later still " + (idx == 5 ? (np.getVehicle() == null ? "not aboard" : "aboard") : (still ? "a passenger, an AI soldier at the controls" : "not right: aboard " + (np.getVehicle() == v) + ", at the controls " + (m.getControllingPassenger() == np))));
+                busy = false;
+            });
             return false;
         }
-        if (ground && w == 112) {
-            mc.options.keyUp.setDown(false);
-            double moved = dVeh.position().subtract(dStart).horizontalDistance();
-            pass(dTook && moved >= 15, "T-E13 (Ethan) the " + D_NAME[dIdx] + ": he got in, an AI soldier had the driver's seat, he is the driver " + dTook + ", W held 5 s moved it " + f1(moved) + " blocks (want 15 or more)");
-            dIdx++; dLoop = 0; cleanupWheel(mc);
-        }
+        if (w > 22) { dIdx++; dLoop = 0; cleanupWheel(mc); }
         return false;
     }
 
@@ -509,7 +540,10 @@ public final class FixTests {
             var np = JetViewTests.gp(mc);
             if (np.getVehicle() != null) np.stopRiding();
             if (a != null) { a.stopRiding(); a.discard(); }
-            if (v != null) v.discard();
+            if (v != null) {
+                for (Entity r : new ArrayList<>(v.getPassengers())) { r.stopRiding(); if (!(r instanceof net.minecraft.world.entity.player.Player)) r.discard(); }
+                v.discard();
+            }
         });
     }
 
@@ -524,6 +558,7 @@ public final class FixTests {
             if (back != null) np.teleportTo(back.x, back.y, back.z);
             if (mode != null) np.setGameMode(mode);
         });
+        ethan.warmachines.entity.Machine.TEST_PLAYER_MAY_DRIVE = true;   // the older checks after this one drive
     }
 
     static String f1(double d) { return String.format(Locale.ROOT, "%.1f", d); }

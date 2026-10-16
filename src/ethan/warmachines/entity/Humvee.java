@@ -135,7 +135,7 @@ public class Humvee extends Transport implements GunMount {
 
     @Override
     public int seatFor(Entity e) {
-        if (e instanceof Player) return gun ? firstFree(0, 1, GUNNER, 2) : firstFree(0, 1, 2, 3, 4, 5);
+        if (e instanceof Player) return gun ? firstFree(1, GUNNER, 2) : firstFree(1, 2, 3, 4, 5);
         if (!(e instanceof LivingEntity)) return -1;
         if (gun) {
             if (e instanceof Soldier so && so.kind() == Soldier.Kind.GUNNER && free(GUNNER)) return GUNNER;

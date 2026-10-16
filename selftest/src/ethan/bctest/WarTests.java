@@ -371,8 +371,8 @@ public final class WarTests {
             heapBase = heapNow(true);   // before the war: what the heap holds already (the world, the earlier tests)
             log("dbg heap before the war " + String.format(Locale.ROOT, "%.0f", heapBase) + "% of " + Runtime.getRuntime().maxMemory() / 1048576 + " MB after a full GC");
         }
-        if (t == 20) { cmd(mc, "war launch"); launchedAt = now(mc); TacticsTests.newWar(""); }
-        if (t > 20) TacticsTests.warTick(mc, true);
+        if (t == 20) { cmd(mc, "war launch"); launchedAt = now(mc); TacticsTests.newWar(""); KeepMovingTests.newWar(); }
+        if (t > 20) { TacticsTests.warTick(mc, true); KeepMovingTests.tick(mc, now(mc) - launchedAt, !War.active()); if (War.active()) KeepMovingTests.playerOut(mc, now(mc) - launchedAt); }
         if (t == 140) { city0 = WarManager.citySeenMax; cityMin = city0; log("dbg the war is on: " + WarManager.lastLine + "; city fighters " + city0); }
         if (t > 140 && t % 20 == 0) {
             if (WarManager.cityFighters >= 0) cityMin = Math.min(cityMin, WarManager.cityFighters);
@@ -689,7 +689,7 @@ public final class WarTests {
                 run(mc, () -> { var p = gp(mc); p.setPermanentlyInvulnerable(true); p.getInventory().clearContent(); });
                 observe(mc);
             }
-            if (t == 60) { cmd(mc, "war launch"); launchedAt = now(mc); fStep = 1; t = 0; heapMax = 0; costMax = 0; TacticsTests.newWar("-fair"); }
+            if (t == 60) { cmd(mc, "war launch"); launchedAt = now(mc); fStep = 1; t = 0; heapMax = 0; costMax = 0; TacticsTests.newWar("-fair"); KeepMovingTests.newWar(); }
             return false;
         }
         if (fStep == 1) {
@@ -708,6 +708,7 @@ public final class WarTests {
             if (t == 3600) { attMin3 = WarManager.attackers; cityAt3 = WarManager.cityFighters; }
             if (WAVE_PIC) return waveShot(mc);
             TacticsTests.warTick(mc, false);
+            KeepMovingTests.tick(mc, now(mc) - launchedAt, !War.active() && t > 100);
             if (t % 20 == 0) {
                 if (WarManager.breached) pic("phase11-gate-battle-fair", WarBuild.world(false, 34, 16, 152), WarBuild.world(false, 0, 4, 106), 120, false);
                 if (Flag.progress > 0 && War.flag() != null) { Vec3 f = Vec3.atCenterOf(War.flag()); pic("phase11-capture", f.add(12, 8, 12), f, 80, false); }

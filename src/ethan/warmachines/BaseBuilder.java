@@ -870,6 +870,14 @@ final class BaseBuilder {
                 WarBuild.count("gunship", h);
             });
         }
+        // phase 11F (Ethan, 15 Oct): the Captain's helicopter waits on its gold helipad from the build on (its crew aboard:
+        // the gold-helmet pilot and 4 door gunners; the ramp gun is his)
+        Vec3 cap = p.at(-13 + 7.5, 1, -96 + 7.5);
+        WarBuild.job(() -> {
+            if (Helicopter.helipad == null) Helicopter.helipad = cap;
+            Helicopter h = Helicopter.ensureCaptain(WarBuild.level(), true);
+            if (h != null) { WarBuild.keep(h); WarBuild.log("base: the Captain's helicopter on its helipad at " + h.blockPosition().toShortString()); }
+        });
         // the heavy tank in its hangar (crewed, 2 small tanks docked), 4 tanks in the yard, 4 howitzers
         WarBuild.job(() -> {
             BigTank bt = place(WarBuild.level(), ModEntities.BIG_TANK, p.at(-40, 1, -68), p.yaw(north), "big tank");

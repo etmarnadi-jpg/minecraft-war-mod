@@ -214,6 +214,8 @@ public final class WarManager {
         }
         if (!war) musterAt = -1;
         if (!war && running) end(l, now);
+        // phase 11F: a destroyed Captain's helicopter is replaced on the helipad after its 120 s (war or peace)
+        if (now % 100 == 47 && ethan.warmachines.entity.Helicopter.captainLostAt >= 0) ethan.warmachines.entity.Helicopter.ensureCaptain(l, false);
         if (UNITS.isEmpty()) return;
         long t = System.nanoTime();
         try {
@@ -292,6 +294,8 @@ public final class WarManager {
     // ------------------------------------------------------------------ launch: the roster and the orders
     private static void start(ServerLevel l, long now) {
         running = true;
+        // phase 11F: the Captain's helicopter waits on the helipad at the start of every war (and flies out with the army)
+        try { ethan.warmachines.entity.Helicopter.ensureCaptain(l, true); } catch (RuntimeException ex) { System.out.println("[war] the Captain's helicopter: " + ex); }
         t0 = now;
         KeepDefence.newWar();
         Tactics.newWar();
@@ -355,7 +359,10 @@ public final class WarManager {
         for (int i = 0; i < jets.size(); i++) { Unit j = jets.get(i); j.departAt = now + 100 + i * 60L; pilotFor(l, (FighterJet) j.e); }
         // the motor pool: the front row first, east-most first in each row
         pool.sort(Comparator.comparingDouble((Unit u) -> Math.round(local(true, u.e.position())[1] / 5.0) * 1000.0 - local(true, u.e.position())[0]));
-        for (int i = 0; i < pool.size(); i++) pool.get(i).departAt = now + 300 + i * 50L;
+        // (phase 11F, T-E14: every machine out of the base within 60 s; was 300 + 50 each, the last of 14 left at 47 s and
+        // was still inside at 60 s)
+        for (int i = 0; i < pool.size(); i++) pool.get(i).departAt = now + 200 + i * 28L;
+        seatThePlayer(l, pool);
         // boarding: gunners to the gun Humvees, everyone else of the attack into the troop Humvees and trucks
         List<Soldier> riders = new ArrayList<>();
         for (Unit u : foot) if (u.e.getVehicle() == null) riders.add((Soldier) u.e);
@@ -392,6 +399,35 @@ public final class WarManager {
         lastLine = sb.toString();
     }
 
+    /**
+     * Ethan, 15 Oct 2026 ("the military destroys the city before I can even join a vehicle ... I'm not part of anything"): when the
+     * war starts the player is put in the army, aboard the Captain's helicopter (his gun seat) if there is one, else a troop Humvee
+     * or truck of the motor pool, else a tank's back seat; he is a passenger, never the driver or pilot, and Shift gets him off.
+     */
+    private static void seatThePlayer(ServerLevel l, List<Unit> pool) {
+        net.minecraft.server.level.ServerPlayer who = null;
+        double best = Double.MAX_VALUE;
+        for (net.minecraft.server.level.ServerPlayer p : l.players()) {
+            if (p.isSpectator() || !p.isAlive() || p.getVehicle() != null) continue;
+            double d = p.position().distanceToSqr(Vec3.atCenterOf(WarBuild.baseCentre));
+            if (d < best) { best = d; who = p; }
+        }
+        if (who == null || best > 400.0 * 400.0) return;
+        Machine ride = null;
+        String name = "";
+        for (Helicopter h : l.getEntitiesOfClass(Helicopter.class, new AABB(Vec3.atCenterOf(WarBuild.baseCentre), Vec3.atCenterOf(WarBuild.baseCentre)).inflate(200, 120, 200), h -> h.isCaptain() && h.isAlive()))
+            if (h.seatIsFree(1) && h.takeSeat(who, 1)) { ride = h; name = "the Captain's helicopter (your gun is the centre gun)"; break; }
+        if (ride == null) for (Unit u : pool) if (u.role == Role.TRANSPORT && u.e instanceof Transport tr && tr.seatFor(who) >= 0 && tr.takeSeat(who, tr.seatFor(who))) { ride = tr; name = tr instanceof TroopTruck ? "a troop truck" : "a troop Humvee"; break; }
+        if (ride == null) for (Unit u : pool) if (u.role == Role.TANK && u.e instanceof Tank t && t.seatIsFree(1) && t.takeSeat(who, 1)) { ride = t; name = "a tank (the back seat)"; break; }
+        if (ride == null) return;
+        playerSeated++;
+        who.sendSystemMessage(net.minecraft.network.chat.Component.literal("WAR! You ride with the army in " + name + ". The crew drive. Shift = get off, B = change seat."), false);
+        who.sendSystemMessage(net.minecraft.network.chat.Component.literal("You ride with the army: Shift = get off"), true);
+        System.out.println("[war] the player rides with the army in " + name);
+    }
+    /** Self-test / log: wars in which the player was put in a vehicle at the start. */
+    public static int playerSeated;
+
     private static Unit add(Entity e, Role r) {
         Unit u = new Unit(e, r);
         u.idx = UNITS.size();
@@ -424,9 +460,8 @@ public final class WarManager {
     }
 
     static boolean hasPlayer(Entity e) {
-        for (Entity p : e.getIndirectPassengers()) if (p instanceof Player) return true;
-        if (e instanceof BigTank bt && bt.playersAboard() > 0) return true;
-        return false;
+        // Ethan, 15 Oct: he never drives; a passenger does not stop the crew, only a player at the controls would
+        return e instanceof Machine m && m.getControllingPassenger() instanceof Player;
     }
 
     private static boolean isGround(Unit u) {
@@ -636,7 +671,7 @@ public final class WarManager {
     // right. A big tank that still has a small tank to launch from its bay stands for the ramp first.
     private static void keepMoving(ServerLevel l, Unit u, Machine m, long now) {
         if (hasPlayer(m) || m.getVehicle() != null || u.done || !m.isAlive() || m.isRemoved()) { u.kmPos = null; u.roamUntil = 0; return; }
-        if (m instanceof BigTank bt && (bt.aiDriver() == null || bt.docked(0) != null && hdist(bt.position(), gateOut()) < 150 || bt.docked(1) != null && hdist(bt.position(), gateOut()) < 150)) { u.kmPos = null; u.roamUntil = 0; return; }
+        if (bigTankHolds(m)) { u.kmPos = null; u.roamUntil = 0; return; }
         if (now < u.roamUntil) {
             Vec3 d = u.roamTo.subtract(m.position());
             double dist = d.horizontalDistance();
@@ -664,8 +699,35 @@ public final class WarManager {
         roams++;
         if (roams <= 60) System.out.println("[war] keep moving: " + u.role + " at " + m.blockPosition().toShortString() + " was still, drives on to " + BlockPos.containing(u.roamTo).toShortString() + " (stage " + u.stage + ")");
     }
+    /** The big tank stands (keepMoving leaves it): no driver at the controls, or a small tank still in its bay near the city (the ramp). */
+    static boolean bigTankHolds(Machine m) {
+        return m instanceof BigTank bt && (bt.aiDriver() == null || (bt.docked(0) != null || bt.docked(1) != null) && hdist(bt.position(), gateOut()) < 150);
+    }
+
     /** Self-test / log: roam drives started, ticks spent roaming. */
     public static int roams, roamTicks;
+
+    /** Self-test (T-E14, phase 11F): one army ground machine of the war as it is now. */
+    public record GroundSample(UUID id, String role, Vec3 pos, boolean alive, boolean departed, boolean inBase, boolean water, boolean inWall,
+                               boolean player, boolean docked, boolean done, int stage) {}
+
+    /** Self-test (T-E14): every army ground machine (tanks, bay tanks, the big tank, Humvees, trucks) now. Server thread. */
+    public static List<GroundSample> groundSamples(ServerLevel l) {
+        List<GroundSample> out = new ArrayList<>();
+        long now = l.getGameTime();
+        for (Unit u : UNITS) {
+            if (!(isGround(u) || u.role == Role.BAY_TANK) || u.e == null) continue;
+            Entity e = u.e;
+            boolean alive = u.alive();
+            Vec3 p = e.position();
+            double[] lb = WarBuild.baseCentre == null ? new double[]{999, 999} : local(true, p);
+            boolean inBase = Math.abs(lb[0]) < BaseBuilder.HX && Math.abs(lb[1]) < BaseBuilder.HZ;
+            boolean wall = alive && e.getVehicle() == null && !l.noBlockCollision(e, e.getBoundingBox().deflate(0.35));
+            out.add(new GroundSample(u.id, u.role.name(), p, alive, now >= u.departAt, inBase, alive && e.isInWater(), wall,
+                    alive && hasPlayer(e), e.getVehicle() != null, u.done || alive && e instanceof Machine m && bigTankHolds(m), u.stage));
+        }
+        return out;
+    }
 
     // ---- driving
     /** Steers a ground machine along its route and to a point; true when there. Backs up 8 and turns 30 when stuck for 4 s. */

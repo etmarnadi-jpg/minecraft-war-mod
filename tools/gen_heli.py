@@ -86,7 +86,9 @@ def paint(path, captain):
             n = rr.randint(-4, 4)
             if captain:
                 g = 1.0 if (y is None or y > 1.4) else 0.86   # the lower sides a touch darker
-                c = (BLACK[0] * g + n, BLACK[1] * g + n, BLACK[2] * g + n)
+                # phase 11F (Ethan: "clearly the captain helicopter", seen from 60+ blocks): the whole tail boom and fin gold
+                base = GOLD if z > 2.9 else BLACK
+                c = (base[0] * g + n, base[1] * g + n, base[2] * g + n)
             else:
                 a = x if y is None else y * 1.0
                 col = OLIVE
@@ -184,7 +186,7 @@ def paint(path, captain):
                 c, ht, hb = centre(z)
                 if ht <= 0 or not (c - hb < y < c + ht): continue
                 yc = c - 0.18 * min(1.0, hb / 0.7)
-                half = 0.21 * min(1.0, max(0.36, ht / 0.95))
+                half = 0.30 * min(1.0, max(0.36, ht / 0.95))
                 d = abs(y - yc)
                 if d <= half: col = WHITE
                 elif d <= half + 0.07: col = BLACK
@@ -200,6 +202,28 @@ def paint(path, captain):
             for z10 in range(-30, 80):
                 u, v = top(x, z10 / 10)
                 fill(u, v, u, v + 1, lambda a, b: GOLD)
+        # phase 11F: a big gold star on the roof and on the belly (seen from above and from below)
+        import math
+        def star(cx, cz, R, bottom):
+            pts = []
+            for k in range(10):
+                a = -math.pi / 2 + k * math.pi / 5
+                r = R if k % 2 == 0 else R * 0.42
+                pts.append((cx + r * math.cos(a), cz + r * math.sin(a)))
+            def inside(x, z):
+                c = False
+                for i in range(10):
+                    (x1, z1), (x2, z2) = pts[i], pts[(i + 1) % 10]
+                    if (z1 > z) != (z2 > z) and x < (x2 - x1) * (z - z1) / (z2 - z1) + x1: c = not c
+                return c
+            for v in range(0, 128):
+                for u in range(96 if bottom else 0, 192 if bottom else 96):
+                    w = world(u, v)
+                    if w is None: continue
+                    x, _, z, _ = w
+                    if inside(x, z): px[u, v] = clamp((GOLD[0] + rr.randint(-4, 4), GOLD[1] + rr.randint(-4, 4), GOLD[2] + rr.randint(-4, 4)))
+        star(0.0, -1.2, 1.05, False)
+        star(0.0, -0.6, 1.25, True)
 
     # ---- markings: the roundel (on the slid-back doors and the stub wings), white tail numbers, stencils
     def roundel(cu, cv, ru, rv):
@@ -235,7 +259,7 @@ def paint(path, captain):
                             if 0 <= uu < 256 and 0 <= vv < 256: px[uu, vv] = clamp(col)
 
     num = "01" if captain else "07"
-    tail_col = GOLD if captain else WHITE
+    tail_col = BLACK if captain else WHITE
     for right in (True, False):
         # the big number on the fin (reads left to right on both sides)
         # the fin is swept (its leading edge 0.62 back for each block up, the trailing edge 0.21): the numbers lean with it

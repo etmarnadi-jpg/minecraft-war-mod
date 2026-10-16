@@ -613,6 +613,20 @@ public final class WarBuild {
                     log("base rebuilt beside the old city at " + oldCity.toShortString());
                 });
             });
+        } else if (!base && oldCity != null && oldBase != null && oldRot[0] >= 0) {
+            // phase 11F (Astra C #6): the city alone is rebuilt where it was, turned as it was, so the road still meets the
+            // base that stays (a fresh choice of place ran the road to a base that was never built, and turned the base's frame)
+            job(() -> {
+                Plot cp = new Plot(oldCity.getX(), oldCity.getY(), oldCity.getZ(), oldRot[0]);
+                int bestD = 420; double bestOff = Double.MAX_VALUE;
+                for (int D = 300; D <= 700; D += 10) {
+                    Plot bp = baseFrame(cp, D);
+                    double off = Math.hypot(bp.ox - oldBase.getX(), bp.oz - oldBase.getZ());
+                    if (off < bestOff) { bestOff = off; bestD = D; }
+                }
+                pick[0] = oldCity.getX(); pick[1] = oldCity.getZ(); pick[2] = oldCity.getY(); pick[3] = oldRot[0]; pick[4] = oldBase.getY(); pick[5] = bestD;
+                log("city rebuilt in its old place at " + oldCity.toShortString() + " (the base stays at " + oldBase.toShortString() + ", " + bestD + " blocks along the road)");
+            });
         } else chooseSites(pick, base);
         job(() -> {
             cityRot = pick[3]; cityFloor = pick[2]; baseFloor = pick[4];
@@ -745,6 +759,21 @@ public final class WarBuild {
         int m = MARGIN;
         int[] b = box(bp, -BASE_HX, -BASE_HZ, BASE_HX, BASE_HZ);
         loadArea("Fort Iron", b[0] - m - 2, b[1] - m - 2, b[2] + m + 2, b[3] + m + 2);
+        // phase 11F (Astra C #7): a base rebuilt where one stands gets one army, not a second on top of the first: the old
+        // base's machines and soldiers on this ground go first (none with a player aboard)
+        job(() -> {
+            int gone = 0;
+            var area = new net.minecraft.world.phys.AABB(b[0] - m, level.getMinY(), b[1] - m, b[2] + m + 1, level.getMaxY(), b[3] + m + 1);
+            for (Entity e : level.getEntities((Entity) null, area, e -> e.isAlive() && (e instanceof Machine || e instanceof Soldier || e instanceof Howitzer))) {
+                boolean player = false;
+                for (Entity r : e.getIndirectPassengers()) if (r instanceof net.minecraft.world.entity.player.Player) player = true;
+                if (player || e.getVehicle() != null || e instanceof Helicopter h && h.isCaptain()) continue;
+                e.ejectPassengers();
+                e.discard();
+                gone++;
+            }
+            if (gone > 0) log("the old army on Fort Iron's ground removed before the rebuild: " + gone + " machines and soldiers");
+        });
         level("Fort Iron", b[0], b[1], b[2], b[3], bp.oy, m);
         job(() -> say("building Fort Iron"));
         site("base", new BlockPos(bp.ox, bp.oy, bp.oz));
@@ -860,6 +889,9 @@ public final class WarBuild {
     public static InteractionResult onUse(net.minecraft.world.entity.player.Player player, net.minecraft.world.level.Level world, net.minecraft.world.InteractionHand hand, net.minecraft.world.phys.BlockHitResult hit) {
         if (world.isClientSide() || hand != net.minecraft.world.InteractionHand.MAIN_HAND || !(player instanceof ServerPlayer sp)) return InteractionResult.PASS;
         BlockPos p = hit.getBlockPos();
+        // phase 11F (Astra C #9): only the overworld's own button blocks (a chest put in the red button's place, or the same
+        // spot in the Nether, launched the war)
+        if (red == null && blue == null || world != sp.level().getServer().overworld() || !world.getBlockState(p).is(BlockTags.BUTTONS)) return InteractionResult.PASS;
         if (red != null && p.equals(red)) {
             presses++;
             if (!War.launch(sp.level().getServer())) sp.sendSystemMessage(Component.literal("The war is already on."), true);

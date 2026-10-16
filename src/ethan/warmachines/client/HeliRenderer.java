@@ -71,8 +71,26 @@ public class HeliRenderer extends EntityRenderer<Helicopter, HeliRenderer.State>
         return e.ropeShown > 0 ? b.expandTowards(0, -40, 0) : b;   // the ropes hang down to the ground
     }
 
+    /** Phase 11F (Ethan: "clearly the captain helicopter"): the Captain's carries a gold name over its rotor, seen up to 160 blocks (not by its own riders). */
+    public static final double CAPTAIN_TAG_RANGE = 160;
+    public static final Component CAPTAIN_NAME = Component.literal("Captain's helicopter").withStyle(net.minecraft.ChatFormatting.GOLD, net.minecraft.ChatFormatting.BOLD);
+
     @Override
-    protected Component getNameTag(Helicopter e) { return null; }
+    protected Component getNameTag(Helicopter e) { return e.isCaptain() ? CAPTAIN_NAME : null; }
+
+    @Override
+    protected boolean shouldShowName(Helicopter e, double distSq) {
+        if (!e.isCaptain()) return false;
+        Minecraft mc = Minecraft.getInstance();
+        return mc.player == null || mc.player.getVehicle() != e;
+    }
+
+    @Override
+    protected void extractNameTags(Helicopter e, State s, float partial) {
+        if (!e.isCaptain()) { s.nameTag = null; return; }
+        extractNameTags(e, s, partial, CAPTAIN_TAG_RANGE, 10.0);
+        if (s.nameTag != null) s.nameTagAttachment = new net.minecraft.world.phys.Vec3(0, HeliMesh.ROTOR_Y + 1.3, 0);
+    }
 
     @Override
     public void extractRenderState(Helicopter e, State s, float partial) {
@@ -149,7 +167,8 @@ public class HeliRenderer extends EntityRenderer<Helicopter, HeliRenderer.State>
             pose.translate(0f, -0.02f, 0f);
             pose.scale(HeliMesh.ROTOR_R + 0.05f, 1f, HeliMesh.ROTOR_R + 0.05f);
             final int a = discA;
-            out.submitCustomGeometry(pose, disc, (p, vc) -> SoldierGunLayer.drawTinted(HeliMesh.DISC_PART, p, vc, light, overlay, a << 24 | 0x404440));
+            final int tint = s.captain ? CAPTAIN_DISC : 0x404440;   // phase 11F: the Captain's rotor shows gold
+            out.submitCustomGeometry(pose, disc, (p, vc) -> SoldierGunLayer.drawTinted(HeliMesh.DISC_PART, p, vc, light, overlay, a << 24 | tint));
             pose.popPose();
         }
         pose.popPose();
@@ -207,6 +226,9 @@ public class HeliRenderer extends EntityRenderer<Helicopter, HeliRenderer.State>
         lastFar = s.far;
         PerfStats.CLIENT.add("heli-render", t0);
     }
+
+    /** Phase 11F: the Captain's main rotor blur colour (gold). */
+    public static final int CAPTAIN_DISC = 0xC89A30;
 
     /** From the pintle top to the gun's origin (its rear handle), in the gun's turned frame (blocks): up and back. */
     public static final float GUN_UP = (0.19f + 0.08f) * GunMesh.SOLDIER_MG_SCALE, GUN_BACK = 0.10f * GunMesh.SOLDIER_MG_SCALE;

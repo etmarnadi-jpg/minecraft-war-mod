@@ -93,7 +93,8 @@ public final class Radio {
     /** CAPTAIN: call it, or give it the next order. */
     public static void captain(ServerPlayer p) {
         Helicopter h = Helicopter.captainOf(p);
-        if (h == null) {
+        // phase 11F: the Captain waiting on the base's helipad (parked, he is not aboard) is called to him like a new one
+        if (h == null || h.mode() == Helicopter.Mode.PARKED && p.getVehicle() != h) {
             h = Helicopter.callCaptain(p);
             if (h != null) { ORDER.put(p.getUUID(), -1); p.sendSystemMessage(Component.literal("Captain: on my way to you").withStyle(ChatFormatting.AQUA)); note("captain called"); }
             else note("captain refused");
