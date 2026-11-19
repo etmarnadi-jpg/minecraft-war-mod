@@ -329,6 +329,7 @@ public final class FixTests {
             // his bullet flies past two of his soldiers and hits the city fighter behind them
             d3.setPos(s1.position().add(4, 0, 0));
             s2.setPos(s1.position().add(2, 0, 0));
+            d3.setInvulnerableTime(0); s1.setInvulnerableTime(0); s2.setInvulnerableTime(0);   // (the hits just above leave each half a second of no-hurt: the 4 bullet came inside it)
             float p3 = d3.getHealth(), ps1 = s1.getHealth(), ps2 = s2.getHealth();
             ethan.warmachines.Shooting.shoot((net.minecraft.world.entity.LivingEntity) pl, s1.position().add(-3, 1.0, 0), new Vec3(1, 0, 0), 12, 0f, 4f, 0f,
                     net.minecraft.sounds.SoundEvents.ARROW_HIT, 1f, 0.2f, 0);
@@ -405,8 +406,8 @@ public final class FixTests {
         var c = mc.player != null && mc.player.getVehicle() instanceof ethan.warmachines.entity.FighterJet j ? j : null;
         if (t == 1) {
             busy = true;
-            // phase 14: in the game the jet takes no player pilot (T-E13); the one-button take-off is a self-test check only
-            // (complaint 8), so the test hook lets him in here
+            // the one-button take-off (complaint 8; since 16 Oct he flies any jet himself, T-E13, T-DR1); the test hook
+            // puts him straight in here
             ethan.warmachines.entity.Machine.TEST_PLAYER_MAY_DRIVE = true;
             run(mc, () -> {
                 try {
@@ -527,7 +528,7 @@ public final class FixTests {
         if (dR == null) { ethan.warmachines.entity.Machine.TEST_PLAYER_MAY_DRIVE = true; return true; }
         if (dLoop == 0) {   // the next machine (an AI driver in it on the first go, the driver's seat empty on the second); he gets in
             if (dIdx >= D_NAME.length * 2) {
-                pass(dPass == dRuns && dRuns == D_NAME.length * 2, "T-E13 (Ethan: never the driver or pilot) " + dPass + " of " + dRuns + " machines took him as a passenger only, an AI soldier at the controls (the jet refused him)");
+                pass(dPass == dRuns && dRuns == D_NAME.length * 2, "T-E13 (Ethan: he drives the small tank and flies the jet, rides everything else) " + dPass + " of " + dRuns + " machines right: the small tank and the jet his to drive and fly, every other machine an AI soldier at the controls and him a passenger");
                 wheelDone(mc); return true;
             }
             dLoop = 1; dT0 = t; busy = true; dTook = false;
@@ -565,9 +566,10 @@ public final class FixTests {
                     // the big tank: a right-click from outside takes him in through the side hatch onto its deck (he walks
                     // about inside it, ethan.warmachines.Inside), which is how it carries him; its seats are right-clicked from there
                     boolean in = np.getVehicle() == v || idx == 4 && ethan.warmachines.Inside.serverTank(np) == v;
-                    dTook = idx == 5 ? np.getVehicle() == null
+                    // Ethan, 16 Oct 2026: the small tank he drives, the jet he flies; every other machine he rides
+                    dTook = idx == 1 || idx == 5 ? np.getVehicle() == v && v.getControllingPassenger() == np
                             : in && v.getControllingPassenger() != np && v.driverOccupant() instanceof Soldier && v.driverOccupant() != np;
-                    dWhat = idx == 5 ? "he is " + (np.getVehicle() == null ? "not aboard (refused)" : "aboard") + (ai != null ? ", its pilot " + (ai.getVehicle() == v ? "in it" : "out") : "")
+                    dWhat = idx == 1 || idx == 5 ? "he is " + (np.getVehicle() == v ? "aboard" : "not aboard") + ", at the controls " + (v.getControllingPassenger() == np) + (ai != null ? ", its AI " + (idx == 5 ? "pilot " : "driver ") + (ai.getVehicle() == v ? "in seat " + v.seatNumberOf(ai) : "out") : "")
                             : "aboard " + (np.getVehicle() == v) + (idx == 4 ? ", inside on its deck " + (ethan.warmachines.Inside.serverTank(np) == v) : "") + ", at the controls " + (v.getControllingPassenger() == np) + ", seat " + v.seatNumberOf(np)
                               + ", the driver's seat holds " + (v.driverOccupant() == null ? "nobody" : v.driverOccupant() instanceof Soldier ? "an AI soldier" + (v.driverOccupant() == ai ? " (the one put there)" : " (new)") : v.driverOccupant().getType().toShortString());
                 } catch (Throwable e) { fail("T-E13 " + D_NAME[idx], e); dTook = false; dVeh = null; }
@@ -587,12 +589,12 @@ public final class FixTests {
                 var np = JetViewTests.gp(mc);
                 var m = (ethan.warmachines.entity.Machine) v;
                 boolean in = np.getVehicle() == v || idx == 4 && ethan.warmachines.Inside.serverTank(np) == v;
-                boolean still = idx == 5 ? np.getVehicle() == null : in && m.getControllingPassenger() != np && m.driverOccupant() instanceof Soldier;
+                boolean still = idx == 1 || idx == 5 ? np.getVehicle() == v && m.getControllingPassenger() == np : in && m.getControllingPassenger() != np && m.driverOccupant() instanceof Soldier;
                 boolean ok = dTook && still;
                 dRuns++;
                 if (ok) dPass++;
-                pass(ok, "T-E13 the " + D_NAME[idx] + (withAi ? " with an AI driver" : " with the driver's seat empty") + ": " + (idx == 5 ? "the jet refuses him: " : "he rides as a passenger: ") + dWhat
-                        + "; 1 s later still " + (idx == 5 ? (np.getVehicle() == null ? "not aboard" : "aboard") : (still ? "a passenger, an AI soldier at the controls" : "not right: aboard " + (np.getVehicle() == v) + ", at the controls " + (m.getControllingPassenger() == np))));
+                pass(ok, "T-E13 the " + D_NAME[idx] + (withAi ? " with an AI driver" : " with the driver's seat empty") + ": " + (idx == 5 ? "he flies it: " : idx == 1 ? "he drives it: " : "he rides as a passenger: ") + dWhat
+                        + "; 1 s later still " + (idx == 1 || idx == 5 ? (still ? "at the controls" : "not right: aboard " + (np.getVehicle() == v) + ", at the controls " + (m.getControllingPassenger() == np)) : (still ? "a passenger, an AI soldier at the controls" : "not right: aboard " + (np.getVehicle() == v) + ", at the controls " + (m.getControllingPassenger() == np))));
                 busy = false;
             });
             return false;

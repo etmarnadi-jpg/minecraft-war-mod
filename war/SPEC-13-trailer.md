@@ -44,3 +44,10 @@ Where this differs from the structure above, THIS section wins: the opening is s
 
 ## Rules
 Same as every phase: Ethan is away; do not stop to ask; 500-step limit PER builder run (this phase may need 2 or 3 builder runs one after another, one at a time: shots and takes in run A, edit/music/mix in run B, polish and proof in run C: the manager will start them). Never touch ~/builds/minecraft-play or Ethan's worlds. Commit trailer tooling locally (never push) with the Co-Authored-By line. Report war/PHASE-13-REPORT.md in plain words (result, what Ethan should do: where the files are and how to watch them, what is not working or not as good as hoped). Run ~/bin/truth-check on every doc you write.
+
+## ADDENDUM 20 Oct 2026 (Ethan): spoken dialogue, human masculine voices
+Ethan: "make sure the dialogue said is all human sounding, like it's all human voices that are masculine the dialogue said by the characters in the trailer."
+1. The trailer has spoken lines (about 9, original, see trailer/RESEARCH-INFINITY-WAR-ENDGAME.md section 7), all by real-sounding masculine human voices. No robot voice, no Mac `say` voice. This overrides "text subtitles only" above; the subtitles may stay as well.
+2. Voice source: Cartesia male voice on the free credit of account C or D (TRUTH.md; never pay, never ElevenLabs). Deepgram only for a short proof or with Ethan's yes. First step: confirm a key answers.
+3. Check every clip: pitch in the masculine range (about 85-155 Hz), speech-to-text matches the line, no clipping or glitch. If none sounds human, stop and tell Ethan.
+4. Style, order and beats: trailer/RESEARCH-INFINITY-WAR-ENDGAME.md (Endgame's quiet grief first, Infinity War's size after the turn). Where it differs from the shape above, the research file's beat sheet wins.

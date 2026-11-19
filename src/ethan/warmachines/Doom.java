@@ -70,7 +70,8 @@ public final class Doom {
         if (show) {
             ServerLevel l = p.level();
             l.playSound(null, p.getX(), p.getY(), p.getZ(), SoundEvents.WITHER_SPAWN, SoundSource.PLAYERS, 1.2f, 0.6f);
-            l.sendParticles(ParticleTypes.HAPPY_VILLAGER, true, true, p.getX(), p.getY() + 1, p.getZ(), 120, 1.2, 1.2, 1.2, 0.0);
+            Projectiles.doomBlast(l, p.position().add(0, 1, 0), 3f, 9f);
+            ethan.warmachines.entity.Ordnance.spawnFx(l, ethan.warmachines.entity.Ordnance.DOOM_CIRCLE, p.position().add(0, 0.1, 0), 2.6f, 22, 0f, -90f);
             p.sendSystemMessage(net.minecraft.network.chat.Component.literal("DOOM"), true);
         }
     }
@@ -115,6 +116,8 @@ public final class Doom {
         BeamFx.tick(server.overworld().getGameTime());
         Shooting.tickLights();
         Shockwaves.tick();
+        fireShots(server);
+        chargeTick(server);
         for (ServerPlayer p : server.getPlayerList().getPlayers()) {
             if (!isDoom(p)) continue;
             long t = p.level().getGameTime();
@@ -128,26 +131,89 @@ public final class Doom {
                 if (p.getHealth() < p.getMaxHealth()) p.heal(4f);
             }
             if (t % 2 == 0) {
-                p.level().sendParticles(AURA, true, true, p.getX(), p.getY() + 1.0, p.getZ(), 4, 0.45, 0.8, 0.45, 0.0);
+                // Phase 14: the aura round his whole body for everyone else; for him only round his legs, so it never drifts in front of his eyes
+                for (ServerPlayer v : p.level().players()) {
+                    if (v == p) p.level().sendParticles(v, AURA, true, true, p.getX(), p.getY() + 0.45, p.getZ(), 2, 0.4, 0.2, 0.4, 0.0);
+                    else p.level().sendParticles(v, AURA, true, true, p.getX(), p.getY() + 1.0, p.getZ(), 4, 0.45, 0.8, 0.45, 0.0);
+                }
             }
         }
     }
 
-    /** The aim point, the hands, then the launch. */
+    // Ethan, 16 Oct 2026 ("the balls of doom and the attacks of doom should look like in Fortnite"): Arcane Missiles fired
+    // hand after hand out of magic circles, the Mystical Gigabomb conjured over his head and then thrown
+    private record Shot(UUID who, long at, double side) {}
+    private static final java.util.List<Shot> SHOTS = new java.util.ArrayList<>();
+    private static final Map<UUID, Object[]> CHARGE = new ConcurrentHashMap<>();   // {the ball over his head, the tick it began}
+    public static final int GIGA_CHARGE = 14;
+    /** Self-test: arcane missiles fired, Gigabombs conjured and thrown. */
+    public static int missiles, conjured, thrown;
+
+    /** Arcane Missiles: a circle at each hand, then three missiles a few ticks apart (right, left, right), each at the crosshair. */
     private static void volley(ServerPlayer p) {
-        Vec3 aim = Projectiles.aimPoint(p, 600);
-        double[] sides = {-1, 1, 0};
-        for (double s : sides) {
-            Projectiles.launch(p, Projectiles.Kind.DOOM_BALL, Projectiles.hand(p, s), aim);
+        ServerLevel l = p.level();
+        for (double s : new double[]{-1, 1})
+            ethan.warmachines.entity.Ordnance.spawnFx(l, ethan.warmachines.entity.Ordnance.DOOM_CIRCLE, Projectiles.hand(p, s), 0.8f, 9, p.getYRot(), p.getXRot());
+        long t = l.getGameTime();
+        synchronized (SHOTS) {
+            SHOTS.add(new Shot(p.getUUID(), t, -1));
+            SHOTS.add(new Shot(p.getUUID(), t + 3, 1));
+            SHOTS.add(new Shot(p.getUUID(), t + 6, -1));
         }
-        p.level().playSound(null, p.getX(), p.getY(), p.getZ(), SoundEvents.EVOKER_CAST_SPELL, SoundSource.PLAYERS, 1.5f, 0.7f);
+        l.playSound(null, p.getX(), p.getY(), p.getZ(), SoundEvents.EVOKER_CAST_SPELL, SoundSource.PLAYERS, 1.5f, 0.7f);
     }
 
+    private static void fireShots(MinecraftServer server) {
+        synchronized (SHOTS) {
+            var it = SHOTS.iterator();
+            while (it.hasNext()) {
+                Shot s = it.next();
+                ServerPlayer p = server.getPlayerList().getPlayer(s.who());
+                if (p == null || !isDoom(p) || !p.isAlive()) { it.remove(); continue; }
+                if (p.level().getGameTime() < s.at()) continue;
+                it.remove();
+                Projectiles.launch(p, Projectiles.Kind.DOOM_BALL, Projectiles.hand(p, s.side()), Projectiles.aimPoint(p, 600));
+                missiles++;
+                p.level().playSound(null, p.getX(), p.getY(), p.getZ(), SoundEvents.BREEZE_SHOOT, SoundSource.PLAYERS, 1.2f, 0.6f);
+            }
+        }
+    }
+
+    private static Vec3 overHead(ServerPlayer p) { return p.getEyePosition().add(0, 2.9, 0).add(p.getLookAngle().scale(0.6)); }
+
+    /** The Mystical Gigabomb: a colossal ball of arcane energy grows over his head, then he throws it at the crosshair. */
     private static void giant(ServerPlayer p) {
-        Vec3 aim = Projectiles.aimPoint(p, 600);
-        Vec3 from = p.getEyePosition().add(p.getLookAngle().scale(3.2)).add(0, -0.4, 0);
-        Projectiles.launch(p, Projectiles.Kind.DOOM_GIANT, from, aim);
-        p.level().playSound(null, p.getX(), p.getY(), p.getZ(), SoundEvents.WITHER_SHOOT, SoundSource.PLAYERS, 2f, 0.5f);
+        ServerLevel l = p.level();
+        Vec3 at = overHead(p);
+        var ball = ethan.warmachines.entity.Ordnance.spawnFx(l, ethan.warmachines.entity.Ordnance.DOOM_GIGA, at, 0.6f, 0, p.getYRot(), p.getXRot());
+        if (ball == null) return;
+        ethan.warmachines.entity.Ordnance.spawnFx(l, ethan.warmachines.entity.Ordnance.DOOM_CIRCLE, at.add(0, -2.4, 0), 3.2f, GIGA_CHARGE + 4, 0f, -90f);
+        CHARGE.put(p.getUUID(), new Object[]{ball, l.getGameTime()});
+        conjured++;
+        l.playSound(null, p.getX(), p.getY(), p.getZ(), SoundEvents.EVOKER_PREPARE_SUMMON, SoundSource.PLAYERS, 2f, 0.6f);
+    }
+
+    private static void chargeTick(MinecraftServer server) {
+        var it = CHARGE.entrySet().iterator();
+        while (it.hasNext()) {
+            var e = it.next();
+            var ball = (ethan.warmachines.entity.Ordnance) e.getValue()[0];
+            long t0 = (Long) e.getValue()[1];
+            ServerPlayer p = server.getPlayerList().getPlayer(e.getKey());
+            if (p == null || !isDoom(p) || !p.isAlive() || ball.isRemoved()) { ball.discard(); it.remove(); continue; }
+            long age = p.level().getGameTime() - t0;
+            Vec3 at = overHead(p);
+            float f = Math.min(1f, age / (float) GIGA_CHARGE);
+            ball.setSize(0.6f + (Projectiles.GIGA_SIZE - 0.6f) * f * f * (3 - 2 * f));
+            ball.snapTo(at.x, at.y, at.z, p.getYRot(), p.getXRot());   // facing where he looks, so it does not swing round when thrown
+            if (age % 4 == 0) p.level().sendParticles(ParticleTypes.ELECTRIC_SPARK, true, true, at.x, at.y, at.z, 6, 2.0, 2.0, 2.0, 0.2);
+            if (age >= GIGA_CHARGE) {
+                it.remove();
+                Projectiles.launchDoom(p, Projectiles.Kind.DOOM_GIANT, at, Projectiles.aimPoint(p, 600), ball);
+                thrown++;
+                p.level().playSound(null, p.getX(), p.getY(), p.getZ(), SoundEvents.WITHER_SHOOT, SoundSource.PLAYERS, 2f, 0.5f);
+            }
+        }
     }
 
     public static void handle(ServerPlayer p, int action) {
@@ -162,7 +228,7 @@ public final class Doom {
                 volley(p);
             }
             case DoomPayload.DOUBLE -> {
-                if (t < NEXT_ATTACK.getOrDefault(p.getUUID(), 0L)) return;
+                if (t < NEXT_ATTACK.getOrDefault(p.getUUID(), 0L) || CHARGE.containsKey(p.getUUID())) return;
                 NEXT_ATTACK.put(p.getUUID(), t + 30);
                 doubles++;
                 giant(p);
@@ -174,10 +240,11 @@ public final class Doom {
                 slams++;
                 p.fallDistance = 0;
                 Vec3 at = p.position();
+                // Fortnite's Foot Stomp: the green shockwave running out over the ground (made before the crater, which
+                // otherwise lowers the ground so far that the ring thinks he is in the air)
+                Projectiles.doomBlast(l, at.add(0, 0.5, 0), 6f, 26f);
                 Shooting.blast(l, p, at, 14f, true);
                 Shockwaves.start(p, l, at, 26);
-                l.sendParticles(ParticleTypes.EXPLOSION_EMITTER, true, true, at.x, at.y + 0.5, at.z, 2, 1.0, 0.2, 1.0, 0.0);
-                l.sendParticles(ParticleTypes.HAPPY_VILLAGER, true, true, at.x, at.y + 1, at.z, 160, 4.0, 1.0, 4.0, 0.0);
             }
             default -> {}
         }
@@ -210,7 +277,9 @@ public final class Doom {
             Vec3 q = from.add(dir.scale(d));
             l.sendParticles(ParticleTypes.ELECTRIC_SPARK, true, true, q.x, q.y, q.z, 1, 0.9, 0.9, 0.9, 0.2);
         }
-        l.sendParticles(ParticleTypes.HAPPY_VILLAGER, true, true, aim.x, aim.y, aim.z, 12, 1.5, 1.5, 1.5, 0.0);
+        if (b[0] % 5 == 1)   // the Scorch Beam pours out of a magic circle at his hand
+            ethan.warmachines.entity.Ordnance.spawnFx(l, ethan.warmachines.entity.Ordnance.DOOM_CIRCLE, from, 1.15f, 7, p.getYRot(), p.getXRot());
+        l.sendParticles(ParticleTypes.ELECTRIC_SPARK, true, true, aim.x, aim.y, aim.z, 8, 1.2, 1.2, 1.2, 0.3);
         if (b[0] % 3 == 1) {
             // burn what the beam touches
             Vec3 end = aim;

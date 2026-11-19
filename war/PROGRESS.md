@@ -860,3 +860,12 @@ The one fix round after Astra's bug hunt (`astra/out/FINDINGS-*.md`, read only).
 - Compound vehicles never stationary: WarManager.keepMoving (still under 1.5 blocks for 1.5 s -> a 10-20 block drive of its own); log lines "[war] keep moving".
 - Fair run seed 1 after: military won at 433 s (PASS), T-S5 tactics cost FAIL (GC tick), T-E1 FAIL only in the plain test world.
 - Jar 7f49d4a71a96 installed and in the play copy.
+
+## Phase 14 (16 Oct 2026, local Opus 5.5 session alone): the deep fix
+- Every complaint ticked with its test or picture, and every bug with its fix: `war/PHASE-14-REPORT.md` (logs and pictures in `logs/p14/`).
+- New on 16 Oct at Ethan's asks: jetpack (`ModItems.JETPACK`, `JetpackClient`, `JetpackLayer`), King Aldric (`VillageDefender`, `KingMesh`), his health 60 + the one-blow rule, Doctor Doom's look and attacks (`DoomMesh`, `DoomLayer`, `Doom`, `DoomFx`), the battle plan (`WarPlan`). Map of the code: `MAP.md`.
+- The battle plan: MARCH (form the line: half the men, at least 6, within 25 of their places) > BARRAGE (3 HQ fire missions on the walls, infantry holds) > ASSAULT (smoke 45 s, tanks fire on the gate, bounds, engineers) > BREACH > KEEP; REGROUP and shell again if the assault fails. The gatehouse is kept from blasts until the assault (`WarManager.keepBelow`, counter `gateKept`). Reinforcements never before 3:00 (`REINF_FROM`).
+- War plan run 5 (BCTEST_ONLY=war): T-P1..T-P5 PASS, T-F7 PASS (wave 3:00), T-S1 PASS (high ground 2), T-E14 PASS; T-E15 FAIL (his troop Humvee bumped a ledge under its place; fixed: firm ground after 4 s when its place is 3+ above or below within 12).
+- Later on 16 Oct, Ethan: "take out and ride any of the jets in the hangars"; "drive the tanks ... the mini tanks not the big one"; "the big tank ... gets in the way of other tanks ... the npcs couldn't drive it well". He now drives the small tanks and flies any jet (T-DR1..T-DR3, `BCTEST_ONLY=drive`, drive run 6 PASS); the big tank has its own road end and place 44 west of the main road and waits until the others are out of the base. Complaint 1 changed with it: he is never the driver of anything else.
+- Fair runs 6 and 7: the city held 5 wars of 6 (the men reached the keep's door one at a time). The keep is now stormed together: they gather 20 in front of it and go in at 8 (or 40 s with 3+), behind smoke.
+- The Spark session's dedicated server crashed on two client lookups in entity code: `client/LocalView` now; keep `net.minecraft.client` out of shared code.

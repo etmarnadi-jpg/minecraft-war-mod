@@ -18,6 +18,7 @@
  "item.warmachines.flight_suit": "Flight Suit",
  "item.warmachines.flight_suit_legs": "Flight Suit Trousers",
  "item.warmachines.flight_boots": "Flight Boots",
+ "item.warmachines.jetpack": "Jetpack (wear it: hold Space to fly, Shift to go down)",
  "entity.warmachines.tank": "Tank",
  "entity.warmachines.big_tank": "Big Tank",
  "entity.warmachines.car": "Car",

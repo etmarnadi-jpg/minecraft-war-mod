@@ -8,4 +8,6 @@ public class DefenderRenderState extends HumanoidRenderState {
     /** War spec 08: an archer (hood, quiver, longbow), and whether he is drawing on a target. */
     public boolean archer, aiming;
     public int face;
+    /** Ethan, 16 Oct 2026: the King (crowned helm, cape, greatsword). */
+    public boolean king;
 }

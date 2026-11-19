@@ -244,7 +244,35 @@ public final class Projectiles {
 
     public static void launch(ServerPlayer owner, Kind kind, Vec3 from, Vec3 to) {
         if (kind == Kind.ROCKET) { launchRocket(owner, from, to, ROCKET_DIRECT, ROCKET_POWER, ROCKET_RANGE); return; }
-        launch(owner, kind, from, to, kind == Kind.DOOM_BALL ? 30f : 120f, 0f, -1);
+        launchDoom(owner, kind, from, to, null);
+    }
+
+    /** Doom's arcane missile or Gigabomb with the glowing ball the players see (Ethan, 16 Oct 2026: as in Fortnite); the
+     *  Gigabomb's ball is the one he conjured over his head (visual), else a new one. */
+    public static void launchDoom(ServerPlayer owner, Kind kind, Vec3 from, Vec3 to, Entity visual) {
+        P p = launch(owner, kind, from, to, kind == Kind.DOOM_BALL ? 30f : 120f, 0f, -1);
+        if (kind == Kind.DOOM_BALL || kind == Kind.DOOM_GIANT) {
+            // made already turned along its path (made facing south, the players' games swung its trail round sideways
+            // for its first ticks)
+            double h = Math.sqrt(p.vel.x * p.vel.x + p.vel.z * p.vel.z);
+            float yaw = (float) Math.toDegrees(Math.atan2(-p.vel.x, p.vel.z)), pitchDown = (float) -Math.toDegrees(Math.atan2(p.vel.y, h));
+            p.visual = visual != null ? visual : ethan.warmachines.entity.Ordnance.spawnFx(p.level, kind == Kind.DOOM_BALL
+                    ? ethan.warmachines.entity.Ordnance.DOOM_ORB : ethan.warmachines.entity.Ordnance.DOOM_GIGA, from, kind == Kind.DOOM_BALL ? ORB_SIZE : GIGA_SIZE, 0, yaw, pitchDown);
+            place(p);
+        }
+    }
+
+    /** The arcane missile's and the Gigabomb's balls (blocks across the green ball; the halo is twice that). */
+    public static final float ORB_SIZE = 1.1f, GIGA_SIZE = 5.0f;
+
+    /** A blast of arcane energy (size = its radius) and, on the ground, its shockwave ring. */
+    public static void doomBlast(ServerLevel l, Vec3 at, float size, float ring) {
+        ethan.warmachines.entity.Ordnance.spawnFx(l, ethan.warmachines.entity.Ordnance.DOOM_BURST, at, size, size > 8 ? 18 : 11, 0f, 0f);
+        if (ring > 0) {
+            BlockPos b = BlockPos.containing(at);
+            int top = l.hasChunkAt(b) ? l.getHeight(net.minecraft.world.level.levelgen.Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, b.getX(), b.getZ()) : b.getY();
+            if (at.y - top < 6) ethan.warmachines.entity.Ordnance.spawnFx(l, ethan.warmachines.entity.Ordnance.DOOM_RING, new Vec3(at.x, top + 0.05, at.z), ring, ring > 15 ? 24 : 13, 0f, 0f);
+        }
     }
 
     /** A tank rocket from any shooter (player or AI): direct hit damage, one soft blast, range in blocks. */
@@ -262,7 +290,7 @@ public final class Projectiles {
         p.pos = from;
         Vec3 dir = to.subtract(from);
         dir = dir.lengthSqr() < 1e-4 ? owner.getLookAngle() : dir.normalize();
-        double speed = switch (kind) { case ROCKET -> ROCKET_SPEED; case DOOM_BALL -> 3.0; case DOOM_GIANT -> 2.2; case MISSILE -> MISSILE_SPEED; case BOMB -> 1.0; case CANNONBALL -> CANNONBALL_SPEED; case BOULDER -> 2.2; case ARTY_SHELL -> SHELL_SPEED; case BOLT -> BOLT_SPEED; };
+        double speed = switch (kind) { case ROCKET -> ROCKET_SPEED; case DOOM_BALL -> 2.0; case DOOM_GIANT -> 2.2; case MISSILE -> MISSILE_SPEED; case BOMB -> 1.0; case CANNONBALL -> CANNONBALL_SPEED; case BOULDER -> 2.2; case ARTY_SHELL -> SHELL_SPEED; case BOLT -> BOLT_SPEED; };
         p.vel = dir.scale(speed);
         p.life = life > 0 ? life : switch (kind) { case ROCKET -> 75; case DOOM_BALL -> 220; case DOOM_GIANT -> 280; case MISSILE -> MISSILE_LIFE; case BOMB -> BOMB_LIFE; case CANNONBALL -> 160; case BOULDER -> 300; case ARTY_SHELL -> 420; case BOLT -> 60; };
         synchronized (LIST) { LIST.add(p); }
@@ -392,14 +420,15 @@ public final class Projectiles {
                 l.sendParticles(ParticleTypes.SMOKE, true, true, at.x, at.y, at.z, 3, 0.2, 0.2, 0.2, 0.0);
                 l.sendParticles(ParticleTypes.FIREWORK, true, true, at.x, at.y, at.z, 2, 0.04, 0.04, 0.04, 0.05);
             }
+            // the glowing orb itself is drawn (DoomFx); a few sparks only, and none in the first ticks right in front of
+            // his own face (16 Oct 2026: big green dust from the Gigabomb filled his view as he threw it)
             case DOOM_BALL -> {
-                l.sendParticles(GREEN, true, true, at.x, at.y, at.z, 14, 0.28, 0.28, 0.28, 0.0);
-                l.sendParticles(ParticleTypes.HAPPY_VILLAGER, true, true, at.x, at.y, at.z, 2, 0.35, 0.35, 0.35, 0.0);
+                if (p.age > 2 && p.age % 2 == 0) l.sendParticles(GREEN, true, true, at.x, at.y, at.z, 2, 0.3, 0.3, 0.3, 0.0);
+                if (p.age % 3 == 0) l.sendParticles(ParticleTypes.ELECTRIC_SPARK, true, true, at.x, at.y, at.z, 2, 0.4, 0.4, 0.4, 0.05);
             }
             case DOOM_GIANT -> {
-                l.sendParticles(GREEN_BIG, true, true, at.x, at.y, at.z, 90, 1.5, 1.5, 1.5, 0.0);
-                l.sendParticles(DARK, true, true, at.x, at.y, at.z, 30, 1.9, 1.9, 1.9, 0.0);
-                l.sendParticles(ParticleTypes.HAPPY_VILLAGER, true, true, at.x, at.y, at.z, 14, 2.0, 2.0, 2.0, 0.0);
+                if (p.age > 4) l.sendParticles(GREEN, true, true, at.x, at.y, at.z, 3, 1.6, 1.6, 1.6, 0.0);
+                l.sendParticles(ParticleTypes.ELECTRIC_SPARK, true, true, at.x, at.y, at.z, 6, 2.5, 2.5, 2.5, 0.15);
             }
             case MISSILE -> {   // orange motor flame at the tail, a long white-grey smoke trail behind
                 Vec3 back = p.vel.normalize().scale(-0.9);
@@ -529,17 +558,20 @@ public final class Projectiles {
             }
             case DOOM_BALL -> {
                 Shooting.blast(l, p.owner, at, 7f, true);
-                l.sendParticles(GREEN_BIG, true, true, at.x, at.y, at.z, 80, 2.5, 2.5, 2.5, 0.0);
-                l.sendParticles(ParticleTypes.HAPPY_VILLAGER, true, true, at.x, at.y, at.z, 40, 3.0, 3.0, 3.0, 0.0);
+                doomBlast(l, at, 4.5f, 7f);
+                l.sendParticles(GREEN_BIG, true, true, at.x, at.y, at.z, 20, 2.0, 2.0, 2.0, 0.0);
+                l.sendParticles(ParticleTypes.ELECTRIC_SPARK, true, true, at.x, at.y, at.z, 20, 2.0, 2.0, 2.0, 0.3);
             }
             case DOOM_GIANT -> {
                 Shooting.blast(l, p.owner, at, 24f, true);
                 for (int i = 0; i < 9; i++) {
                     Vec3 o = new Vec3((rnd.nextDouble() - 0.5) * 34, rnd.nextDouble() * 8 - 3, (rnd.nextDouble() - 0.5) * 34);
                     Shooting.blast(l, p.owner, at.add(o), 8f, true);
+                    if (i % 3 == 0) doomBlast(l, at.add(o), 4f, 0f);
                 }
-                l.sendParticles(GREEN_BIG, true, true, at.x, at.y, at.z, 400, 9.0, 6.0, 9.0, 0.0);
-                l.sendParticles(ParticleTypes.HAPPY_VILLAGER, true, true, at.x, at.y, at.z, 200, 10.0, 7.0, 10.0, 0.0);
+                doomBlast(l, at, 16f, 30f);
+                l.sendParticles(GREEN_BIG, true, true, at.x, at.y, at.z, 60, 9.0, 6.0, 9.0, 0.0);
+                l.sendParticles(ParticleTypes.ELECTRIC_SPARK, true, true, at.x, at.y, at.z, 60, 8.0, 5.0, 8.0, 0.4);
                 if (p.owner instanceof ServerPlayer sp) Shockwaves.start(sp, l, at, 30);
             }
         }

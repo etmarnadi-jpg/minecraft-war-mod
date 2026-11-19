@@ -85,6 +85,40 @@ def kit(path):
     patch(10, 1, lambda x, y: jit(rr, (220, 200, 140) if y % 3 else (160, 140, 100), 6))                   # FUSE (cord)
     patch(11, 1, lambda x, y: jit(rr, (54, 54, 58) if x % 5 else (38, 38, 40), 3))                         # TYRE (iron)
     patch(12, 1, wood(0.85))                                                                                # PLANK
+    # row 2: the King (Ethan, 16 Oct 2026)
+    def ermine(x, y):
+        if (x % 6 == 2 and y % 6 == 1) or (x % 6 == 5 and y % 6 == 4):
+            return jit(rr, (20, 20, 22), 3)                                     # the black tails
+        return jit(rr, (244, 242, 236) if (x + y) % 5 else (226, 224, 218), 4)
+    patch(0, 2, ermine)                                                                                     # ERMINE
+    patch(1, 2, lambda x, y: jit(rr, (150, 18, 30) if (x + y // 2) % 5 else (118, 12, 24), 5))              # ROYAL (crimson velvet)
+    patch(2, 2, lambda x, y: jit(rr, (96, 10, 20) if (x + y) % 4 else (80, 8, 16), 4))                      # ROYAL_D (its lining)
+    patch(3, 2, lambda x, y: jit(rr, (255, 120, 130) if (x - 5) ** 2 + (y - 5) ** 2 < 6 else (200, 20, 40), 6))    # GEM_R (ruby)
+    patch(4, 2, lambda x, y: jit(rr, (150, 200, 255) if (x - 5) ** 2 + (y - 5) ** 2 < 6 else (30, 70, 210), 6))    # GEM_B (sapphire)
+    patch(5, 2, lambda x, y: jit(rr, (255, 232, 140) if abs(x - y) < 2 or abs(x - y - 8) < 1 else (232, 186, 60), 5))   # GILT (polished gold, a sheen)
+    patch(6, 2, lambda x, y: jit(rr, (66, 70, 84) if abs(x - 5) > 1 else (104, 110, 128), 4))              # DARK (blackened steel, a highlight)
+    def rune(x, y):
+        if 6 <= x <= 9 and (y % 4 == 1 or (y % 4 == 2 and x in (6, 9))):
+            return jit(rr, (90, 230, 255), 10)                                   # the glowing runes down the fuller
+        return jit(rr, (54, 58, 70) if 4 <= x <= 11 else (150, 156, 170), 4)    # dark blade, bright edges
+    patch(7, 2, rune)                                                                                       # RUNE (the greatsword)
+    patch(8, 2, lambda x, y: jit(rr, (40, 42, 52), 3))                                                      # DARK_D
+    # row 3: Doctor Doom (Ethan, 16 Oct 2026: "like Avengers: Doomsday"): polished titanium, forest-green wool, dark mail, runes
+    patch(0, 3, lambda x, y: jit(rr, shade((198, 202, 208), 1.14 - abs(x - 5) * 0.035 - (0.10 if y % 7 == 6 else 0)), 3))   # D_STEEL (brushed, a sheen)
+    patch(1, 3, lambda x, y: jit(rr, (104, 108, 116) if (x * 3 + y) % 11 else (84, 88, 96), 4))                         # D_STEEL_D (gunmetal)
+    patch(2, 3, lambda x, y: jit(rr, (36, 74, 44) if (x + y // 3) % 6 else (28, 60, 36), 4))                           # D_GREEN (wool, a weave)
+    patch(3, 3, lambda x, y: jit(rr, (18, 38, 24) if (x + y) % 5 else (14, 30, 20), 3))                                # D_GREEN_D (lining, shadow)
+    patch(4, 3, lambda x, y: mail(rr, x, y, 0.62))                                                                     # D_MAIL (dark mail)
+    def drune(x, y):
+        glyph = (x in (3, 12) and 2 <= y <= 13) or (y in (3, 12) and 3 <= x <= 12) or (x == y and 5 <= x <= 10) or (x + y == 15 and 5 <= x <= 10)
+        if glyph:
+            return jit(rr, (90, 255, 130), 12)                                   # glowing green sigils cut in the steel
+        return jit(rr, shade((176, 180, 188), 1.08 - abs(x - 7) * 0.025), 3)
+    patch(5, 3, drune)                                                                                                  # D_RUNE
+    patch(6, 3, lambda x, y: jit(rr, (150, 255, 170) if 5 <= x <= 10 and 6 <= y <= 9 else ((40, 140, 60) if 3 <= x <= 12 and 5 <= y <= 10 else (8, 14, 10)), 6))   # D_EYE
+    patch(7, 3, lambda x, y: jit(rr, (66, 44, 28) if (x + y * 2) % 9 else (48, 32, 20), 4))                           # D_LEATHER
+    patch(8, 3, lambda x, y: jit(rr, (120, 255, 150) if (x - 7.5) ** 2 + (y - 7.5) ** 2 < 20 else (40, 220, 90), 10))  # D_GLOW
+    patch(9, 3, lambda x, y: jit(rr, (226, 230, 236) if (x - 7) ** 2 + (y - 6) ** 2 < 10 else (150, 154, 162), 4))     # D_RIVET (a domed rivet head)
 
     # the kite shield's face: blue field, a white cross, gold rim and a gold boss (64 x 96 at 192, 32)
     for y in range(96):
@@ -237,6 +271,72 @@ def skin(path, knight, face):
     img.save(path)
 
 
+def king_skin(path):
+    """The King: blackened plate with gold trim, a gold sun on the breastplate; an old face with a white beard."""
+    rr = random.Random(777)
+    img = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
+    px = img.load()
+    DARK, DARK_D, GILT = (66, 70, 84), (40, 42, 52), (232, 186, 60)
+    tone, hair = TONES[1], (230, 228, 222)
+
+    def dark(x, y, k=1.0):
+        return jit(rr, shade(DARK, k * (1.12 - abs((x + 0.5) / 8 - 0.4) * 0.5)), 3)
+
+    def head(name, x, y, fw, fh):
+        if name in ("top", "back"):
+            return jit(rr, hair, 5)
+        if name in ("right", "left"):
+            return jit(rr, hair, 5) if y < 3 or y >= 5 else jit(rr, tone, 4)
+        if name == "bottom":
+            return jit(rr, hair, 5)
+        if y < 2:
+            return jit(rr, hair, 5) if y == 0 else jit(rr, tone, 4)
+        if y == 3:
+            return jit(rr, hair, 4) if x in (1, 2, 5, 6) else jit(rr, tone, 4)
+        if y == 4:
+            return (236, 236, 232, 255) if x in (1, 6) else (52, 74, 96, 255) if x in (2, 5) else jit(rr, tone, 4)
+        return jit(rr, hair, 5)                                                   # the long white beard
+    box_all(px, 0, 0, 8, 8, 8, head)
+
+    def body(name, x, y, fw, fh):
+        if name in ("top", "bottom"):
+            return dark(x, y, 0.85)
+        if y == 0 or y == 9 or (name == "front" and x in (0, fw - 1)):
+            return jit(rr, GILT, 5)                                               # gold trim
+        if y >= 10:
+            return dark(x, y, 0.8 if y == 10 else 0.95)                           # faulds
+        if name == "front" and 2 <= y <= 6:
+            cx, cy = 3.5, 4.0
+            d2 = (x - cx) ** 2 + (y - cy) ** 2
+            if d2 < 2.6:
+                return jit(rr, (255, 226, 120), 6)                                # the sun
+            if d2 < 6.5 and (x in (1, 6) or y in (2, 6)) and (x + y) % 2 == 0:
+                return jit(rr, GILT, 6)                                           # its rays
+        return dark(x, y, 1.0 if name == "front" else 0.9)
+    box_all(px, 16, 16, 8, 12, 4, body)
+
+    def arm(name, x, y, fw, fh):
+        if name == "bottom" or (name != "top" and y >= 10):
+            return jit(rr, GILT if y == 10 else DARK_D, 4)                        # gauntlets with a gold cuff
+        if y in (4, 5) and name != "top":
+            return jit(rr, GILT if y == 4 else shade(DARK, 0.7), 4)               # couter
+        return dark(x, y, 0.95)
+    box_all(px, 40, 16, 4, 12, 4, arm)
+    box_all(px, 32, 48, 4, 12, 4, arm)
+
+    def leg(name, x, y, fw, fh):
+        if name == "bottom":
+            return jit(rr, DARK_D, 3)
+        if y in (4, 5) and name == "front":
+            return jit(rr, GILT if y == 4 else shade(DARK, 0.7), 4)               # poleyn
+        if y >= 9:
+            return jit(rr, GILT if y == 9 else shade(DARK_D, 1.1 if y % 2 else 0.9), 3)   # sabatons
+        return dark(x, y, 0.95)
+    box_all(px, 0, 16, 4, 12, 4, leg)
+    box_all(px, 16, 48, 4, 12, 4, leg)
+    img.save(path)
+
+
 # ------------------------------------------------------------------ item icons
 ICONS = {
     "cannon": [
@@ -306,4 +406,5 @@ def generate(A):
     for f in range(4):
         skin(os.path.join(A, "textures/entity/defender", "sword_" + str(f) + ".png"), False, f)
         skin(os.path.join(A, "textures/entity/defender", "knight_" + str(f) + ".png"), True, f)
+    king_skin(os.path.join(A, "textures/entity/defender", "king.png"))
     icons(A)

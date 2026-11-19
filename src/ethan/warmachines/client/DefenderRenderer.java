@@ -24,6 +24,8 @@ public class DefenderRenderer extends HumanoidMobRenderer<VillageDefender, Defen
                 SKINS[k][f] = Identifier.fromNamespaceAndPath("warmachines", "textures/entity/defender/" + (k == 2 ? "archer" : k == 1 ? "knight" : "sword") + "_" + f + ".png");
     }
 
+    static final Identifier KING_SKIN = Identifier.fromNamespaceAndPath("warmachines", "textures/entity/defender/king.png");
+
     public DefenderRenderer(EntityRendererProvider.Context ctx) {
         super(ctx, new HumanoidModel<>(LayerDefinition.create(PlayerModel.createMesh(CubeDeformation.NONE, false), 64, 64).bakeRoot()), 0.5f);
         layers.removeIf(l -> l instanceof ItemInHandLayer);
@@ -37,7 +39,7 @@ public class DefenderRenderer extends HumanoidMobRenderer<VillageDefender, Defen
 
     public static void warmUp() {
         long t0 = System.nanoTime();
-        int tri = DefenderMesh.triangles() + SiegeMesh.triangles() + EngineMesh.triangles();
+        int tri = DefenderMesh.triangles() + KingMesh.triangles() + SiegeMesh.triangles() + EngineMesh.triangles();
         System.out.println("[warmachines] city meshes ready: " + tri + " triangles in " + (System.nanoTime() - t0) / 1_000_000 + " ms");
     }
 
@@ -45,6 +47,7 @@ public class DefenderRenderer extends HumanoidMobRenderer<VillageDefender, Defen
 
     @Override
     public Identifier getTextureLocation(DefenderRenderState s) {
+        if (s.king) return KING_SKIN;
         return SKINS[s.archer ? 2 : s.knight ? 1 : 0][Math.floorMod(s.face, VillageDefender.FACES)];
     }
 
@@ -61,6 +64,7 @@ public class DefenderRenderer extends HumanoidMobRenderer<VillageDefender, Defen
         super.extractRenderState(e, s, partial);
         s.knight = e.knight();
         s.archer = e.archer();
+        s.king = e.king();
         s.aiming = s.archer && e.isAggressive();
         s.face = e.face();
         extracted++;

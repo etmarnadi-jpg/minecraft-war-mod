@@ -96,7 +96,7 @@ public final class Golems {
                             + " away; hurt by " + (g.getLastHurtByMob() == null ? "none" : g.getLastHurtByMob().getType().toShortString() + " " + (g.tickCount - g.getLastHurtByMobTimestamp()) + " ticks ago")
                             + ", angry " + g.isAngry() + ", test " + Tactics.testOn + ", order " + Tactics.hasGolemOrder(g) + ", persistent " + g.getPersistentAngerTarget());
                 }
-                g.setTarget(null); g.stopBeingAngry(); g.getNavigation().stop(); WAR_TARGET.remove(g);
+                standDown(g);
             }
             if ((now + g.getId()) % 10 != 0) continue;
             // phase 11D: out on a sortie, or in the breach; phase 14: never while the fight waits for him (the self-test's
@@ -162,8 +162,24 @@ public final class Golems {
                     + ", hurt by " + (g.getLastHurtByMob() == null ? "none" : g.getLastHurtByMob().getType().toShortString())
                     + ", loaded " + loaded + ", order " + Tactics.hasGolemOrder(g) + ", target goals running: " + goals.toString().trim());
         }
-        g.setTarget(null); g.stopBeingAngry(); g.setLastHurtByMob(null); g.getNavigation().stop(); WAR_TARGET.remove(g);
+        standDown(g);
         synchronized (LOADED) { LOADED.put(g, Boolean.TRUE); }
+    }
+
+    private static java.lang.reflect.Field targetSelector;
+    /** Self-test: target goals stopped by a stand-down. */
+    public static int goalsStopped;
+
+    /** Stand down: no target, no anger, no "hurt by", no path, and the game's running target goals stopped (withme run 2:
+     *  vanilla's HurtByTargetGoal, started by a tank's hit before the wait, kept its target and set it again every tick after
+     *  it was cleared, so the golem swung at the tank 3 times in the wait). */
+    static void standDown(IronGolem g) {
+        g.setTarget(null); g.stopBeingAngry(); g.setLastHurtByMob(null); g.getNavigation().stop(); WAR_TARGET.remove(g);
+        try {
+            if (targetSelector == null) { targetSelector = net.minecraft.world.entity.Mob.class.getDeclaredField("targetSelector"); targetSelector.setAccessible(true); }
+            for (var w : ((net.minecraft.world.entity.ai.goal.GoalSelector) targetSelector.get(g)).getAvailableGoals())
+                if (w.isRunning()) { w.stop(); goalsStopped++; }
+        } catch (ReflectiveOperationException | RuntimeException ex) { /* the target is cleared every tick anyway */ }
     }
 
     /** Players in creative or spectator are not fought. */

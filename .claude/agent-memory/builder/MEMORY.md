@@ -1,0 +1,10 @@
+- [Ethan plays while we build](project_ethan_plays_while_building.md) — never close his game or touch real mods folder; stage + watcher; selftest flakes beside his game
+- [Selftest picture timing](project_selftest_picture_timing.md) — /tick freeze for short-moment pictures; mac-heavy may stop a full run, restart once if gate passes
+- [Test-run memory gate](project_test_run_memory_gate.md) — run selftest only if his game closed, free >= 30%, level 1 or 2; [F] in pgrep; Java Play copy may be closed
+- [Selftest arena traps](project_selftest_arena_traps.md) — leftover blocks (full runs differ), Doom left on, click-anyway checks; log player+camera position first
+- [Walk test traps](project_walk_test_traps.md) — flush floor markers, payload-before-spawn retry, wait for async screenshots, load chunks before heightmap
+- [Offline world reader](reference_offline_world_reader.md) — read region files in Python to see what blocks a stuck unit; 26.x palette forms
+- [War fairness runs](project_war_fairness_runs.md) — AI-only wars swing hard; 11C lever PARA_WAR_DAMAGE 0.6 met fairness; wave picture at the gate
+- [Selftest race traps](project_selftest_race_traps.md) — client vs server tick drift under load: T-M4b, T-J6, check 2, T-M4a, T-JV1 races and fixes
+- [Handback trap](feedback_handback_trap.md) — never end the turn idle during a run; foreground wait loop; rm old latest.log first; no build in cooldown
+- [Perf measurement traps](project_perf_measurement_traps.md) — AFK FPS cap ruins test FPS; wars vary 2x; jcmd perturbs; jfr --stack-depth 300

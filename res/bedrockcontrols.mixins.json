@@ -7,7 +7,8 @@
     "PlayerInsideMixin",
     "RotationGuardMixin",
     "PathThrottleMixin",
-    "MeleeThrottleMixin"
+    "MeleeThrottleMixin",
+    "PlayerBalanceMixin"
   ],
   "client": [
     "MinecraftMixin",

@@ -89,6 +89,7 @@ public class SoldierRenderer extends HumanoidMobRenderer<Soldier, SoldierRenderS
         // war phase 7: in a helicopter (at a door gun, flying it, in the cabin) or under a parachute
         s.doorGunner = s.heliPilot = s.aircrew = s.chute = s.humveeGunner = s.benchSit = false;
         s.rope = (s.flags & Soldier.ROPING) != 0;
+        s.jet = e.jetState();
         s.tankRole = 0;
         s.tankHeld = 0;
         net.minecraft.world.entity.Entity v = e.getVehicle();

@@ -18,7 +18,12 @@ import net.minecraft.world.level.storage.ValueOutput;
  */
 public class Ordnance extends Entity {
     public static final int MISSILE = 0, BOMB = 1, CANNONBALL = 2, BOULDER = 3, SHELL = 4, BOLT = 5;
+    /** Ethan, 16 Oct 2026 (Doom's attacks as in Fortnite): an arcane missile, the Mystical Gigabomb, a blast of arcane energy,
+     *  the shockwave ring, the magic circle he casts from. The last three live a set time and stand still. */
+    public static final int DOOM_ORB = 6, DOOM_GIGA = 7, DOOM_BURST = 8, DOOM_RING = 9, DOOM_CIRCLE = 10;
     private static final EntityDataAccessor<Integer> DATA_KIND = SynchedEntityData.defineId(Ordnance.class, EntityDataSerializers.INT);
+    private static final EntityDataAccessor<Float> DATA_SIZE = SynchedEntityData.defineId(Ordnance.class, EntityDataSerializers.FLOAT);
+    private static final EntityDataAccessor<Integer> DATA_LIFE = SynchedEntityData.defineId(Ordnance.class, EntityDataSerializers.INT);
     private int lastMoved;
 
     public Ordnance(EntityType<? extends Ordnance> type, Level level) {
@@ -37,9 +42,28 @@ public class Ordnance extends Entity {
     }
 
     public int kind() { return entityData.get(DATA_KIND); }
+    public float size() { return entityData.get(DATA_SIZE); }
+    public int life() { return entityData.get(DATA_LIFE); }
+    public void setSize(float s) { entityData.set(DATA_SIZE, s); }
+
+    /** A Doom effect: size (blocks), life in ticks (0 = moved by its shot like the rest), facing yaw / pitch (the circle). */
+    public static Ordnance spawnFx(ServerLevel level, int kind, net.minecraft.world.phys.Vec3 at, float size, int life, float yaw, float pitch) {
+        Ordnance o = ethan.warmachines.ModEntities.ORDNANCE.create(level, net.minecraft.world.entity.EntitySpawnReason.TRIGGERED);
+        if (o == null) return null;
+        o.entityData.set(DATA_KIND, kind);
+        o.entityData.set(DATA_SIZE, size);
+        o.entityData.set(DATA_LIFE, life);
+        o.snapTo(at.x, at.y, at.z, yaw, pitch);
+        level.addFreshEntity(o);
+        fx++;
+        return o;
+    }
+
+    /** Self-test: Doom effects made. */
+    public static int fx;
 
     @Override
-    protected void defineSynchedData(SynchedEntityData.Builder b) { b.define(DATA_KIND, MISSILE); }
+    protected void defineSynchedData(SynchedEntityData.Builder b) { b.define(DATA_KIND, MISSILE); b.define(DATA_SIZE, 1f); b.define(DATA_LIFE, 0); }
 
     @Override
     public void snapTo(double x, double y, double z, float yaw, float pitch) {
@@ -50,7 +74,8 @@ public class Ordnance extends Entity {
     @Override
     public void tick() {
         super.tick();
-        if (!level().isClientSide() && tickCount - lastMoved > 20) discard();   // its shot is gone
+        int life = life();
+        if (!level().isClientSide() && (life > 0 ? tickCount > life : tickCount - lastMoved > 20)) discard();   // its time is up, or its shot is gone
     }
 
     @Override public boolean hurtServer(ServerLevel level, DamageSource source, float amount) { return false; }

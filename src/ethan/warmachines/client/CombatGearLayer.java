@@ -60,7 +60,7 @@ public class CombatGearLayer<S extends HumanoidRenderState, M extends HumanoidMo
             on(pose, out, m.body, t, SoldierMesh.VEST, light, overlay);
             if (kind == null || kind == Soldier.Kind.RIFLEMAN) on(pose, out, m.body, t, SoldierMesh.MAG_POUCHES, light, overlay);
             if (kind == Soldier.Kind.RIFLEMAN) {
-                on(pose, out, m.body, t, SoldierMesh.PACK, light, overlay);
+                if (!(s instanceof SoldierRenderState ss && ss.jet > 0)) on(pose, out, m.body, t, SoldierMesh.PACK, light, overlay);   // the jetpack takes its place
                 on(pose, out, m.body, t, SoldierMesh.SLING, light, overlay);
             } else if (kind == Soldier.Kind.GUNNER) {
                 on(pose, out, m.body, t, SoldierMesh.HEAVY, light, overlay);

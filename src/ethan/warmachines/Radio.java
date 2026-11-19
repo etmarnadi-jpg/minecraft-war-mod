@@ -111,7 +111,7 @@ public final class Radio {
         }
         int o = Math.floorMod(ORDER.getOrDefault(p.getUUID(), -1) + 1, ORDERS.length);
         ORDER.put(p.getUUID(), o);
-        h.order(ORDERS[o]);
+        h.radioOrder(ORDERS[o]);
         String name = switch (ORDERS[o]) { case FOLLOW_PLAYER -> "FOLLOW"; case ATTACK_CITY -> "ATTACK CITY"; case RETURN_BASE -> "RETURN TO BASE"; };
         p.sendSystemMessage(Component.literal("Captain: order " + name).withStyle(ChatFormatting.AQUA));
         note("captain order " + name);

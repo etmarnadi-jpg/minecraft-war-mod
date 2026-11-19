@@ -169,5 +169,23 @@ public final class ModItems {
     public static final GunItem FLARE_GUN = reg("flare_gun", new GunItem(new Item.Properties().setId(key("flare_gun")).stacksTo(1),
             0f, 12, 0f, 0f, 0, 1, 1.5f, SoundEvents.FIREWORK_ROCKET_LAUNCH, 0.8f).withMagazine(3, 40));
 
+    /** Ethan, 16 Oct 2026 ("give me a jetpack"): worn in the chest slot (it counts as the vest's armour, 6), drawn in 3D on
+     *  his back by JetpackLayer (no armour texture). Hold Space in the air to fly up, let go to hover, Shift to go down
+     *  (Jetpack, client/JetpackClient). Some of his soldiers wear one too (Soldier.jetpack). */
+    public static final Item JETPACK = reg("jetpack", new Item(jetpackProps()));
+
+    private static Item.Properties jetpackProps() {
+        var mods = net.minecraft.world.item.component.ItemAttributeModifiers.builder()
+                .add(net.minecraft.world.entity.ai.attributes.Attributes.ARMOR,
+                        new net.minecraft.world.entity.ai.attributes.AttributeModifier(Identifier.fromNamespaceAndPath("warmachines", "armor.jetpack"), 6,
+                                net.minecraft.world.entity.ai.attributes.AttributeModifier.Operation.ADD_VALUE),
+                        net.minecraft.world.entity.EquipmentSlotGroup.CHEST)
+                .build();
+        return new Item.Properties().setId(key("jetpack")).stacksTo(1)
+                .component(net.minecraft.core.component.DataComponents.EQUIPPABLE,
+                        net.minecraft.world.item.equipment.Equippable.builder(net.minecraft.world.entity.EquipmentSlot.CHEST).build())
+                .component(net.minecraft.core.component.DataComponents.ATTRIBUTE_MODIFIERS, mods);
+    }
+
     public static void init() {}
 }

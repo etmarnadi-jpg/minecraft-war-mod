@@ -74,6 +74,8 @@ public final class WarManager {
         String homeMode = "";
         int stage;
         long stageAt, departAt;
+        /** A tank at its place before the breach: its next shell goes at the gate (every other one). */
+        boolean gateTurn;
         // keepMoving (Ethan, 15 Oct): the idle clock and the short drive
         Vec3 kmPos, roamTo, roamFrom;
         /** Self-test (T-E14, T-E15): blocks driven in all this war (each tick's move on the flat, not hops), and where it was last tick. */
@@ -155,8 +157,10 @@ public final class WarManager {
     public static volatile boolean breached;
     public static volatile long breachAt = -1;
     public static volatile String breachedBy = "";
-    /** Seconds into the war before the first paratrooper drop on the keep. */
-    public static final int DROP_FROM = 420;
+    /** Seconds into the war before the first paratrooper drop on the keep (fair round 12: 0 of 3 for the army, its men on the
+     *  ground down to 13 to 36 and 0 to 9 of them inside the walls by minute 7, so the keep's storms were 3 to 9 men against
+     *  the hall's guards: 420 -> 360, one more drop before the 12 minutes are up). */
+    public static final int DROP_FROM = 360;
     /** Phase 11C: gunships that drop together each minute (was 1: 2 paratroopers a minute died at the keep's door). */
     public static final int DROP_TOGETHER = 3;
     /** Phase 11C: fresh paratroopers a gunship takes on at home (its whole cabin; 2 died one by one at the keep's door in fair runs 1-2). */
@@ -170,6 +174,8 @@ public final class WarManager {
     private static final Map<UUID, Vec3> PARA_HOME = new HashMap<>();
     /** Self-test and the minute line: paratroopers who landed and joined the attack this war. */
     public static int parasJoined, paraReloads, paraLanded0, paraHurt0, jumps0;
+    /** Phase 14: transports that took firm ground below a ledge their place was on. */
+    public static int ledgeStops;
     public static int jetPasses, maxJetPasses, tanksInside, landed, writtenOff, chargesBlown, unloads, baysLaunched, paraDrops, retiredHelis, repairedHelis;
     public static volatile int cityFighters = -1, citySeenMax, attackers, militaryAlive;
     public static volatile int bigTankMaxStuck, maxStuckTicks;
@@ -194,6 +200,9 @@ public final class WarManager {
     static Vec3 base(double lx, double ly, double lz) { return WarBuild.world(true, lx + 0.5, ly, lz + 0.5); }
 
     /** World point to the frame's (lx, lz) (city or base). */
+    /** Inside the city's walls (city frame x and z within 99). */
+    static boolean insideCity(Vec3 w) { double[] lc = local(false, w); return Math.abs(lc[0]) <= 99 && Math.abs(lc[1]) <= 99; }
+
     static double[] local(boolean ofBase, Vec3 w) {
         BlockPos c = ofBase ? WarBuild.baseCentre : WarBuild.cityCentre;
         double ox = c.getX(), oz = c.getZ(), x = w.x, z = w.z;
@@ -224,6 +233,7 @@ public final class WarManager {
         long now = l.getGameTime();
         boolean war = War.active();
         if (war && ready()) updateWithHim(l, now); else if (!war) withHim = true;
+        if (!war) ethan.warmachines.entity.VillageDefender.kingWatch(l, now);   // Ethan, 16 Oct 2026: the King on the keep's throne
         if (war && !running) {
             // muster: the base's chunks are loaded first (the war can be launched from anywhere: the radio, /war launch)
             if (!ready()) return;
@@ -259,7 +269,9 @@ public final class WarManager {
                 if (tickets != null) cityTickets(l, tickets);
                 if (!roadDone) roadworks(l);
                 baseFloorTick(l, now);
+                if (now % 10 == 3) holdBigTank(now);
                 if (withHim) {
+                    if (now % 20 == 5) WarPlan.tick(l, now, t0, UNITS);   // Ethan, 16 Oct 2026: both sides fight to a plan
                     KeepDefence.tick(l, now);
                     Tactics.groupTick(l, now, t0, UNITS);
                 }
@@ -335,10 +347,12 @@ public final class WarManager {
         t0 = now;
         marchAt = now; frontOpened = false; frontAt = -1; heldTicks = 0; holds = 0; heldHits = 0; heldBlasts = 0; himState = ""; highGiveUps = 0; stuckDetail = 0; HELD_BY.clear(); ENV_HELD.clear(); heldInFlight = 0; heldEnv = 0; roadFeet = 0; heldSince = -1;
         KeepDefence.newWar();
+        WarPlan.newWar();
         Tactics.newWar();
         warLevel = l;
         COL_TOP.clear();
         Shooting.keepBlock = WarManager::keepBelow;
+        Shooting.keepGate = WarManager::gateHeld;
         rnd = seed >= 0 ? new Random(seed) : new Random();
         breached = false; breachAt = -1; breachedBy = "";
         jetPasses = 0; maxJetPasses = 0; tanksInside = 0; chargesBlown = 0; unloads = 0; baysLaunched = 0; paraDrops = 0; retiredHelis = 0; repairedHelis = 0; lastDrop = -100000; dropLeft = 0; parasJoined = 0; paraReloads = 0; squadsIn = 0; paraLanded0 = Soldier.paraLanded; paraHurt0 = Soldier.paraHurt; jumps0 = Helicopter.drops;
@@ -405,6 +419,9 @@ public final class WarManager {
         // phase 14 (Ethan: "seat 0 is always an AI soldier"): every Humvee, truck and tank leaves with a driver at the wheel
         for (Unit u : pool) if (u.e instanceof Machine m && !hasPlayer(m)) m.crewDriver();
         for (Unit u : tanks) if (u.e instanceof Machine m && !hasPlayer(m)) m.crewDriver();
+        // Ethan, 16 Oct 2026 ("the big tank is so big that it gets in the way of other tanks"): it was first out and the
+        // slowest, so the column bunched up behind it on the road. It waits until the others are out of the base (holdBigTank;
+        // war run 14: leaving at a set time after the last of them it crossed the trucks' lane at the gate while they queued)
         seatThePlayer(l, pool);
         // boarding: gunners to the gun Humvees, everyone else of the attack into the troop Humvees and trucks
         List<Soldier> riders = new ArrayList<>();
@@ -418,6 +435,14 @@ public final class WarManager {
         }
         // medics and engineers last (the last trucks), snipers with the first
         riders.sort(Comparator.comparingInt((Soldier s) -> s.kind() == Soldier.Kind.SNIPER ? 0 : s.kind() == Soldier.Kind.MEDIC || s.kind() == Soldier.Kind.ENGINEER ? 2 : 1));
+        // Ethan, 16 Oct 2026 ("give some other select soldiers on my team a jetpack"): JET_MEN riflemen wear jetpacks; they
+        // ride nothing, they fly out to the line and, once the wall is open, over it into the city (and home after)
+        List<Soldier> jetMen = new ArrayList<>();
+        for (Soldier s : riders) if (s.jetpack()) { if (jetMen.size() < JET_MEN && s.kind() == Soldier.Kind.RIFLEMAN) jetMen.add(s); else s.setJetpack(false); }
+        for (Soldier s : riders) if (jetMen.size() < JET_MEN && s.kind() == Soldier.Kind.RIFLEMAN && !s.jetpack()) { s.setJetpack(true); jetMen.add(s); }
+        riders.removeAll(jetMen);
+        jetMenOut = jetMen.size();
+        if (!jetMen.isEmpty()) System.out.println("[war] " + jetMen.size() + " riflemen fly out on jetpacks");
         for (Unit u : pool) if (u.role == Role.TRANSPORT) {
             Transport tr = (Transport) u.e;
             List<Soldier> take = new ArrayList<>();
@@ -428,7 +453,8 @@ public final class WarManager {
             for (Soldier s : take) if (s.getVehicle() == null) riders.add(s);
             if (n > 0) System.out.println("[war] " + n + " soldiers board a " + (tr instanceof TroopTruck ? "troop truck" : "troop Humvee"));
         }
-        // anyone left over walks (they leave with the motor pool)
+        // anyone left over walks (they leave with the motor pool); the jetpack men first
+        riders.addAll(0, jetMen);
         int k = 0;
         lineNext = 0;
         for (Soldier s : riders) { Unit u = BY_ID.get(s.getUUID()); if (u != null) { u.departAt = now + 300 + (k++) * 10L; u.line = lineNext++; } }
@@ -468,6 +494,16 @@ public final class WarManager {
             if (BY_ID.containsKey(root.getUUID()) || root instanceof Helicopter hc && hc.isCaptain()) {
                 playerSeated++;
                 System.out.println("[war] the player is already aboard the army's " + root.getType().toShortString() + ": he goes with it");
+                return;
+            }
+            // flying a jet himself (Ethan, 16 Oct 2026: the hangar jets are his to fly): he flies with the army; never pulled out
+            // of it (in the air that would drop him)
+            // (and driving a small tank: he drives it with the army)
+            if (root instanceof Machine rm && rm.playerDrives() && root.getControllingPassenger() == who) {
+                playerSeated++;
+                who.sendSystemMessage(net.minecraft.network.chat.Component.literal(root instanceof FighterJet ? "WAR! Fly with the army: the city is to the south. The fight starts when you get there."
+                        : "WAR! Drive with the army: the city is to the south down the road. The fight starts when you get there."), false);
+                System.out.println("[war] the player " + (root instanceof FighterJet ? "flies his own jet" : "drives his own " + root.getType().toShortString()) + " with the army");
                 return;
             }
             // his own car, a boat, a horse: the war does not leave him behind in it (Ethan, 15 Oct 2026)
@@ -856,9 +892,30 @@ public final class WarManager {
      */
     private static final Map<Long, Integer> COL_TOP = new HashMap<>();
     private static ServerLevel warLevel;
+    /** Self-test / log: gate blocks the plan kept from blasts before the assault. */
+    public static int gateKept;
+
+    /** The gatehouse is barred until the plan's assault (see {@link #keepBelow}): true for its blocks while it is held. */
+    static boolean gateHeld(BlockPos pos) {
+        if (!running || warLevel == null || WarBuild.cityCentre == null || breached || !WarPlan.holdGate()) return false;
+        BlockPos c = WarBuild.cityCentre;
+        if (pos.getY() <= c.getY() || pos.getY() > c.getY() + 24) return false;
+        Vec3 pc = portcullis();
+        if (Math.abs(pos.getX() + 0.5 - pc.x) >= 24 || Math.abs(pos.getZ() + 0.5 - pc.z) >= 24) return false;
+        double[] lc = local(false, Vec3.atCenterOf(pos));
+        if (lc[0] >= -15.5 && lc[0] <= 15.5 && lc[1] >= 95 && lc[1] <= 108) { gateKept++; return true; }
+        return false;
+    }
+
     static boolean keepBelow(BlockPos pos) {
         if (!running || warLevel == null || WarBuild.cityCentre == null) return false;
         BlockPos c = WarBuild.cityCentre;
+        // Ethan, 16 Oct 2026 (strategy; war runs plan 1 and 2: shells and bombs at the fighters by the gate opened it 25 s in,
+        // before the line had even formed, so the plan never came to anything): the gate is barred and braced until the
+        // plan's assault (WarPlan.holdGate): no blast opens it before then, from either side
+        // (plan run 3: the gate held but the gatehouse round it was blown flat in 30 s anyway): the whole gatehouse, both
+        // towers and the gate between them (x -14..14, z 96..106 in the city's frame); the wall either side still breaks
+        // (only the AI's blasts: his own always break it, Shooting.keepGate; he may open it himself whenever he likes)
         double dx = pos.getX() - c.getX(), dz = pos.getZ() - c.getZ();
         if (dx * dx + dz * dz > 330 * 330) return false;
         int floor = c.getY();
@@ -958,8 +1015,12 @@ public final class WarManager {
         if (h[1] >= -43 && h[1] <= -4 && h[0] < -24) { out.add(base(h[0], 1, -44.5)); out.add(base(-22.5, 1, -44.5)); }   // the tank yard
         else if (h[1] >= 32 && h[1] <= 80 && h[0] < -24) { out.add(base(h[0], 1, 30)); out.add(base(-22.5, 1, 30)); }    // the motor pool
         else if (h[0] < -26 || h[0] > -19) out.add(base(-22.5, 1, h[1]));
-        out.add(base(-22.5, 1, -93.5));
-        out.add(base(-40, 1, -93.5));
+        // phase 14 (T-E14, plan runs 1 and 2: trucks and tanks turning along the apron to the gate stuck 10 to 50 s on the
+        // gate's east post, "bumping" with nothing ahead): the apron is open from z -95 to -91 between the posts (which stand
+        // 2 into it, to -96) and the big tank's hangar (-90); along -93.5 a 3.6-wide truck's side was 0.3 into the post.
+        // The middle of the open strip, -92.5, keeps 0.7 clear each side
+        out.add(base(-22.5, 1, -92.5));
+        out.add(base(-40, 1, -92.5));
         out.add(base(-40, 1, -114));
         return out;
     }
@@ -968,8 +1029,15 @@ public final class WarManager {
         u.route.clear();
         u.route.addAll(baseExit(u.home, u.role == Role.BIG_TANK));
         u.route.addAll(road());
+        // Ethan, 16 Oct 2026 ("the big tank is so big that it gets in the way of other tanks"; fair runs 6: small tanks and
+        // trucks stuck behind it at the road's end, its place, where they all turn off): its road ends 44 left of the others'
+        if (u.role == Role.BIG_TANK && !u.route.isEmpty()) u.route.set(u.route.size() - 1, bigRoadEnd());
         u.wp = 0;
     }
+    /** The big tank's own road end and place: left of the road, between the left two tank places (x -55 and -33, it is 14
+     *  wide), its place in front of them and left of the infantry line (x -15 to 15), 50 from the gate. */
+    static Vec3 bigRoadEnd() { return city(-44, 1, 185); }
+    static Vec3 bigPlace() { return city(-44, 1, 136); }
 
     /** The city's gate: outside the ditch, and just inside the doors (city frame). */
     static Vec3 gateOut() { return city(0, 1, 118); }
@@ -1000,7 +1068,7 @@ public final class WarManager {
     }
 
     private static Vec3 tankSlot(int k) { return city(-55 + 22 * (k % 6), 1, 159 + 8 * (k / 6)); }
-    private static Vec3 lineSpot(int k) { return city(-15 + 3.3 * (k % 10), 1, 140 + 3 * (k / 10)); }
+    static Vec3 lineSpot(int k) { return city(-15 + 3.3 * (k % 10), 1, 140 + 3 * (k / 10)); }
 
     // ------------------------------------------------------------------ the war, one unit
     private static void warStep(ServerLevel l, Unit u, int i, long now) {
@@ -1093,12 +1161,21 @@ public final class WarManager {
         // phase 14 (T-E14, war run 3: a truck behind the line rolled back into the same blast crater for 3 minutes): a roam
         // never goes where the ground is 3+ below the machine (a hole) or into deep water; up to 6 headings are tried
         Vec3 to = null;
+        // phase 14 (T-E14, plan runs 1-3: on the apron by the base's main gate the random drives sent trucks to the line of
+        // the gate's posts, and one beside the east post could only push into it, a minute and more): on the apron (the strip
+        // between the hangar and the wall) a machine on its way out drives to the middle of the strip, then the gate, straight
+        double[] lb = local(true, m.position());
+        if (u.stage == 0 && inBaseWalls(m.position()) && lb[1] < -86) {
+            if (lb[1] < -94 && Math.abs(lb[0] + 40) > 7) to = base(Mth.clamp(lb[0], -60, -20), 1, -92.5);   // beside a post: out to the lane first
+            else to = anchor;
+        }
         for (int k = 0; k < 6 && to == null; k++) {
             float y2 = k == 0 ? yaw : k % 2 == 1 ? yaw + 45f * ((k + 1) / 2) : yaw - 45f * (k / 2);
             double r2 = (y2 + 90) * Mth.DEG_TO_RAD;
             Vec3 c = m.position().add(Math.cos(r2) * len, 0, Math.sin(r2) * len);
             double g = ground(l, c.x, c.z);
-            if (!Double.isNaN(g) && g >= m.getY() - 2 && !deepWater(l, c.x, c.z) && !towardCity(c, anchor)) to = c;
+            // (fair run 6 seed 3: a truck roamed into a marsh pond a block deep and sat there from 2 to 5 minutes: no water at all)
+            if (!Double.isNaN(g) && g >= m.getY() - 2 && !wetTop(l, c.x, c.z) && !towardCity(c, anchor)) to = c;
         }
         if (to == null) {
             double rad = (yaw + 90) * Mth.DEG_TO_RAD;
@@ -1320,6 +1397,14 @@ public final class WarManager {
     public static volatile String maxStuckRole = "";
 
     /** Deep water (2 or more blocks) at x, z: the top block there and the one under it are water. */
+    /** Water at the surface, any depth. */
+    static boolean wetTop(ServerLevel l, double x, double z) {
+        BlockPos c = BlockPos.containing(x, 0, z);
+        if (!l.hasChunkAt(c)) return false;
+        int top = l.getHeight(Heightmap.Types.MOTION_BLOCKING, c.getX(), c.getZ());
+        return !l.getFluidState(new BlockPos(c.getX(), top - 1, c.getZ())).isEmpty();
+    }
+
     static boolean deepWater(ServerLevel l, double x, double z) {
         BlockPos c = BlockPos.containing(x, 0, z);
         if (!l.hasChunkAt(c)) return false;
@@ -1452,6 +1537,20 @@ public final class WarManager {
                     && now - u.progAt >= 100 && now >= u.detourAt && u.blockedSince < 0 && inBaseWalls(m.position())
                     && m.level() instanceof ServerLevel sl && baseFree != null) {
                 u.detourAt = now + 200;
+                // phase 14 (T-E14, plan run 1: a gun Humvee and a troop truck side by side at the base's gate pushed into each
+                // other for 50 s, both working out the same way round again and again): wedged against another of ours, the
+                // later of the two backs off 2 s and lets the other go first
+                Unit jam = null;
+                for (Unit o : UNITS)
+                    if (o != u && o.idx < u.idx && o.alive() && o.e instanceof Machine om && o.e.getVehicle() == null && o.role != Role.JET && o.role != Role.HELI
+                            && o.role != Role.HOWITZER && hdist(om.position(), m.position()) < 5.5 && Math.abs(om.getY() - m.getY()) < 3) { jam = o; break; }
+                if (jam != null) {
+                    u.backUntil = now + 40;
+                    u.backYaw = m.getYRot();
+                    baseYields++;
+                    System.out.println("[war] route: " + u.role + " at " + m.blockPosition().toShortString() + " wedged against " + jam.role + " in the base: backs off 2 s, lets it go first");
+                    continue;
+                }
                 if (baseDetour(sl, u, m)) continue;
             }
             driveTo(u, m, p, tol, thr, now);
@@ -1468,6 +1567,10 @@ public final class WarManager {
 
     /** Self-test / log: ways round the base's buildings worked out. */
     public static int detours;
+    /** Self-test / log: men who climbed a sheer face up to their high ground. */
+    public static int highClimbs;
+    /** Self-test / log: machines that backed off in the base for another wedged against them. */
+    public static int baseYields;
     /** The base's floor, cell by cell (base frame): true where a machine's wheels can be (nothing solid 0 or 1 above the floor). */
     private static boolean[] baseFree;
     private static int[] baseSum;
@@ -1612,6 +1715,22 @@ public final class WarManager {
         return true;
     }
 
+    /** The big tank waits in its hangar while any other ground machine of the army is still inside the base (at most until
+     *  45 s into the war, so it is out itself by the 60 s check, T-E14). */
+    private static void holdBigTank(long now) {
+        Unit big = null;
+        for (Unit u : UNITS) if (u.role == Role.BIG_TANK && u.alive()) { big = u; break; }
+        if (big == null || big.stage != 0 || big.odo > 1 || now < big.departAt || now - t0 >= 900) return;
+        for (Unit u : UNITS)
+            if (u != big && u.alive() && (u.role == Role.TANK || u.role == Role.TRANSPORT || u.role == Role.GUN_HUMVEE) && !u.done
+                    && u.e.getVehicle() == null && inBaseWalls(u.e.position())) {
+                big.departAt = now + 10;
+                bigHeld++;
+                return;
+            }
+    }
+    public static int bigHeld;
+
     // ---- tanks
     private static void bigTank(ServerLevel l, Unit u, BigTank bt, long now, boolean think) {
         if (bt.aiDriver() == null || hasPlayer(bt)) return;   // no driver left (or a player has it): it stands; the crew fights
@@ -1621,7 +1740,7 @@ public final class WarManager {
             boolean crowded = !u.route.isEmpty() && u.wp == u.route.size() - 1 && hdist(bt.position(), u.route.get(u.wp)) < 16
                     && u.blockedSince >= 0 && now - u.blockedSince >= 60;
             if (crowded) { u.wp = u.route.size(); u.stuckSince = -1; u.progAt = now; u.progTarget = null; }
-            if (now % 2 == 0 && (crowded || followRoute(u, bt, 1f, now))) { u.stage = 1; u.slot = city(0, 1, 168); }
+            if (now % 2 == 0 && (crowded || followRoute(u, bt, 1f, now))) { u.stage = 1; u.slot = bigPlace(); }
             if (think && hdist(bt.position(), gateOut()) < 140) launchBay(l, u, bt);
             return;
         }
@@ -1716,8 +1835,14 @@ public final class WarManager {
             }
         }
         Vec3 aim;
-        if (u.target != null && targetOk(u.target)) aim = u.target.position().add(0, u.target.getBbHeight() * 0.5, 0);
-        else if (gate && !breached) aim = portcullis();
+        // phase 14 (full run 2, T-F2c: with the softer shells the city's fighters kept coming and the tanks, shooting only
+        // them, never opened the gate in 5 minutes): before the breach every other shell from its place goes at the gate
+        // Ethan, 16 Oct 2026 (strategy): the gate is the assault's, after the barrage (WarPlan): until then the tanks shoot
+        // the city's fighters only (the gate fell in under 30 s before and the plan never came to anything)
+        boolean gateNow = gate && !breached && !WarPlan.holdGate();
+        if (gateNow && u.gateTurn) aim = portcullis();
+        else if (u.target != null && targetOk(u.target)) aim = u.target.position().add(0, u.target.getBbHeight() * 0.5, 0);
+        else if (gateNow) aim = portcullis();
         else { if (now % 2 == 0) t.autopilot(t.getYRot(), 0f); return; }
         Vec3 d = aim.subtract(t.position());
         float want = yawTo(d);
@@ -1728,6 +1853,7 @@ public final class WarManager {
             Vec3 jitter = new Vec3(rnd.nextGaussian(), rnd.nextGaussian() * 0.5, rnd.nextGaussian()).scale(d.length() * TANK_SPREAD);
             if (t.fireCannonAt(t, aim.add(jitter))) {
                 u.nextShot = now + t.cannonCooldown() + TANK_PAUSE + rnd.nextInt(TANK_PAUSE);
+                if (gate) u.gateTurn = !u.gateTurn;
                 // rockets on a group (3+ fighters within 8 of the target)
                 if (u.target != null && countNear(u.target.position(), 8) >= 3) t.fireRocketsAt(t, aim);
             }
@@ -1807,9 +1933,14 @@ public final class WarManager {
             default -> {   // behind the line; keepMoving roams it there
                 // phase 14 (T-E14, war run 3: a truck's place was at the lip of a blast crater; every hop out of it rolled
                 // back in, 3 minutes still): 15 s without getting closer, it takes a firm, level place near the old one
-                if (u.progTarget != null && u.progTarget.distanceToSqr(u.slot) < 1 && now - u.progAt > 300) {
-                    Vec3 f = firmSpot(l, u.slot, tr.position());
-                    if (f != null) { u.slot = f; u.progTarget = null; System.out.println("[war] a transport behind the line takes a firm place at " + BlockPos.containing(f).toShortString()); }
+                // (phase 14, war plan run 5: a troop Humvee 5 from its place but 7 below it, under a ledge, bumped the face for
+                // 15 s, him aboard: near its place and well below or above it, 4 s and it takes firm ground where it is)
+                double dsl = hdist(tr.position(), u.slot);
+                boolean ledge = dsl < 12 && Math.abs(u.slot.y - tr.getY()) >= 3;
+                if (u.progTarget != null && u.progTarget.distanceToSqr(u.slot) < 1 && now - u.progAt > (ledge ? 80 : 300)) {
+                    Vec3 f = ledge ? firmSpot(l, tr.position(), tr.position(), 0) : firmSpot(l, u.slot, tr.position());
+                    if (f == null && ledge) f = firmSpot(l, u.slot, tr.position());
+                    if (f != null) { u.slot = f; u.progTarget = null; ledgeStops++; System.out.println("[war] a transport behind the line takes a firm place at " + BlockPos.containing(f).toShortString() + (ledge ? " (its place was up a ledge)" : "")); }
                 }
                 if (now % 2 == 0 && driveTo(u, tr, u.slot, 4, 0.45f, now)) tr.autopilot(tr.getYRot(), 0f);
             }
@@ -1830,7 +1961,8 @@ public final class WarManager {
                 double ang = a * Math.PI / 6;
                 double x = near.x + Math.cos(ang) * r, z = near.z + Math.sin(ang) * r;
                 double g = ground(l, x, z);
-                if (Double.isNaN(g) || !Double.isNaN(g0) && g < g0 - 2 || deepWater(l, x, z)) continue;
+                // (phase 14, fair run 6 seed 3: a truck's firm place was in a marsh pond a block deep: no water at all)
+                if (Double.isNaN(g) || !Double.isNaN(g0) && g < g0 - 2 || wetTop(l, x, z)) continue;
                 boolean level = true;
                 for (int k = 0; k < 4 && level; k++) {
                     double gn = ground(l, x + (k == 0 ? 3 : k == 1 ? -3 : 0), z + (k == 2 ? 3 : k == 3 ? -3 : 0));
@@ -1889,6 +2021,10 @@ public final class WarManager {
     }
 
     // ---- soldiers
+    /** Ethan, 16 Oct 2026: how many riflemen wear jetpacks in a war; how many did in this one. */
+    public static final int JET_MEN = 6;
+    public static int jetMenOut;
+
     private static void soldier(ServerLevel l, Unit u, Soldier s, long now) {
         if (s.getVehicle() != null) return;
         if (s.kind() == Soldier.Kind.PILOT) { walkHome(u, s); return; }
@@ -1917,13 +2053,17 @@ public final class WarManager {
             u.why = "line";
             Vec3 ls = lineSpot(u.line);
             want = s.kind() == Soldier.Kind.MEDIC ? ls.add(city(0, 0, 8).subtract(city(0, 0, 0))) : ls;
-            // at the line for 2.5 minutes with nothing breached: walk on to the gate anyway
+            // at the line for 2.5 minutes with nothing breached: walk on to the gate anyway (not while the plan holds the
+            // line: the guns are firing, or the army regroups there)
             if (u.stageAt == 0 && hdist(s.position(), ls) < 4) u.stageAt = now;
-            if (u.stageAt > 0 && now - u.stageAt > 3000) want = gateOut();
+            // Ethan, 16 Oct 2026: the plan's assault: the guns have lifted and the smoke is out: for the gate, by bounds
+            if (WarPlan.assault() && s.kind() != Soldier.Kind.MEDIC) { want = gateOut(); u.why = "gateOut"; }
+            else if (!WarPlan.holdLine() && u.stageAt > 0 && now - u.stageAt > 3000) want = gateOut();
         } else {
             // through the gate, then the nearest fighter, then the flag
             double[] lc = local(false, s.position());
             boolean outside = Math.abs(lc[0]) > 99 || Math.abs(lc[1]) > 99;
+            if (outside && s.jetpack()) outside = false;   // a jetpack man flies over the wall
             if (outside && !(Math.abs(lc[0]) < 6 && lc[1] > 88 && lc[1] < 124)) { want = gateOut(); u.why = "gateOut"; }
             else if (outside) { want = gateIn(); u.why = "gateIn"; }
             else {
@@ -1948,11 +2088,23 @@ public final class WarManager {
                     want = follow ? near.position() : keepHall(); u.why = follow ? "medic" : "keep";
                 } else {
                     // a fighter within 40: go for him (he is shot at on the way anyway); else on into the keep's hall, under the flag
-                    boolean hunt = tg != null && hdist(s.position(), tg.position()) < 40;
+                    boolean hunt = tg != null && hdist(s.position(), tg.position()) < (WarPlan.storming(now) ? 12 : 40);
                     want = hunt ? tg.position() : keepHall();
                     u.why = hunt ? net.minecraft.core.registries.BuiltInRegistries.ENTITY_TYPE.getKey(tg.getType()).getPath() : "keep";
+                    // Ethan, 16 Oct 2026 (strategy): bound for the keep, he gathers with the others first (WarPlan); a jetpack
+                    // man and one already inside the keep go on
+                    if (!hunt && !s.jetpack() && !WarPlan.storming(now) && hdist(s.position(), keepHall()) > 30) {
+                        Vec3 rp = WarPlan.rallyPoint();
+                        want = rp.add((s.getId() % 7 - 3) * 1.5, 0, (s.getId() / 7 % 3 - 1) * 1.5);
+                        u.why = "rally";
+                    }
                 }
             }
+        }
+        if (want != null && u.role == Role.TROOP && s.jetpack() && s.jetFlying()) return;   // in the air: on his way
+        if (want != null && u.role == Role.TROOP && s.jetpack() && hdist(s.position(), want) >= Soldier.JET_MIN && Soldier.jetLandable(l, want)) {
+            order(u, s, want);   // straight there: he flies (no bounding, no flanking walk)
+            return;
         }
         if (want != null && u.role == Role.TROOP) {
             want = tactic(l, u, s, want, now);
@@ -1983,6 +2135,18 @@ public final class WarManager {
                 if (u.highAt == 0) { Tactics.dropHigh(h); System.out.println("[war] high ground not reached in 75 s: " + s.kind().name().toLowerCase(Locale.ROOT) + " at " + s.blockPosition().toShortString() + ", the spot " + BlockPos.containing(h).toShortString() + " (dropped)"); }
                 u.highForce = null;
             } else {
+                // phase 14 (T-S1, plan run 4: three tries, each man stood at the foot of the spot, 1 to 2 blocks off and 4 below,
+                // a minute and more: the cratered ground left a sheer face with no way up): at the foot, 10 s in, he climbs it
+                double up = h.y - s.getY();
+                if (u.highAt == 0 && hdist(s.position(), h) < 4.5 && up >= 2.5 && up <= 9 && now - u.highForceAt > 200 && s.onGround()) {
+                    BlockPos hp = BlockPos.containing(h);
+                    if (l.getBlockState(hp).getCollisionShape(l, hp).isEmpty() && l.getBlockState(hp.above()).getCollisionShape(l, hp.above()).isEmpty()) {
+                        s.teleportTo(h.x, hp.getY(), h.z);
+                        s.getNavigation().stop();
+                        highClimbs++;
+                        System.out.println("[war] high ground: " + s.kind().name().toLowerCase(Locale.ROOT) + " climbs the " + (int) Math.round(up) + "-block face up to " + hp.toShortString());
+                    }
+                }
                 if (hdist(s.position(), h) < 4 && Math.abs(s.getY() - h.y) < 3) {
                     if (u.highAt == 0) u.highAt = now;
                     if (!u.highLogged) {
@@ -2089,7 +2253,7 @@ public final class WarManager {
     private static Vec3 engineerSpot(ServerLevel l, Unit u, Soldier s, long now) {
         boolean tanksAlive = false;
         for (Unit o : UNITS) if ((o.role == Role.TANK || o.role == Role.BAY_TANK || o.role == Role.BIG_TANK) && o.alive()) { tanksAlive = true; break; }
-        boolean charge = now - t0 > 20 * 60 * 4 || !tanksAlive && now - t0 > 20 * 90;
+        boolean charge = now - t0 > 20 * 60 * 4 || !tanksAlive && now - t0 > 20 * 90 || WarPlan.assault();   // the plan's assault: blow it now
         if (charge) {
             Vec3 g = city(0, 1, 107);
             if (hdist(s.position(), g) < 4) {
@@ -2137,6 +2301,11 @@ public final class WarManager {
             }
         }
         if (hdist(s.position(), u.home) < 3) { restoreMode(u, s); u.done = !running; return; }
+        // a jetpack man flies straight home when he can land there (open sky over it); else he walks the road
+        if (s.jetpack() && (s.jetFlying() || hdist(s.position(), u.home) >= Soldier.JET_MIN && s.level() instanceof ServerLevel jl && Soldier.jetLandable(jl, u.home))) {
+            if (!s.jetFlying()) order(u, s, u.home);
+            return;
+        }
         // far from home (the city, the road): the way the machines go, out of the gate and up the road (a straight line
         // home ends at the foot of the base's cliff)
         if (u.route.isEmpty() && hdist(s.position(), u.home) > 40) homeRoute(u);
@@ -2548,8 +2717,12 @@ public final class WarManager {
         reinfAt = now;
         reinfAtSecs = (now - t0) / 20;
         reinfWhy = why;
+        // the shares at the call, as the wave's own rule records them (T-F7 read -100% for a called wave)
+        if (attStart > 0) reinfArmyShare = attackers / (double) attStart;
+        if (citySeenMax > 0 && cityFighters >= 0) reinfCityShare = cityFighters / (double) citySeenMax;
+        reinfFlagPct = Flag.progress * 100 / Flag.FULL;
         reinfLast = now - 1000;
-        System.out.println("[war] reinforcements: " + why + " (called by the self-test)");
+        System.out.println("[war] reinforcements: " + why + " (" + reinfAtSecs / 60 + ":" + String.format(Locale.ROOT, "%02d", reinfAtSecs % 60) + " into the war, called)");
         server.getPlayerList().broadcastSystemMessage(net.minecraft.network.chat.Component.literal("Reinforcements are coming in!")
                 .withStyle(net.minecraft.ChatFormatting.RED, net.minecraft.ChatFormatting.BOLD), false);
         WarSounds.reinforcements(server, Vec3.atCenterOf(WarBuild.baseCentre));
@@ -2980,6 +3153,7 @@ public final class WarManager {
     private static void end(ServerLevel l, long now) {
         running = false;
         KeepDefence.reset();
+        WarPlan.end();
         System.out.println("[war] the war is over (" + War.lastResult + "): everyone goes home");
         for (Unit u : UNITS) {
             u.target = null;

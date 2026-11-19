@@ -574,6 +574,24 @@ ART = {
   "................",
   "................",
   "................"],
+ # Ethan, 16 Oct 2026: "give me a jetpack": twin tanks, the harness, the nozzles with their flames
+ "jetpack": [
+  "................",
+  "....hhh..hhh....",
+  "...hgggh hgggh..".replace(" ", "h"),
+  "...hgLgh.hgLgh..",
+  "...hgggDDhgggh..",
+  "...hgggDDhgggh..",
+  "...hgYghhhgYgh..",
+  "...hgggh.hgggh..",
+  "...hgggh.hgggh..",
+  "...hgggh.hgggh..",
+  "...hhhhh.hhhhh..",
+  "....GLG...GLG...",
+  "....DDD...DDD...",
+  ".....F.....F....",
+  "....fFf...fFf...",
+  ".....f.....f...."],
 }
 for name, rows in ART.items():
     img = Image.new("RGBA", (16, 16), (0, 0, 0, 0))
@@ -615,6 +633,7 @@ _lang = {
     "item.warmachines.tank": "Tank", "item.warmachines.big_tank": "Big Tank", "item.warmachines.car": "Car", "item.warmachines.fighter_jet": "Fighter Jet",
     "item.warmachines.pilot_helmet": "Pilot Helmet", "item.warmachines.flight_suit": "Flight Suit",
     "item.warmachines.flight_suit_legs": "Flight Suit Trousers", "item.warmachines.flight_boots": "Flight Boots",
+    "item.warmachines.jetpack": "Jetpack (wear it: hold Space to fly, Shift to go down)",
     "entity.warmachines.tank": "Tank", "entity.warmachines.big_tank": "Big Tank", "entity.warmachines.car": "Car", "entity.warmachines.fighter_jet": "Fighter Jet", "entity.warmachines.ordnance": "Jet Missile",
     "key.warmachines.reload": "Reload gun", "key.category.warmachines.war_machines": "War Machines",
     "key.warmachines.jet_camera": "Jet camera (first person, chase, wide)", "key.warmachines.swap_seat": "Next free seat",
@@ -659,48 +678,107 @@ recipe("red_smoke_grenade", ["warmachines:smoke_grenade", "minecraft:red_dye"], 
 recipe("flare_gun", [I, I, "minecraft:orange_dye", "minecraft:glowstone_dust", G, S], "flare_gun")
 recipe("mask_of_doom", ["minecraft:nether_star", "minecraft:obsidian", "minecraft:obsidian", "minecraft:emerald_block", "minecraft:wither_skeleton_skull"], "mask_of_doom")
 
-# ---------- doom armour on the player: the vanilla iron armour layers recoloured black-purple with green glow ----------
+# ---------- doom armour on the player (Ethan, 16 Oct 2026: "like Avengers: Doomsday"): painted from scratch, not recoloured.
+# The titanium mask (eye slits, nose ridge, the grim mouth grille, rivets), a forest-green tunic over dark mail with a
+# gorget and a leather belt with a round steel buckle, plate arms with mail at the elbow and flared gauntlets, green tunic
+# skirts over the thighs, steel greaves and sabatons. The 3D hood, cloak, pauldrons and cuffs are client/DoomMesh. ----------
 os.makedirs(os.path.join(A, "equipment"), exist_ok=True)
+def doom_layer(layer):
+    rr = random.Random(16 + (layer == "humanoid_leggings"))
+    img = Image.new("RGBA", (64, 32), (0, 0, 0, 0))
+    op = img.load()
+    def j(c, n=5):
+        k = rr.randint(-n, n)
+        return (max(0, min(255, c[0] + k)), max(0, min(255, c[1] + k)), max(0, min(255, c[2] + k)), 255)
+    STEEL, STEEL_HI, STEEL_D = (186, 190, 198), (224, 228, 234), (104, 108, 116)
+    GREEN, GREEN_D, GREEN_HI = (36, 74, 44), (22, 46, 28), (52, 98, 60)
+    MAILC, LEATHER, GLOW, DARK = (92, 96, 102), (66, 44, 28), (110, 255, 140), (10, 14, 12)
+    def mailpx(x, y):
+        return j((122, 126, 132) if (x + y) % 2 == 0 else (70, 74, 80), 4)
+    def fill(x0, y0, x1, y1, fn):
+        for y in range(y0, y1):
+            for x in range(x0, x1):
+                c = fn(x - x0, y - y0, x, y)
+                if c is not None:
+                    op[x, y] = c if len(c) == 4 else j(c)
+    def cube(u, v, w, h, d, fn):
+        """A box's faces in the classic layout (u, v; width w, height h, depth d): fn(face, x, y, fw, fh)."""
+        faces = {"top": (u + d, v, w, d), "bottom": (u + d + w, v, w, d), "right": (u, v + d, d, h), "front": (u + d, v + d, w, h),
+                 "left": (u + d + w, v + d, d, h), "back": (u + d + w + d, v + d, w, h)}
+        for f, (fx, fy, fw, fh) in faces.items():
+            fill(fx, fy, fx + fw, fy + fh, lambda x, y, X, Y, f=f, fw=fw, fh=fh: fn(f, x, y, fw, fh))
+    if layer == "humanoid":
+        # the head: the titanium mask in front, steel round it (the hood covers the rest)
+        def head(f, x, y, fw, fh):
+            if f != "front":
+                return j(STEEL_D if (x + y) % 5 else STEEL, 4)
+            if y == 0: return j(STEEL_D)
+            if y == 1: return j(STEEL_HI if 1 <= x <= 6 else STEEL)                      # the brow ridge
+            if y == 2:
+                if x in (1, 2, 5, 6): return j(GLOW if x in (2, 5) else (30, 90, 44), 8)   # the eye slits, a green glow deep inside
+                return j(STEEL_HI if x in (3, 4) else STEEL)
+            if y in (3, 4): return j(STEEL_HI if x in (3, 4) else (STEEL if x not in (0, 7) else STEEL_D))   # nose ridge, cheeks
+            if y == 5:
+                if 1 <= x <= 6: return j(DARK if x % 2 == 1 else STEEL_D, 3)                # the mouth grille
+                return j(STEEL_D)
+            if y == 6: return j((210, 214, 220) if x in (0, 7) else STEEL)                  # rivets at the jaw
+            return j(STEEL_D)
+        cube(0, 0, 8, 8, 8, head)
+        # the body: gorget, green tunic, the belt and its round buckle
+        def body(f, x, y, fw, fh):
+            if f in ("top", "bottom"): return j(GREEN_D)
+            if y < 2: return j(STEEL if y == 0 else STEEL_HI) if f in ("front", "back") else j(STEEL)
+            if y == 8:
+                if f == "front" and x in (3, 4): return j((228, 232, 236))
+                return j(LEATHER)
+            if f == "front" and y == 7 and x in (3, 4): return j(STEEL)
+            if f == "front" and x in (0, 7): return mailpx(x, y)                               # mail at the sides under the tunic
+            if f in ("right", "left"): return mailpx(x, y)
+            g = GREEN_HI if (f == "front" and x in (2, 5) and y < 7) else (GREEN if (x + y // 3) % 4 else GREEN_D)
+            if f == "front" and 2 <= y <= 5 and x in (3, 4): return j(GLOW if y in (3, 4) else (40, 160, 70), 10)   # his rune at the chest
+            return j(g)
+        cube(16, 16, 8, 12, 4, body)
+        # the arms: plate, mail at the elbow, flared gauntlets
+        def arm(f, x, y, fw, fh):
+            if f == "top": return j(STEEL)
+            if f == "bottom": return j(STEEL_D)
+            if y < 4: return j(STEEL_HI if x == 1 else STEEL)
+            if y < 6: return mailpx(x, y)
+            if y == 6: return j(STEEL_HI)                                                  # the gauntlet's flared rim
+            if y >= 10: return j(STEEL_D if (x + y) % 2 else STEEL)                       # the fingers' plates
+            return j(STEEL if x != 1 else STEEL_HI)
+        cube(40, 16, 4, 12, 4, arm)
+        # the boots: steel sabatons over the lower legs (the leggings layer has the rest)
+        def boots(f, x, y, fw, fh):
+            if f == "top": return None
+            if f == "bottom": return j(STEEL_D)
+            if y < 6: return None
+            if y == 6: return j(STEEL_HI)
+            return j(STEEL_D if y == 11 else (STEEL if x != 1 else STEEL_HI))
+        cube(0, 16, 4, 12, 4, boots)
+    else:
+        # the waist: the tunic under the belt
+        def waist(f, x, y, fw, fh):
+            if f in ("top", "bottom"): return j(GREEN_D)
+            if y < 8: return None
+            if y == 8: return j(LEATHER)
+            return j(GREEN if (x + y) % 4 else GREEN_D)
+        cube(16, 16, 8, 12, 4, waist)
+        # the legs: green tunic skirts over mail at the thighs, steel greaves below the knee
+        def leg(f, x, y, fw, fh):
+            if f == "top": return j(GREEN_D)
+            if f == "bottom": return j(STEEL_D)
+            if y < 5:
+                if f in ("front", "back"): return j(GREEN_HI if y == 0 else (GREEN if (x + y) % 3 else GREEN_D))
+                return mailpx(x, y)
+            if y == 5: return j(GREEN_D) if f in ("front", "back") else mailpx(x, y)
+            if y == 6: return j(STEEL_HI) if f == "front" else j(STEEL)                  # the knee cop
+            return j(STEEL if x != 1 else STEEL_HI)
+        cube(0, 16, 4, 12, 4, leg)
+    return img
 for layer in ["humanoid", "humanoid_leggings"]:
     os.makedirs(os.path.join(A, "textures/entity/equipment", layer), exist_ok=True)
-    src = Image.open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "vanilla", "iron_" + layer + ".png")).convert("RGBA")
-    out = Image.new("RGBA", src.size, (0, 0, 0, 0))
-    sp, op = src.load(), out.load()
-    lums = [sum(sp[x, y][:3]) / 3 / 255.0 for y in range(src.height) for x in range(src.width) if sp[x, y][3]]
-    lo, hi = min(lums), max(lums)
-    rr = random.Random(11)
-    for y in range(src.height):
-        for x in range(src.width):
-            r, g, b, a = sp[x, y]
-            if a == 0:
-                continue
-            l = ((r + g + b) / 3 / 255.0 - lo) / max(hi - lo, 1e-6)      # 0 darkest .. 1 lightest
-            n = rr.randint(-5, 5)
-            if l < 0.86:
-                t = l / 0.86
-                c = (int(16 + 36 * t), int(8 + 18 * t), int(26 + 62 * t))      # black-purple metal
-            else:
-                t = (l - 0.86) / 0.14
-                c = (int(30 + 40 * t), int(170 + 85 * t), int(80 + 50 * t))    # glowing green edges
-            op[x, y] = (max(0, min(255, c[0] + n)), max(0, min(255, c[1] + n)), max(0, min(255, c[2] + n)), 255)
-    if layer == "humanoid":
-        for (x, y) in [(9, 11), (10, 11), (9, 12), (10, 12), (13, 11), (14, 11), (13, 12), (14, 12)]:
-            op[x, y] = (150, 255, 170, 255)      # glowing eyes on the helmet face
-        for x in range(10, 14):
-            op[x, 14] = (40, 220, 90, 255)
-        # full-length arms: the vanilla chestplate only has short sleeves, the doom skin covers the whole arm
-        for y in range(16, 32):
-            for x in range(40, 56):
-                if sp[x, y][3] == 0 or y >= 22:
-                    t = rr.random()
-                    op[x, y] = (int(16 + 30 * t), int(8 + 14 * t), int(26 + 52 * t), 255)
-                    if y in (23, 27, 30) and x % 4 in (1, 2):
-                        op[x, y] = (50, 230, 100, 255)      # glowing bands on the arms
-        # green runes down the chest and across the arms
-        for y in range(20, 30):
-            for x in (20, 23, 24, 27):
-                op[x, y] = (60, 255, 110, 255)
-    out.save(os.path.join(A, "textures/entity/equipment", layer, "doom.png"))
+    doom_layer(layer).save(os.path.join(A, "textures/entity/equipment", layer, "doom.png"))
 json.dump({"layers": {"humanoid": [{"texture": "warmachines:doom"}], "humanoid_leggings": [{"texture": "warmachines:doom"}]}},
           open(os.path.join(A, "equipment", "doom.json"), "w"), indent=1)
 # ---------- the fighter pilot's gear on a person (war spec 03, 12 Oct): flight helmet with tinted visor and oxygen mask,

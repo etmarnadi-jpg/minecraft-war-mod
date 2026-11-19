@@ -132,7 +132,9 @@ public class FighterJet extends Machine {
     private int ejectedAt = -1;
 
     // ---- self-test counters ----
-    public static int rounds, overheats, landings, hardLandings, wallHits, ejects, unmannedCrashes, chunkHolds;
+    public static int rounds, overheats, landings, hardLandings, wallHits, ejects, unmannedCrashes, chunkHolds, noseStops;
+    /** The nose's height (mesh) where a wall ahead stops it on the ground: above the 1.1 step it climbs lips with. */
+    private static final double[] NOSE_PROBE_Y = {1.3, 2.0};
     public static long lastRoundTick, lastOverheatTick, burstStartTick;
     public static int roundsAtOverheat, roundsWhileCooling;
     public static float lastImpactDamage;
@@ -191,6 +193,8 @@ public class FighterJet extends Machine {
     @Override protected float topSpeed() { return 0.3f; }          // not used: the jet has its own flight
     @Override protected float turnPerTick() { return MAX_YAW_RATE; }
     @Override protected int seats() { return 1; }
+    /** Ethan, 16 Oct 2026: any jet, from the hangars or his kit, is his to fly. */
+    @Override public boolean playerDrives() { return true; }
     @Override protected Item dropItem() { return ModItems.FIGHTER_JET; }
     @Override protected float crushDamageAt(double speed) { return 0f; }   // no ramming damage to others
     @Override protected float deathBlast() { return 2f; }                  // only when HP hits 0
@@ -630,6 +634,18 @@ public class FighterJet extends Machine {
             sink += (sinkT - sink) * 0.06;
         } else sink = 0;
         Vec3 v = rolling ? new Vec3(dir.x * spd, -0.08, dir.z * spd) : dir.scale(spd).add(0, sink, 0);
+        // phase 14 (drive run 3: Ethan rolled a hangar jet out with W and on across the apron into the base's wall; its box
+        // is 2.4 long, the jet 15, so the nose and the cockpit with him in it went 4 blocks into the wall and his screen went
+        // black): a block at the nose's height just ahead of the nose stops it like a wall against its box: on the ground it
+        // stands (A and D still turn it); in the air it hits the wall (drive run 5: W alone had lifted it off 2 up first)
+        boolean noseBlocked = false;
+        if (spd > 0.01) {
+            for (double y : NOSE_PROBE_Y) {
+                BlockPos b = BlockPos.containing(meshToWorld(0, y, -7.6 - spd));
+                if (!level().getBlockState(b).getCollisionShape(level(), b).isEmpty()) { noseBlocked = true; noseStops++; break; }
+            }
+            if (noseBlocked) v = rolling ? new Vec3(0, -0.08, 0) : new Vec3(0, v.y, 0);
+        }
 
         setYRot(yaw);
         yBodyRot = yaw;
@@ -643,7 +659,7 @@ public class FighterJet extends Machine {
 
         // contact with the land
         float dmg = 0f;
-        if (wasAir && horizontalCollision && spd > 1.2) {
+        if (wasAir && (horizontalCollision || noseBlocked) && spd > 1.2) {
             dmg = (float) (spd * 40.0);
             wallHits++;
             spd *= 0.5;
@@ -651,6 +667,8 @@ public class FighterJet extends Machine {
         } else if (horizontalCollision) {
             spd *= 0.6;
         }
+        if (noseBlocked && !wasAir) spd = 0;
+        else if (noseBlocked) spd = Math.min(spd, 0.3);
         if (wasAir && onGround() && vyBefore < 0) {
             double descent = -vyBefore;
             lastTouchdownDescent = descent;
