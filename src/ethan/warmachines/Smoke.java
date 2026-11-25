@@ -37,8 +37,11 @@ public final class Smoke {
     private static final DustParticleOptions WHITE = new DustParticleOptions(0xE8E8E4, 4.0f);
 
     /** A cloud on the ground at this point. */
-    public static Cloud burst(ServerLevel level, Vec3 at, boolean red) {
-        Cloud c = new Cloud(level, at, red, level.getGameTime() + LIFE);
+    public static Cloud burst(ServerLevel level, Vec3 at, boolean red) { return burst(level, at, red, LIFE); }
+
+    /** A cloud that stands for this many ticks (the army's smoke screen before an assault stands longer than a grenade's). */
+    public static Cloud burst(ServerLevel level, Vec3 at, boolean red, int life) {
+        Cloud c = new Cloud(level, at, red, level.getGameTime() + life);
         CLOUDS.add(c);
         made++;
         level.playSound(null, at.x, at.y, at.z, net.minecraft.sounds.SoundEvents.FIRE_EXTINGUISH, net.minecraft.sounds.SoundSource.PLAYERS, 1.6f, 0.6f);

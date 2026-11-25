@@ -16,6 +16,7 @@ public abstract class MinecraftMixin {
     @Inject(method = "handleKeybinds", at = @At("HEAD"))
     private void bedrockcontrols$shield(CallbackInfo ci) {
         ethan.warmachines.client.DoomClient.tick((Minecraft) (Object) this);
+        ethan.warmachines.client.JetpackClient.tick((Minecraft) (Object) this);
         ethan.warmachines.client.WarMachinesClient.tick((Minecraft) (Object) this);
         BedrockControls.tick((Minecraft) (Object) this, this::startAttack);
     }

@@ -391,7 +391,15 @@ public class Helicopter extends Machine implements GunMount {
         sp.setYRot(yaw); sp.setYHeadRot(yaw); sp.setXRot(pitch);
         sp.connection.send(new net.minecraft.network.protocol.game.ClientboundPlayerRotationPacket(yaw, false, pitch, false));
         facedOut++;
+        facedAt = level().getGameTime(); refaced = false;
     }
+
+    /** When he was last turned out at a gun seat, and whether the one look-again of the first 3 s was used. */
+    private long facedAt = -1;
+    private boolean refaced;
+    /** Self-test: looks-again, and the last one (how far off he was, his yaw, the gun's). */
+    public static int refacedTimes;
+    public static String lastReface = "";
 
     /** Self-test: players turned to look out along their gun on taking a gun seat. */
     public static int facedOut;
@@ -501,6 +509,20 @@ public class Helicopter extends Machine implements GunMount {
         double[] m = seatMesh(s, yaw);
         Vec3 w = meshToWorld(m[0], m[1], m[2]);
         move.accept(passenger, w.x, w.y, w.z);
+        // withme run 3 (T-WH10: 3 s after he was turned out at the Captain's centre gun he looked 158 degrees off it, into the
+        // cabin; runs 1 and 2 had 7 and 6; cause not proven): in the first 3 s after he is turned out, a look more than 90
+        // degrees off his gun turns him out once more
+        if (passenger instanceof net.minecraft.server.level.ServerPlayer sp && isGunSeat(s) && !refaced && facedAt >= 0) {
+            long since = level().getGameTime() - facedAt;
+            float off = Math.abs(Mth.wrapDegrees(sp.getYRot() - gunOutYaw(s)));
+            if (since > 5 && since <= 60 && off > 90f) {
+                refacedTimes++;
+                lastReface = String.format(java.util.Locale.ROOT, "%.0f off after %d ticks (his yaw %.0f, the gun %.0f, the helicopter %.0f)", off, since, sp.getYRot(), gunOutYaw(s), getYRot());
+                System.out.println("[war] turned out again at the gun: " + lastReface);
+                faceOut(sp, s);
+                refaced = true;
+            }
+        }
         if (passenger instanceof Player pl && isGunSeat(s)) {
             // phase 14 (complaint 7): his view turns with the helicopter (as in a boat), so when it turns he still looks out
             // along his gun, not round into the cabin
@@ -638,7 +660,9 @@ public class Helicopter extends Machine implements GunMount {
                 if (owner != null) { CAPTAINS.remove(owner); CAPTAIN_LOST.put(owner, sl.getGameTime()); }
                 captainLostAt = sl.getGameTime();
                 captainsLost++;
-                captain("Captain's helicopter destroyed; another in " + CAPTAIN_COOLDOWN / 20 + " s");
+                Entity by = source.getEntity();
+                captain("Captain's helicopter destroyed (" + source.getMsgId() + (by == null ? "" : " by " + by.getType().getDescriptionId()
+                        + String.format(java.util.Locale.ROOT, " at %.0f %.0f %.0f", by.getX(), by.getY(), by.getZ())) + "); another in " + CAPTAIN_COOLDOWN / 20 + " s");
             }
             sl.playSound(null, getX(), getY(), getZ(), SoundEvents.GENERIC_EXPLODE.value(), SoundSource.HOSTILE, 2f, 1.3f);
         }
@@ -745,7 +769,7 @@ public class Helicopter extends Machine implements GunMount {
     /** Rotor chop and engine whine, heard within 80 blocks; at most one sound every 3 ticks per helicopter (client). */
     private void sound() {
         if (rotor < 0.08f || tickCount % 3 != 0) return;
-        Player me = net.minecraft.client.Minecraft.getInstance().player;
+        Player me = ethan.warmachines.client.LocalView.player();
         if (me == null || me.distanceToSqr(this) > SOUND_RANGE * SOUND_RANGE) return;
         Vec3 hub = meshToWorld(0, 5.3, -0.06);
         if (tickCount % 30 == 0)
@@ -757,6 +781,9 @@ public class Helicopter extends Machine implements GunMount {
 
     /** Self-test: sounds played by this game (client). */
     public static int sounds;
+
+    /** Self-test: riders who left up high with a jetpack on (no parachute). */
+    public static int jetpackOuts;
 
     /** Shift+Space 20+ blocks up: the rider jumps with a parachute (server). */
     private void bailouts(ServerLevel sl) {
@@ -772,7 +799,9 @@ public class Helicopter extends Machine implements GunMount {
                 sp.stopRiding();
                 Vec3 out = meshToWorld(side * 3.0, 0.5, -0.6);
                 sp.teleportTo(out.x, out.y, out.z);
-                Parachute.open(sl, sp, null);
+                // Ethan, 16 Oct 2026: with his jetpack on he needs no parachute: it hovers him beside the door (JetpackClient)
+                if (sp.getItemBySlot(net.minecraft.world.entity.EquipmentSlot.CHEST).is(ethan.warmachines.ModItems.JETPACK)) jetpackOuts++;
+                else Parachute.open(sl, sp, null);
                 bailouts++;
             }
         }
@@ -1270,13 +1299,21 @@ public class Helicopter extends Machine implements GunMount {
         return p.position();
     }
 
-    /** The nearest city unit (from where it is, within 300 blocks); its point is the centre of the figure-eight. */
+    /** How far from the city's centre a city unit may be for the Captain to attack it (the same as the war counts its fighters). */
+    public static final double CITY_REACH = 250;   // the war's own reach (WarManager.refreshCity)
+
+    /** The nearest city unit (from where it is, within 700 blocks; with a city, within CITY_REACH of it); its point is the centre of the figure-eight. */
     private Vec3 attackCentre(ServerLevel sl) {
         if (attackAt != null && sl.getGameTime() - attackFound < 200) return attackAt;
         Entity best = null;
         double bd = 700 * 700;
+        // phase 14 (full run 2, T-WH2: in the Claude world the Captain flew him to an iron golem of an old village 400 blocks
+        // from the city and circled it for 5 minutes, so he never got to the war): with a city, only its own units count
+        var cc = ethan.warmachines.War.cityCentre();
+        Vec3 city = cc == null ? null : Vec3.atCenterOf(cc);
         for (Entity e : sl.getEntities((Entity) null, getBoundingBox().inflate(700, 200, 700), e -> e.isAlive() && Side.of(e) == Side.Team.CITY
-                && !(e instanceof net.minecraft.world.entity.npc.villager.AbstractVillager))) {
+                && !(e instanceof net.minecraft.world.entity.npc.villager.AbstractVillager)
+                && (city == null || e.position().distanceToSqr(city.x, e.getY(), city.z) < CITY_REACH * CITY_REACH))) {
             double d = e.distanceToSqr(this);
             if (d < bd) { bd = d; best = e; }
         }
@@ -1345,24 +1382,33 @@ public class Helicopter extends Machine implements GunMount {
                     warFetches++;
                     captain("the war: he is not with the army, so the Captain goes to fetch him (" + (int) p.position().distanceTo(position()) + " blocks away)");
                 }
-            } else if (him && (patching || getHealth() < 0.45f * getMaxHealth())) {
+            } else if (radioOrder == Order.FOLLOW_PLAYER || radioOrder == Order.RETURN_BASE) {
+                // phase 14 (warfeel run, 16 Oct: his FOLLOW by radio was turned back into ATTACK CITY by the lines below): his
+                // order stands; it patches itself up while it keeps to it
+                warSent = true;
+                if (getHealth() < getMaxHealth() && tickCount % 20 == 0) heal(getMaxHealth() * 0.02f);
+            } else if (patching || getHealth() < 0.6f * getMaxHealth()) {
                 // phase 14 (the self-test's withme run: the Captain was shot down 30 s into the fight and dropped him alone into
-                // the city): hit hard with him aboard, it pulls back behind the army's line, is patched up there and goes back in
+                // the city): hit hard with him aboard, it pulls back behind the army's line, is patched up there and goes back in.
+                // Without him too (warfeel run, 16 Oct: alone over the city a ballista shot it down in 20 s, and he then waited
+                // 2 minutes for a new one): it keeps itself alive for him
                 Vec3 st = ethan.warmachines.WarManager.captainStaging();
                 if (!patching) {
                     patching = true; patches++;
-                    captain("hit hard with him aboard: pulls back behind the army's line to patch up");
+                    captain("hit hard" + (him ? " with him aboard" : "") + ": pulls back behind the army's line to patch up");
                     for (Entity e : getPassengers()) if (e instanceof ServerPlayer sp) sp.sendSystemMessage(net.minecraft.network.chat.Component.literal("The Captain's helicopter is hit hard: it pulls back to patch up, then goes back in"), true);
                 }
                 if (st != null && !(mode == Mode.TRANSIT && target != null && target.distanceToSqr(st) < 4) && !(mode == Mode.HOVER && flat(st).subtract(flat(position())).length() < 12))
                     transit(st, 40, Mode.HOVER);
                 if (st == null || flat(st).subtract(flat(position())).length() < 30) heal(getMaxHealth() * 0.04f);
                 if (getHealth() >= 0.9f * getMaxHealth()) { patching = false; captain("patched up: back to the fight"); setMode(Mode.HOVER); }
-            } else if (him && !ethan.warmachines.WarManager.frontReady()) {
+            } else if ((him || p != null) && !ethan.warmachines.WarManager.frontReady()) {
+                // phase 14 (warfeel run, 16 Oct: without him it flew ahead of the army, alone over the city, and the ballistas
+                // shot it down twice): with him aboard or not, it goes in with the army, never ahead of it
                 Vec3 st = ethan.warmachines.WarManager.captainStaging();
                 if (st != null && !(mode == Mode.TRANSIT && target != null && target.distanceToSqr(st) < 4) && !(mode == Mode.HOVER && flat(st).subtract(flat(position())).length() < 12)) {
                     transit(st, 40, Mode.HOVER);
-                    captain("with him aboard: waits behind the army's line until the army stands outside the city");
+                    captain((him ? "with him aboard" : "the war") + ": waits behind the army's line until the army stands outside the city");
                 }
             } else if (p != null && !alive) {
                 // dead: it waits where it is for him to come back (then it fetches him)
@@ -1375,6 +1421,7 @@ public class Helicopter extends Machine implements GunMount {
                 order(Order.ATTACK_CITY);
             }
         } else {
+            radioOrder = null;
             if (warSent) {
                 warSent = false;
                 if (mode == Mode.ATTACK || mode == Mode.ORBIT || mode == Mode.HOVER) { captain("the war is over: back to the helipad"); returnBase(); }
@@ -1567,6 +1614,12 @@ public class Helicopter extends Machine implements GunMount {
     }
 
     /** The Captain's orders (phase 9 radio, phase 10 base). */
+    /** Phase 14: his own radio order in a war (FOLLOW or RETURN stands until he gives another or the war ends; null = the war's plan). */
+    private Order radioOrder;
+
+    /** His order by radio: in a war the Captain keeps to it (it used to be overridden by the war's plan within a second). */
+    public void radioOrder(Order o) { radioOrder = o; patching = false; order(o); }
+
     public void order(Order o) {
         switch (o) {
             case FOLLOW_PLAYER -> { callPoint = position(); setMode(Mode.FOLLOW); }

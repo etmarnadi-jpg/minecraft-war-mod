@@ -31,6 +31,8 @@ public class WarMachinesClient implements ClientModInitializer {
                                      net.fabricmc.fabric.api.client.rendering.v1.LivingEntityRenderLayerRegistrationCallback.RegistrationHelper helper) {
         helper.register(new PilotGearLayer(renderer));
         helper.register(new CombatGearLayer(renderer));
+        helper.register(new JetpackLayer(renderer));
+        helper.register(new DoomLayer(renderer));
     }
 
     @Override
@@ -184,20 +186,28 @@ public class WarMachinesClient implements ClientModInitializer {
             int seat = h.seatOf(mc.player);
             you = "Captain's helicopter  -  " + (h.isRampSeat(seat) ? "your centre gun" : h.isGunSeat(mc.player) ? "a door gun" : "a cabin seat");
             cap = "Captain's helicopter" + (h.isRampSeat(seat) ? "  -  your gun is the ramp gun" : "") + "  -  Shift = get off";
+        } else if (warMachine && v.getControllingPassenger() == mc.player) {
+            // Ethan, 16 Oct 2026: the small tank he drives, the jet he flies
+            you = v.getType().getDescription().getString() + "  -  " + (v instanceof ethan.warmachines.entity.FighterJet ? "you fly it" : "you drive it");
         } else if (warMachine) {
             String name = v.getType().getDescription().getString();
             boolean gun = v instanceof ethan.warmachines.entity.GunMount gm && gm.isGunSeat(mc.player);
             you = name + "  -  " + (gun ? "a gun seat" : "a passenger seat") + " (the crew drive)";
         } else if (v != null) you = v.getType().getDescription().getString();
-        else you = "on foot";
+        else you = JetpackClient.flying ? "flying (jetpack)" : "on foot";
         lines.add("You: " + you); cols.add(0xFFFFFFFF);
         if (!pl.todo().isEmpty()) { lines.add(pl.todo()); cols.add(0xFFFFE040); }
         // the keys that work here
-        if (warMachine) {
+        if (warMachine && v.getControllingPassenger() == mc.player) {
+            lines.add(v instanceof ethan.warmachines.entity.FighterJet ? "Hold W take off   Mouse steer   Right-click guns   F missiles   Space bomb   Shift get out"
+                    : "W A S D drive   Mouse aim   Left-click cannon   F rockets   Shift get out"); cols.add(0xFFB8C8FF);
+        } else if (warMachine) {
             boolean gun = v instanceof ethan.warmachines.entity.GunMount gm && gm.isGunSeat(mc.player);
             lines.add((gun ? "Right-click fire   V reload   " : "") + "B change seat   Shift get off"); cols.add(0xFFB8C8FF);
         } else {
             lines.add("Right-click fire   V reload   K radar"); cols.add(0xFFB8C8FF);
+            // Ethan, 16 Oct 2026: the jetpack's keys while he wears it
+            if (JetpackClient.worn(mc.player)) { lines.add("Jetpack: hold Space up   Shift down   W A S D fly"); cols.add(0xFFFFB040); }
         }
         var font = mc.font;
         int max = Math.max(160, g.guiWidth() / 2);

@@ -51,7 +51,8 @@ import java.util.List;
  * <p>Cost: one look every 10 ticks per defender (staggered by id); in war, one shared search of the city a 10 ticks.
  */
 public class VillageDefender extends PathfinderMob implements Side.Sided {
-    public enum Rank { SWORDSMAN, KNIGHT, ARCHER }
+    /** KING (Ethan, 16 Oct 2026: "add a king for the villagers in the castle, very strong, really cool armour"): last, so saved ranks keep their numbers. */
+    public enum Rank { SWORDSMAN, KNIGHT, ARCHER, KING }
 
     private static final EntityDataAccessor<Byte> DATA_RANK = SynchedEntityData.defineId(VillageDefender.class, EntityDataSerializers.BYTE);
     private static final EntityDataAccessor<Byte> DATA_FACE = SynchedEntityData.defineId(VillageDefender.class, EntityDataSerializers.BYTE);
@@ -113,6 +114,21 @@ public class VillageDefender extends PathfinderMob implements Side.Sided {
         entityData.set(DATA_RANK, (byte) rank.ordinal());
         entityData.set(DATA_FACE, (byte) Mth.clamp(face, 0, FACES - 1));
         boolean k = rank == Rank.KNIGHT;
+        if (rank == Rank.KING) {   // the King: see kingThink
+            base(Attributes.MAX_HEALTH, KING_HP);
+            base(Attributes.ARMOR, 24);
+            base(Attributes.ARMOR_TOUGHNESS, 12);
+            base(Attributes.ATTACK_DAMAGE, KING_BLOW);
+            base(Attributes.MOVEMENT_SPEED, 0.31);
+            base(Attributes.KNOCKBACK_RESISTANCE, 1.0);
+            base(Attributes.SCALE, KING_SCALE);
+            setHealth(getMaxHealth());
+            setCustomName(net.minecraft.network.chat.Component.literal(KING_NAME));
+            ItemStack st = new ItemStack(Items.NETHERITE_SWORD);
+            st.set(net.minecraft.core.component.DataComponents.ATTRIBUTE_MODIFIERS, net.minecraft.world.item.component.ItemAttributeModifiers.EMPTY);
+            setItemSlot(EquipmentSlot.MAINHAND, st);
+            return;
+        }
         if (rank == Rank.ARCHER) {   // war spec 08: HP 50, armour 4, a vanilla bow
             base(Attributes.MAX_HEALTH, 50);
             base(Attributes.ARMOR, 4);
@@ -143,6 +159,7 @@ public class VillageDefender extends PathfinderMob implements Side.Sided {
     public Rank rank() { return Rank.values()[Mth.clamp(entityData.get(DATA_RANK), 0, Rank.values().length - 1)]; }
     public boolean knight() { return rank() == Rank.KNIGHT; }
     public boolean archer() { return rank() == Rank.ARCHER; }
+    public boolean king() { return rank() == Rank.KING; }
     public int face() { return entityData.get(DATA_FACE); }
     public BlockPos post() { return post; }
     public void setPost(BlockPos p) { post = p; }
@@ -203,6 +220,11 @@ public class VillageDefender extends PathfinderMob implements Side.Sided {
     public boolean hurtServer(ServerLevel level, DamageSource source, float amount) {
         if (Side.of(source.getEntity()) == Side.Team.CITY) return false;
         if (source.getEntity() != source.getDirectEntity() && Side.of(source.getDirectEntity()) == Side.Team.CITY) return false;
+        if (king()) {
+            if (source.is(net.minecraft.tags.DamageTypeTags.IS_FALL) || source.is(net.minecraft.tags.DamageTypeTags.IS_DROWNING)) return false;
+            amount *= KING_TAKES;   // the royal plate
+            kingHurtAt = level.getGameTime();
+        }
         if (knight() && Shooting.SHOOTING && source.getEntity() != null && fromFront(source.getEntity().position())) {
             amount *= SHIELD_SCALE;
             shieldBlocks++;
@@ -229,7 +251,8 @@ public class VillageDefender extends PathfinderMob implements Side.Sided {
         if (hit) {
             blows++;
             totalBlows++;
-            level.playSound(null, getX(), getY(), getZ(), SoundEvents.PLAYER_ATTACK_SWEEP, SoundSource.HOSTILE, 0.8f, knight() ? 0.8f : 1.0f);
+            level.playSound(null, getX(), getY(), getZ(), SoundEvents.PLAYER_ATTACK_SWEEP, SoundSource.HOSTILE, 0.8f, knight() ? 0.8f : king() ? 0.6f : 1.0f);
+            if (king()) kingSweep(level, target);
         }
         return hit;
     }
@@ -240,6 +263,7 @@ public class VillageDefender extends PathfinderMob implements Side.Sided {
         super.addAdditionalSaveData(out);
         out.putInt("DefenderRank", rank().ordinal());
         out.putInt("DefenderFace", face());
+        if (king()) out.putFloat("KingYaw", kingYaw);
         if (post != null) out.putIntArray("DefenderPost", new int[]{post.getX(), post.getY(), post.getZ()});
         if (!patrol.isEmpty()) {
             int[] a = new int[patrol.size() * 3];
@@ -253,6 +277,7 @@ public class VillageDefender extends PathfinderMob implements Side.Sided {
         super.readAdditionalSaveData(in);
         entityData.set(DATA_RANK, (byte) Mth.clamp(in.getIntOr("DefenderRank", 0), 0, Rank.values().length - 1));
         entityData.set(DATA_FACE, (byte) Mth.clamp(in.getIntOr("DefenderFace", 0), 0, FACES - 1));
+        kingYaw = in.getFloatOr("KingYaw", getYRot());
         in.getIntArray("DefenderPost").filter(a -> a.length == 3).ifPresent(a -> post = new BlockPos(a[0], a[1], a[2]));
         patrol.clear();
         in.getIntArray("DefenderPatrol").ifPresent(a -> { for (int i = 0; i + 2 < a.length; i += 3) patrol.add(new BlockPos(a[i], a[i + 1], a[i + 2])); });
@@ -285,6 +310,55 @@ public class VillageDefender extends PathfinderMob implements Side.Sided {
         return INVADERS;
     }
 
+    /** One of the city's guard (CityGuard), posted by a villager. */
+    public boolean guard() {
+        if (guardTag == 0) guardTag = (byte) (entityTags().contains(ethan.warmachines.Militia.TAG + "_guard") ? 1 : 2);
+        return guardTag == 1;
+    }
+    private byte guardTag;
+
+    // one shared list of the military units in and round the city, refreshed at most every 10 ticks (the archers and the guard
+    // use it, so 60+ archers do not each search everything within 90 blocks)
+    private static final List<LivingEntity> NEAR_CITY = new ArrayList<>();
+    private static long nearCityAt = Long.MIN_VALUE;
+    private static BlockPos nearCityCentre;
+
+    private static List<LivingEntity> nearCity(ServerLevel level, BlockPos centre) {
+        long now = level.getGameTime();
+        if (now - nearCityAt < 10 && centre.equals(nearCityCentre)) return NEAR_CITY;
+        nearCityAt = now;
+        nearCityCentre = centre;
+        NEAR_CITY.clear();
+        double r = RUSH_RADIUS + ARCHER_RANGE;
+        for (LivingEntity e : level.getEntitiesOfClass(LivingEntity.class, new AABB(centre).inflate(r, r * 0.6, r), x -> x.isAlive() && !x.isSpectator() && Side.of(x) == Side.Team.MILITARY))
+            if (fair(e)) NEAR_CITY.add(e);
+        return NEAR_CITY;
+    }
+
+    /** The guard in the war: the nearest military unit within GUARD_SEEK of me and GUARD_REACH of my post, else back to my post. */
+    private void guardThink(ServerLevel level, long now) {
+        LivingEntity cur = getTarget();
+        double reach2 = GUARD_REACH * GUARD_REACH;
+        if (cur != null && (!cur.isAlive() || !fair(cur) || cur.distanceToSqr(post.getX() + 0.5, cur.getY(), post.getZ() + 0.5) > reach2)) { setTarget(null); cur = null; }
+        if ((now + getId()) % 10 != 0) return;
+        BlockPos centre = War.cityCentre() != null ? War.cityCentre() : post;
+        LivingEntity best = null;
+        double bd = GUARD_SEEK * GUARD_SEEK;
+        for (LivingEntity e : nearCity(level, centre)) {
+            if (!e.isAlive()) continue;
+            double dm = distanceToSqr(e);
+            if (dm < bd && e.distanceToSqr(post.getX() + 0.5, e.getY(), post.getZ() + 0.5) <= reach2) { bd = dm; best = e; }
+        }
+        if (best != null && best.getRootVehicle() instanceof LivingEntity v && v != best) best = v;
+        if (best != null && (cur == null || bd + 9 < distanceToSqr(cur))) { setTarget(best); cur = best; }
+        if (cur == null) {
+            LivingEntity h = getLastHurtByMob();
+            if (h != null && hitBy(h, now) && h.isAlive() && fair(h)) { setTarget(h); cur = h; }
+        }
+        if (cur == null && distanceToSqr(post.getX() + 0.5, post.getY(), post.getZ() + 0.5) > 9 && ((now + getId()) % 40 == 0 || getNavigation().isDone()))
+            getNavigation().moveTo(post.getX() + 0.5, post.getY(), post.getZ() + 0.5, 1.0);
+    }
+
     private static boolean fair(Entity e) {
         return !(e instanceof net.minecraft.world.entity.player.Player p) || (!p.isCreative() && !p.isSpectator());
     }
@@ -292,6 +366,11 @@ public class VillageDefender extends PathfinderMob implements Side.Sided {
     private void think(ServerLevel level) {
         long now = level.getGameTime();
         if (post == null) post = blockPosition();
+        if (king()) { kingThink(level, now); return; }
+        // Ethan, 16 Oct 2026 (the city's guard, CityGuard): in the war they stay by the villagers they were posted to and fight
+        // what comes near; they do not join the city's army at the gate or its tactics (withme and war runs: 90 more men
+        // marching to the gate tripled the city's thinking and stalled the server 2 s)
+        if (guard() && War.fighting()) { if (archer()) archerThink(level, now); else guardThink(level, now); return; }
         if (tactics(level, now)) return;
         if (archer()) { archerThink(level, now); return; }
         LivingEntity cur = getTarget();
@@ -377,6 +456,158 @@ public class VillageDefender extends PathfinderMob implements Side.Sided {
         }
     }
 
+    // ------------------------------------------------------------------ the King (Ethan, 16 Oct 2026)
+    /**
+     * The King of Stonehaven: on the throne in the keep's hall, 1.25 times as big as a man, in blackened plate with gold,
+     * a crowned helm, a red royal cape with an ermine collar, and a greatsword. HP 1000, armour 24 (toughness 12), and his
+     * plate takes only 60% of every hit; no knockback, no fall damage. Each blow does 36 and sweeps everyone of the army
+     * within 3.5 blocks in front of him (60% to each, thrown back). He holds his throne: he fights whoever of the army comes
+     * within {@link #KING_REACH} of it, and whoever hits him while within {@link #KING_CHASE} of it, and walks back after.
+     * He does not count for the flag (the war stays fair: the army takes the keep's flag in the hall's middle, 16 blocks
+     * from the throne). Heals 2 a second, 15 a second with no one hitting
+     * him for 10 s. A boss bar with his health for everyone within {@link #KING_BAR} blocks. Killed: the whole server hears
+     * it, and whoever struck the last blow earns the Kingslayer medal. Not in a war, a new King takes the throne
+     * ({@link #kingWatch}) if none is there.
+     */
+    public static final double KING_HP = 1000, KING_BLOW = 36, KING_SCALE = 1.25, KING_REACH = 10, KING_CHASE = 24, KING_BAR = 48, KING_SWEEP = 3.5;
+    public static final float KING_TAKES = 0.6f;
+    public static final String KING_NAME = "King Aldric of Stonehaven";
+    private float kingYaw;
+    private long kingHurtAt = -1000;
+    private net.minecraft.server.level.ServerBossEvent kingBar;
+    /** Self-test: kings crowned (spawned), sweeps landed, men hit by a sweep, kings slain. */
+    public static int kingsCrowned, kingSweeps, kingSweepHits, kingsSlain;
+
+    /** The throne's standing spot in the world (the dais in front of the throne), or null with no city. */
+    public static Vec3 throne() {
+        if (ethan.warmachines.WarBuild.cityCentre == null) return null;
+        return ethan.warmachines.WarBuild.world(false, 0.0, 3, -86.5);
+    }
+
+    /** Puts a King on the throne (yaw: he faces down the hall). */
+    public static VillageDefender crown(ServerLevel l) {
+        Vec3 t = throne();
+        if (t == null) return null;
+        float yaw = ethan.warmachines.WarBuild.worldYaw(0f);
+        VillageDefender k = spawn(l, t, Rank.KING, BlockPos.containing(t), yaw);
+        if (k != null) { k.kingYaw = yaw; kingsCrowned++; System.out.println("[war] the King takes the throne at " + BlockPos.containing(t).toShortString()); }
+        return k;
+    }
+
+    /** The King on the throne (alive, within 64 blocks of it), or null. */
+    public static VillageDefender king(ServerLevel l) {
+        Vec3 t = throne();
+        if (t == null || !l.hasChunkAt(BlockPos.containing(t))) return null;
+        for (VillageDefender d : l.getEntitiesOfClass(VillageDefender.class, new AABB(t, t).inflate(64), d -> d.isAlive() && d.king())) return d;
+        return null;
+    }
+
+    /** Every 100 ticks, not in a war: with the city built and its keep loaded and no King there, one is crowned. */
+    public static void kingWatch(ServerLevel l, long now) {
+        if (now % 100 != 37 || War.active()) return;
+        Vec3 t = throne();
+        if (t == null || !l.hasChunkAt(BlockPos.containing(t))) return;
+        if (king(l) == null) crown(l);
+    }
+
+    private void kingThink(ServerLevel level, long now) {
+        LivingEntity cur = getTarget();
+        boolean war = War.fighting();
+        double tx = post.getX() + 0.5, tz = post.getZ() + 0.5;
+        // a target that is gone, unfair, out of his hall, or (in peace) one of the army that did not just hit him: dropped
+        if (cur != null && (!cur.isAlive() || !fair(cur) || cur.distanceToSqr(tx, cur.getY(), tz) > KING_CHASE * KING_CHASE
+                || (!war && Side.of(cur) == Side.Team.MILITARY && (!hitBy(cur, now) || waitsFor(cur))))) { setTarget(null); cur = null; }
+        // healing
+        if (tickCount % 20 == 0 && getHealth() < getMaxHealth()) heal(now - kingHurtAt > 200 ? 15f : 2f);
+        if ((now + getId()) % 10 == 0) {
+            if (war) {
+                LivingEntity m = Golems.nearestMilitary(level, this, KING_REACH);
+                if (m != null && (m.distanceToSqr(tx, m.getY(), tz) > KING_REACH * KING_REACH || Math.abs(m.getY() - post.getY()) > 14 || !fair(m))) m = null;
+                LivingEntity h = getLastHurtByMob();
+                if (m == null && h != null && hitBy(h, now) && h.isAlive() && fair(h) && Side.of(h) == Side.Team.MILITARY
+                        && h.distanceToSqr(tx, h.getY(), tz) <= KING_CHASE * KING_CHASE) m = h;   // whoever hits him, near his throne
+                if (m != null && m.getRootVehicle() instanceof LivingEntity v && v != m) m = v;
+                if (m != null && (cur == null || Side.of(cur) != Side.Team.MILITARY || distanceToSqr(m) + 9 < distanceToSqr(cur))) { setTarget(m); cur = m; }
+            } else if (cur == null) {
+                for (Entity e : level.getEntities(this, getBoundingBox().inflate(MONSTERS, 6, MONSTERS),
+                        x -> x instanceof net.minecraft.world.entity.monster.Enemy && !(x instanceof net.minecraft.world.entity.monster.Creeper)
+                                && x instanceof LivingEntity && x.isAlive() && Side.of(x) == Side.Team.NONE)) { setTarget((LivingEntity) e); cur = (LivingEntity) e; break; }
+                LivingEntity h = getLastHurtByMob();
+                if (cur == null && h != null && hitBy(h, now) && h.isAlive() && fair(h) && !waitsFor(h)) { setTarget(h); cur = h; }
+            }
+            // nothing to fight: back to the throne, and face down the hall
+            if (cur == null) {
+                double d2 = distanceToSqr(tx, post.getY(), tz);
+                if (d2 > 2.25) { if ((now + getId()) % 20 == 0 || getNavigation().isDone()) getNavigation().moveTo(tx, post.getY(), tz, 0.9); }
+                else { getNavigation().stop(); setYRot(kingYaw); setYBodyRot(kingYaw); setYHeadRot(kingYaw); }
+            }
+        }
+        kingBar(level);
+    }
+
+    /** His blow sweeps: everyone of the army within KING_SWEEP in front of him takes 60% of it and is thrown back. */
+    private void kingSweep(ServerLevel level, Entity first) {
+        kingSweeps++;
+        Vec3 fwd = Vec3.directionFromRotation(0, yBodyRot);
+        float dmg = (float) getAttributeValue(Attributes.ATTACK_DAMAGE) * 0.6f;
+        for (LivingEntity e : level.getEntitiesOfClass(LivingEntity.class, getBoundingBox().inflate(KING_SWEEP, 1.5, KING_SWEEP),
+                x -> x != first && x != this && x.isAlive() && Side.of(x) == Side.Team.MILITARY && fair(x) && x.getVehicle() == null)) {
+            Vec3 d = e.position().subtract(position());
+            double h = Math.hypot(d.x, d.z);
+            if (h > KING_SWEEP || h > 0.3 && (d.x * fwd.x + d.z * fwd.z) / h < 0.0) continue;
+            if (e.hurtServer(level, damageSources().mobAttack(this), dmg)) kingSweepHits++;
+            shove(e, d.x, d.z, 0.9);
+        }
+        if (first instanceof LivingEntity le && !(first instanceof Machine)) shove(le, le.getX() - getX(), le.getZ() - getZ(), 1.1);
+        level.sendParticles(net.minecraft.core.particles.ParticleTypes.SWEEP_ATTACK, getX() + fwd.x * 1.6, getY() + 1.3, getZ() + fwd.z * 1.6, 3, 0.6, 0.2, 0.6, 0);
+    }
+
+    /** Self-test: who sees his boss bar. */
+    public java.util.Collection<net.minecraft.server.level.ServerPlayer> kingBarPlayers() { return kingBar == null ? java.util.List.of() : kingBar.getPlayers(); }
+
+    /** Thrown back away from him (dx, dz: from him to it), a little up. */
+    private static void shove(LivingEntity e, double dx, double dz, double k) {
+        double h = Math.max(0.3, Math.hypot(dx, dz));
+        e.push(dx / h * k, 0.35, dz / h * k);
+        e.needsSync = true;
+    }
+
+    /** The boss bar: his health, for everyone within KING_BAR blocks (checked every 10 ticks). */
+    private void kingBar(ServerLevel level) {
+        if (kingBar == null) {
+            kingBar = new net.minecraft.server.level.ServerBossEvent(getUUID(), net.minecraft.network.chat.Component.literal(KING_NAME).withStyle(net.minecraft.ChatFormatting.GOLD),
+                    net.minecraft.world.BossEvent.BossBarColor.YELLOW, net.minecraft.world.BossEvent.BossBarOverlay.NOTCHED_10);
+        }
+        kingBar.setProgress(Mth.clamp(getHealth() / getMaxHealth(), 0f, 1f));
+        if (tickCount % 10 != 0) return;
+        for (net.minecraft.server.level.ServerPlayer p : new ArrayList<>(kingBar.getPlayers()))
+            if (!p.isAlive() || p.level() != level || p.distanceToSqr(this) > KING_BAR * KING_BAR * 1.2) kingBar.removePlayer(p);
+        for (net.minecraft.server.level.ServerPlayer p : level.players())
+            if (p.isAlive() && !p.isSpectator() && p.distanceToSqr(this) <= KING_BAR * KING_BAR && !kingBar.getPlayers().contains(p)) kingBar.addPlayer(p);
+    }
+
+    @Override
+    public void die(DamageSource source) {
+        super.die(source);
+        if (!king() || !(level() instanceof ServerLevel l)) return;
+        if (kingBar != null) kingBar.removeAllPlayers();
+        kingsSlain++;
+        Entity by = source.getEntity();
+        String who = by instanceof net.minecraft.world.entity.player.Player pl ? pl.getName().getString() : by != null ? by.getType().getDescription().getString().toLowerCase(java.util.Locale.ROOT) : "the war";
+        l.getServer().getPlayerList().broadcastSystemMessage(net.minecraft.network.chat.Component.literal("THE KING HAS FALLEN! " + KING_NAME + " was slain by " + (by instanceof net.minecraft.world.entity.player.Player ? who : "a " + who) + ".")
+                .withStyle(net.minecraft.ChatFormatting.GOLD, net.minecraft.ChatFormatting.BOLD), false);
+        for (net.minecraft.server.level.ServerPlayer p : l.players())
+            if (p.distanceToSqr(this) < 200 * 200) l.playSound(null, p.getX(), p.getY(), p.getZ(), SoundEvents.WITHER_DEATH, SoundSource.HOSTILE, 0.6f, 0.8f);
+        if (by instanceof net.minecraft.server.level.ServerPlayer sp) ethan.warmachines.Medals.kingSlain(sp);
+        System.out.println("[war] the King was slain by " + who);
+    }
+
+    @Override
+    public void remove(Entity.RemovalReason reason) {
+        if (kingBar != null) kingBar.removeAllPlayers();
+        super.remove(reason);
+    }
+
     // ------------------------------------------------------------------ the archer (war spec 08)
     public static final double ARCHER_RANGE = 90, ARROW_SPEED = 3.2;
     public static final float ARROW_DAMAGE = 7f;
@@ -419,7 +650,15 @@ public class VillageDefender extends PathfinderMob implements Side.Sided {
     private LivingEntity archerSearch(ServerLevel level, long now) {
         java.util.List<LivingEntity> found = new ArrayList<>();
         boolean war = War.fighting();
-        for (LivingEntity e : level.getEntitiesOfClass(LivingEntity.class, getBoundingBox().inflate(ARCHER_RANGE, ARCHER_RANGE * 0.8, ARCHER_RANGE), x -> x.isAlive() && !x.isSpectator())) {
+        // in the war: the shared list round the city (and whoever just hit me), not a search of everything within 90 of each archer
+        java.util.List<LivingEntity> from;
+        if (war && War.cityCentre() != null && distanceToSqr(War.cityCentre().getX() + 0.5, getY(), War.cityCentre().getZ() + 0.5) <= RUSH_RADIUS * RUSH_RADIUS) {
+            from = new ArrayList<>(nearCity(level, War.cityCentre()));
+            LivingEntity h = getLastHurtByMob();
+            if (h != null && h.isAlive() && !from.contains(h)) from.add(h);
+        } else from = level.getEntitiesOfClass(LivingEntity.class, getBoundingBox().inflate(ARCHER_RANGE, ARCHER_RANGE * 0.8, ARCHER_RANGE), x -> x.isAlive() && !x.isSpectator());
+        for (LivingEntity e : from) {
+            if (!e.isAlive()) continue;
             LivingEntity t = e;
             if (war && Side.of(e) == Side.Team.MILITARY && fair(e)) {
                 if (e.getVehicle() != null && !(e.getVehicle() instanceof Parachute)) {
@@ -429,9 +668,11 @@ public class VillageDefender extends PathfinderMob implements Side.Sided {
                     && !(hitBy(e, now) && fair(e) && !waitsFor(e))) continue;
             if (distanceToSqr(t) <= ARCHER_RANGE * ARCHER_RANGE && !found.contains(t)) found.add(t);
         }
-        // men first: an arrow does next to nothing to armour, so a tank or a Humvee counts as 40 blocks farther off
+        // men first: an arrow does next to nothing to armour, so a tank or a Humvee counts as 40 blocks farther off; him up on
+        // his jetpack first of all (Ethan, 16 Oct 2026: with the jetpack and guns it was over for the men on the ground)
         found.sort(java.util.Comparator.comparingDouble(e -> {
             double d = Math.sqrt(distanceToSqr(e));
+            if (e instanceof net.minecraft.world.entity.player.Player pl && ethan.warmachines.PlayerBalance.flying(pl)) return d - 200;
             return e instanceof Machine && !(e instanceof Helicopter) ? d + 40 : d;
         }));
         int rays = 0;

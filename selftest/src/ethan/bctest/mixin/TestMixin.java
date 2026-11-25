@@ -22,7 +22,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 public abstract class TestMixin implements ethan.bctest.Acc {
     @org.spongepowered.asm.mixin.Shadow protected int missTime;
     public int bctest$miss() { return missTime; }
-    private static int n = -1, waiting = 0, syncWait = 0, groundWait = 0, hitWait = 0, jShiftUp = -1;
+    private static int n = -1, waiting = 0, syncWait = 0, groundWait = 0, hitWait = 0, hitWait5 = 0, jShiftUp = -1;
     private static Zombie z;
     private static ServerPlayer sp;
     private static float zStartHp;
@@ -58,6 +58,21 @@ public abstract class TestMixin implements ethan.bctest.Acc {
     private static final boolean ONLY_FIX = "fix11e".equals(System.getenv("BCTEST_ONLY"));
     /** Phase 14: BCTEST_ONLY=withme runs just the war played like Ethan (WithHimTests) on "War world". */
     private static final boolean ONLY_WITHME = "withme".equals(System.getenv("BCTEST_ONLY"));
+    /** Ethan, 16 Oct 2026: BCTEST_ONLY=jetpack runs just the jetpack checks (JetpackTests). */
+    private static final boolean ONLY_JETPACK = "jetpack".equals(System.getenv("BCTEST_ONLY"));
+    private static boolean jetpackDone;
+    /** Ethan, 16 Oct 2026: BCTEST_ONLY=king runs just the King checks (KingTests). */
+    private static final boolean ONLY_KING = "king".equals(System.getenv("BCTEST_ONLY"));
+    private static boolean kingDone;
+    /** Ethan, 16 Oct 2026: BCTEST_ONLY=doom runs just the Doom look and attack checks (DoomLookTests). */
+    private static final boolean ONLY_DOOM = "doom".equals(System.getenv("BCTEST_ONLY"));
+    /** Ethan, 16 Oct 2026: BCTEST_ONLY=drive runs just the hangar jet and small tank driving checks (DriveTests) on "War world". */
+    private static final boolean ONLY_DRIVE = "drive".equals(System.getenv("BCTEST_ONLY"));
+    private static boolean driveDone;
+    /** Ethan, 16 Oct 2026 ("find the sweet spot"): BCTEST_ONLY=balance runs just his health and damage checks (BalanceTests). */
+    private static final boolean ONLY_BALANCE = "balance".equals(System.getenv("BCTEST_ONLY"));
+    private static boolean balanceDone;
+    private static boolean doomDone;
     private static boolean withDone;
     private static boolean fixDone;
     private static boolean visDone;
@@ -79,6 +94,11 @@ public abstract class TestMixin implements ethan.bctest.Acc {
         Minecraft mc = (Minecraft) (Object) this;
         // phase 14: the test's wars do not wait for the test player (only WithHimTests plays the war as Ethan does)
         ethan.warmachines.WarManager.aiOnly = !ethan.bctest.WithHimTests.active;
+        // phase 14 (complaint 1: "the self-test steps that used to drive"): the game never lets him drive (T-E13 and the
+        // withme war check that). The older machine checks (tank, car, jet, big tank, open vehicles) test how the machines
+        // move and shoot with the test player at the controls, so the test-only switch is on for them and off for the view,
+        // war-feel, build, war and with-him checks; FixTests sets it itself
+        if (!(vStage == CLIMB.length + 16 && !fixDone)) ethan.warmachines.entity.Machine.TEST_PLAYER_MAY_DRIVE = playerMayDrive();
         try {
             if (n == -2 || mc.player == null || mc.getSingleplayerServer() == null || mc.gui.screen() != null) {
                 if (mc.player != null && mc.player.isDeadOrDying() && waiting++ > 20) { mc.player.respawn(); waiting = 0; }
@@ -86,6 +106,30 @@ public abstract class TestMixin implements ethan.bctest.Acc {
             }
             if (mc.player.isDeadOrDying()) return;
             n++;
+            // Ethan's jetpack (16 Oct 2026) is worn from the kit: the old checks run without it (it waits in the ender chest; the
+            // jetpack checks put it on themselves), so the parachute, armour and on-foot checks see him as before
+            if (n == 1) mc.getSingleplayerServer().execute(() -> {
+                var np = gp(mc);
+                var chest = net.minecraft.world.entity.EquipmentSlot.CHEST;
+                if (np.getItemBySlot(chest).is(ethan.warmachines.ModItems.JETPACK)) {
+                    var jp = np.getItemBySlot(chest).copy();
+                    np.setItemSlot(chest, net.minecraft.world.item.ItemStack.EMPTY);
+                    np.getEnderChestInventory().addItem(jp);
+                    log("dbg the kit's jetpack taken off for the old checks (into the ender chest)");
+                }
+            });
+            // full run 1 of 16 Oct evening: the jetpack was on him again by check 38 (not at n 1), so Space lifted him off the
+            // pistol, AK and Doom spots and 38 and 27-36 failed; kept off through all the old checks, and the tick it came back logged
+            if (n > 1 && n % 10 == 0 && gTest < 8 && vStage == 0) { final int k = n; mc.getSingleplayerServer().execute(() -> {
+                var np = gp(mc);
+                var chest = net.minecraft.world.entity.EquipmentSlot.CHEST;
+                if (np.getItemBySlot(chest).is(ethan.warmachines.ModItems.JETPACK)) {
+                    var jp = np.getItemBySlot(chest).copy();
+                    np.setItemSlot(chest, net.minecraft.world.item.ItemStack.EMPTY);
+                    np.getEnderChestInventory().addItem(jp);
+                    log("dbg the jetpack was on him again at n=" + k + ": taken off for the old checks");
+                }
+            }); }
             // the saved player can join in mid-air and fall for 2 s (seen in phase 5: from y 91 to 56; the zombie was put at
             // y 91 and F swung at air): the old tests start once the player stands on the ground
             if (n == 0 && !(ONLY_BIG || ONLY_SOLDIERS) && !mc.player.onGround() && groundWait++ < 400) {
@@ -93,7 +137,7 @@ public abstract class TestMixin implements ethan.bctest.Acc {
                 n--;
                 return;
             }
-            if ((ONLY_BIG || ONLY_SOLDIERS || ONLY_CITY || ONLY_HELI || ONLY_MORE || ONLY_JV || ONLY_OPEN || ONLY_JET || ONLY_WALK || ONLY_WARFEEL || ONLY_WARBUILD || ONLY_WARBUILD2 || ONLY_WAR || ONLY_FAIR || ONLY_VIS || ONLY_PERF || ONLY_FIX || ONLY_WITHME) && n >= 40) { if (n == 40) { mc.options.keyShift.setDown(false); log("BCTEST_ONLY=" + System.getenv("BCTEST_ONLY") + ": only those checks run (a quick debug run, not the full suite)"); gTest = 8; vStage = 0; vT = 0; } vehicleTests(mc); return; }
+            if ((ONLY_BIG || ONLY_SOLDIERS || ONLY_CITY || ONLY_HELI || ONLY_MORE || ONLY_JV || ONLY_OPEN || ONLY_JET || ONLY_WALK || ONLY_WARFEEL || ONLY_WARBUILD || ONLY_WARBUILD2 || ONLY_WAR || ONLY_FAIR || ONLY_VIS || ONLY_PERF || ONLY_FIX || ONLY_WITHME || ONLY_JETPACK || ONLY_KING || ONLY_DOOM || ONLY_DRIVE || ONLY_BALANCE) && n >= 40) { if (n == 40) { mc.options.keyShift.setDown(false); log("BCTEST_ONLY=" + System.getenv("BCTEST_ONLY") + ": only those checks run (a quick debug run, not the full suite)"); gTest = 8; vStage = 0; vT = 0; } vehicleTests(mc); return; }
             // phase 11C: the tank and car checks (10-14) post server work at n 190/240/262/270 and judge it a few client ticks
             // later; in the 11C full run the server ran 14+ client ticks behind just after the world loaded (check 12's server
             // line came after check 14's), so 12 and 14 failed on a race. Hold the count here until the server has run
@@ -159,7 +203,9 @@ public abstract class TestMixin implements ethan.bctest.Acc {
             if (n == 60) log((!mc.player.isUsingItem() ? "PASS" : "FAIL") + " 4: releasing Shift lowers shield (using=" + mc.player.isUsingItem() + ")");
             if (n == 70) { zStartHp = z.getHealth(); mc.player.lookAt(EntityAnchorArgument.Anchor.EYES, new Vec3(z.getX(), z.getY() + 1.2, z.getZ())); }
             if (n == 90) { KeyMapping.click(F); }
-            if (n == 96) log((z.getHealth() < zStartHp ? "PASS" : "FAIL") + " 5: F alone still hits (hp " + zStartHp + " -> " + z.getHealth() + ")");
+            // phase 14 full run 1: 16 -> 16 at n 96, the same late hit as check 2 on a busy server: wait up to 100 more ticks
+            if (n == 96 && z.getHealth() >= zStartHp && hitWait5 < 100) { hitWait5++; n--; return; }
+            if (n == 96) log((z.getHealth() < zStartHp ? "PASS" : "FAIL") + " 5: F alone still hits (hp " + zStartHp + " -> " + z.getHealth() + (hitWait5 > 0 ? ", the hit landed " + hitWait5 + " ticks late" : "") + ")");
             if (n == 100) mc.getSingleplayerServer().execute(() -> sp.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.COBBLESTONE, 8)));
             if (n == 110) mc.options.keyShift.setDown(true);
             if (n == 120) log((!mc.player.isUsingItem() ? "PASS" : "FAIL") + " 6: Shift with blocks in hand only sneaks, no shield (using=" + mc.player.isUsingItem() + ")");
@@ -275,6 +321,12 @@ public abstract class TestMixin implements ethan.bctest.Acc {
                 sp.level().addFreshEntity(t);
                 sp.startRiding(t);
                 veh = t; vStart = t.position();
+                // phase 14 full runs 1 and 2 (8 -> 24): he picked up a dropped stack of 16 shells on the drive (the starter kit
+                // drops what fits neither his bag nor his ender chest at his feet); loose shells near the drive are cleared first
+                var loose = sp.level().getEntitiesOfClass(net.minecraft.world.entity.item.ItemEntity.class, sp.getBoundingBox().inflate(80),
+                        ie -> ie.getItem().is(ethan.warmachines.ModItems.TANK_SHELL));
+                if (!loose.isEmpty()) log("dbg check 13: cleared " + loose.size() + " loose shell stack(s) near the drive");
+                loose.forEach(net.minecraft.world.entity.Entity::discard);
                 shellsBefore = count(sp, ethan.warmachines.ModItems.TANK_SHELL);
             });
         }
@@ -609,7 +661,7 @@ public abstract class TestMixin implements ethan.bctest.Acc {
                 var np = server.getPlayerList().getPlayers().get(0);
                 boolean on = ethan.warmachines.Doom.isDoom(np) && np.getItemBySlot(net.minecraft.world.entity.EquipmentSlot.HEAD).is(ethan.warmachines.ModItems.DOOM_HELMET)
                         && np.getItemBySlot(net.minecraft.world.entity.EquipmentSlot.CHEST).is(ethan.warmachines.ModItems.DOOM_CHESTPLATE)
-                        && np.getAbilities().mayfly && np.getMaxHealth() >= 199f;
+                        && np.getAbilities().mayfly && np.getMaxHealth() >= 199f + ethan.warmachines.WarMachines.PLAYER_HP - 20;
                 log((on ? "PASS" : "FAIL") + " 27: R with the mask in hand turns doom on (armour on, max health " + np.getMaxHealth() + ", can fly " + np.getAbilities().mayfly + ")");
             });
             mc.options.setCameraType(net.minecraft.client.CameraType.THIRD_PERSON_BACK);
@@ -769,7 +821,7 @@ public abstract class TestMixin implements ethan.bctest.Acc {
             server.execute(() -> {
                 var np = server.getPlayerList().getPlayers().get(0);
                 boolean off = !ethan.warmachines.Doom.isDoom(np) && np.getItemBySlot(net.minecraft.world.entity.EquipmentSlot.HEAD).isEmpty()
-                        && np.getMaxHealth() < 21f && !np.getAbilities().mayfly && count(np, ethan.warmachines.ModItems.MASK_OF_DOOM) >= 1;
+                        && np.getMaxHealth() < ethan.warmachines.WarMachines.PLAYER_HP + 1 && !np.getAbilities().mayfly && count(np, ethan.warmachines.ModItems.MASK_OF_DOOM) >= 1;
                 log((off ? "PASS" : "FAIL") + " 36: R again turns doom off (armour gone, max health " + np.getMaxHealth() + ", can fly " + np.getAbilities().mayfly + ", mask kept)");
             });
         }
@@ -790,7 +842,7 @@ public abstract class TestMixin implements ethan.bctest.Acc {
                 int dropped = 0;
                 for (var ie : np.level().getEntitiesOfClass(net.minecraft.world.entity.item.ItemEntity.class, new net.minecraft.world.phys.AABB(deathPos).inflate(10)))
                     if (ethan.warmachines.Doom.isArmour(ie.getItem())) dropped++;
-                boolean ok = !ethan.warmachines.Doom.isDoom(np) && dropped == 0 && count(np, ethan.warmachines.ModItems.MASK_OF_DOOM) >= 1 && np.getMaxHealth() < 21f;
+                boolean ok = !ethan.warmachines.Doom.isDoom(np) && dropped == 0 && count(np, ethan.warmachines.ModItems.MASK_OF_DOOM) >= 1 && np.getMaxHealth() < ethan.warmachines.WarMachines.PLAYER_HP + 1;
                 log((ok ? "PASS" : "FAIL") + " 37: after dying the doom power is off, no armour dropped, the mask is back (dropped armour " + dropped + ")");
             });
         }
@@ -1148,6 +1200,12 @@ public abstract class TestMixin implements ethan.bctest.Acc {
         return t;
     }
 
+    /** The older checks (before the view checks, then the open vehicles and the walk-in big tank) drive the machines themselves. */
+    private static boolean playerMayDrive() {
+        int s = vStage - CLIMB.length;
+        return s <= 10 || s == 11 && visDone || s == 12;
+    }
+
     private void vehicleTests(Minecraft mc) {
         var server = mc.getSingleplayerServer();
         vT++;
@@ -1163,7 +1221,7 @@ public abstract class TestMixin implements ethan.bctest.Acc {
             });
             // the jet quick run starts where the full run has already taken the saved player's Mask of Doom off (13 Oct: T-J6 and T-J10a failed with it on)
             if (vT == 2 && ONLY_JET) mc.getSingleplayerServer().execute(() -> { var np = gp(mc); if (ethan.warmachines.Doom.isDoom(np)) { ethan.warmachines.Doom.deactivate(np, false); log("dbg jet quick run: the Mask of Doom was on, taken off"); } });
-            if (vT == 3) { vStage = ONLY_FIX || ONLY_WITHME ? CLIMB.length + 16 : ONLY_PERF ? CLIMB.length + 17 : ONLY_WAR || ONLY_FAIR ? CLIMB.length + 15 : ONLY_WARBUILD || ONLY_WARBUILD2 ? CLIMB.length + 14 : ONLY_WARFEEL ? CLIMB.length + 13 : ONLY_WALK ? CLIMB.length + 12 : ONLY_VIS ? CLIMB.length + 11 : ONLY_JV ? CLIMB.length + 10 : ONLY_OPEN ? CLIMB.length + 11 : ONLY_JET ? CLIMB.length + 4 : ONLY_MORE ? CLIMB.length + 9 : ONLY_HELI ? CLIMB.length + 8 : ONLY_CITY ? CLIMB.length + 7 : ONLY_SOLDIERS ? CLIMB.length + 6 : ONLY_BIG ? CLIMB.length + 5 : 1; vT = 0; }
+            if (vT == 3) { vStage = ONLY_FIX || ONLY_WITHME || ONLY_JETPACK || ONLY_KING || ONLY_DOOM || ONLY_DRIVE || ONLY_BALANCE ? CLIMB.length + 16 : ONLY_PERF ? CLIMB.length + 17 : ONLY_WAR || ONLY_FAIR ? CLIMB.length + 15 : ONLY_WARBUILD || ONLY_WARBUILD2 ? CLIMB.length + 14 : ONLY_WARFEEL ? CLIMB.length + 13 : ONLY_WALK ? CLIMB.length + 12 : ONLY_VIS ? CLIMB.length + 11 : ONLY_JV ? CLIMB.length + 10 : ONLY_OPEN ? CLIMB.length + 11 : ONLY_JET ? CLIMB.length + 4 : ONLY_MORE ? CLIMB.length + 9 : ONLY_HELI ? CLIMB.length + 8 : ONLY_CITY ? CLIMB.length + 7 : ONLY_SOLDIERS ? CLIMB.length + 6 : ONLY_BIG ? CLIMB.length + 5 : 1; vT = 0; }
             return;
         }
         if (va == null) return;
@@ -1193,8 +1251,13 @@ public abstract class TestMixin implements ethan.bctest.Acc {
             if (ethan.bctest.WarTests.tick(mc, va, ONLY_FAIR)) nextStage(mc);
             return;
         }
+        if (vStage == CLIMB.length + 16 && (FULL_RUN || ONLY_JETPACK) && !jetpackDone) { if (ethan.bctest.JetpackTests.tick(mc)) jetpackDone = true; return; }   // Ethan, 16 Oct 2026
+        if (vStage == CLIMB.length + 16 && (FULL_RUN || ONLY_KING) && !kingDone) { if (ethan.bctest.KingTests.tick(mc)) kingDone = true; return; }   // Ethan, 16 Oct 2026
         if (vStage == CLIMB.length + 16 && (FULL_RUN || ONLY_FIX) && !fixDone) { if (ethan.bctest.FixTests.tick(mc)) fixDone = true; return; }   // phase 11E
         if (vStage == CLIMB.length + 16 && (FULL_RUN || ONLY_WITHME) && !withDone) { if (ethan.bctest.WithHimTests.tick(mc)) withDone = true; return; }   // phase 14
+        if (vStage == CLIMB.length + 16 && (FULL_RUN || ONLY_DRIVE) && !driveDone) { if (ethan.bctest.DriveTests.tick(mc)) driveDone = true; return; }   // Ethan, 16 Oct 2026
+        if (vStage == CLIMB.length + 16 && (FULL_RUN || ONLY_BALANCE) && !balanceDone) { if (ethan.bctest.BalanceTests.tick(mc)) balanceDone = true; return; }   // Ethan, 16 Oct 2026
+        if (vStage == CLIMB.length + 16 && (FULL_RUN || ONLY_DOOM) && !doomDone) { if (ethan.bctest.DoomLookTests.tick(mc)) doomDone = true; return; }   // Ethan, 16 Oct 2026 (last: its blasts)
         if (vStage == CLIMB.length + 16) { log("DONE"); n = -2; }
         if (vStage == CLIMB.length + 17) { if (ethan.bctest.PerfTests.tick(mc)) vStage = CLIMB.length + 16; return; }
     }
@@ -1283,7 +1346,7 @@ public abstract class TestMixin implements ethan.bctest.Acc {
                 }
                 tv = spawnVehicle(np, 0, vb.getX() + 1.5, vb.getY(), vb.getZ() + 0.5, true);
                 np.setPermanentlyInvulnerable(false);
-                np.setHealth(20f);
+                np.setHealth(np.getMaxHealth());   // his full health (PlayerBalance.HP): at 20 of 60 he healed during the check
                 vShell0 = ethan.warmachines.Shooting.shellsFired;
             });
             return;
@@ -1440,9 +1503,13 @@ public abstract class TestMixin implements ethan.bctest.Acc {
                 var ak = ethan.warmachines.ModItems.AK;
                 float max = tank.getMaxHealth(), h0 = tank.getHealth();
                 int hits = 0;
+                // phase 14 (friendly fire off, bug 16): the tank is his own side's, so his bullets and blasts do nothing to it;
+                // a city golem standing where he stands fires them instead
+                var foe = net.minecraft.world.entity.EntityTypes.IRON_GOLEM.create(np.level(), EntitySpawnReason.COMMAND);
+                foe.snapTo(np.getX(), np.getY(), np.getZ(), 0f, 0f);
                 for (int i = 0; i < 100; i++) {
                     Vec3 d = new Vec3(tank.getX(), tank.getY() + 1.0, tank.getZ()).subtract(np.getEyePosition()).normalize();
-                    if (ethan.warmachines.Shooting.shoot(np, np.getEyePosition(), d, ak.range, 0f, ak.damage, ak.blastPower, ak.sound, ak.pitch, 0.3f, 0) != null) hits++;
+                    if (ethan.warmachines.Shooting.shoot(foe, np.getEyePosition(), d, ak.range, 0f, ak.damage, ak.blastPower, ak.sound, ak.pitch, 0.3f, 0) != null) hits++;
                     if (i == 9) {
                         float lost = h0 - tank.getHealth();
                         float wantLo = 10 * ak.damage * 0.2f * 0.8f, wantHi = 10 * ak.damage * 0.2f * 1.2f;   // x0.2 on the tank (8..12 at the old AK 5; 13 Oct AK 8)
@@ -1453,7 +1520,7 @@ public abstract class TestMixin implements ethan.bctest.Acc {
                 log((alive && max == 600f && hits == 100 ? "PASS" : "FAIL") + " T-V5b: the tank (max HP " + max + ") lives through 100 AK bullets (hp " + h0 + " -> " + tank.getHealth() + ", alive=" + alive + ")");
                 float a = tank.getHealth();
                 tank.damageCooldownTime = 0;
-                tank.hurtServer(np.level(), np.level().damageSources().explosion(np, np), 10f);
+                tank.hurtServer(np.level(), np.level().damageSources().explosion(foe, foe), 10f);
                 float b = tank.getHealth();
                 var golem = net.minecraft.world.entity.EntityTypes.IRON_GOLEM.create(np.level(), EntitySpawnReason.COMMAND);
                 golem.snapTo(tank.getX() + 4, tank.getY(), tank.getZ() + 4, 0f, 0f);
@@ -1735,7 +1802,7 @@ public abstract class TestMixin implements ethan.bctest.Acc {
                     jetAt(np, jR.getX() - 79.5, jR.getY() + 8, jR.getZ() + 0.5, true);
                     np.removeEffect(net.minecraft.world.effect.MobEffects.SLOW_FALLING);   // left over from leaving earlier jets in the air
                     np.setPermanentlyInvulnerable(false);
-                    np.setHealth(20f);
+                    np.setHealth(np.getMaxHealth());   // his full health (PlayerBalance.HP): at 20 of 60 he healed during the check
                     jEj0 = ethan.warmachines.entity.FighterJet.ejects; jCrash0 = ethan.warmachines.entity.FighterJet.unmannedCrashes;
                 });
                 if (jT < 3) return;
@@ -1763,8 +1830,8 @@ public abstract class TestMixin implements ethan.bctest.Acc {
                     server.execute(() -> {
                         var np = gp(mc);
                         boolean crashed = ethan.warmachines.entity.FighterJet.unmannedCrashes == jCrash0 + 1 && jv.isRemoved();
-                        boolean ok = ejectedOk && np.getHealth() == 20f && crashed;
-                        log((ok ? "PASS" : "FAIL") + " T-J6: Shift in the air ejected the pilot with Slow Falling (" + ejectedOk + "), he landed with hp " + np.getHealth() + " of 20 (want no fall damage, invulnerability off), the empty jet flew on, dived and crashed harmlessly and is gone (" + crashed + ")");
+                        boolean ok = ejectedOk && np.getHealth() >= np.getMaxHealth() - 0.01f && crashed;
+                        log((ok ? "PASS" : "FAIL") + " T-J6: Shift in the air ejected the pilot with Slow Falling (" + ejectedOk + "), he landed with hp " + np.getHealth() + " of " + np.getMaxHealth() + " (want no fall damage, invulnerability off), the empty jet flew on, dived and crashed harmlessly and is gone (" + crashed + ")");
                         np.setPermanentlyInvulnerable(true);
                         jv = null;
                     });
@@ -1956,7 +2023,7 @@ public abstract class TestMixin implements ethan.bctest.Acc {
                         }
                         float hp = ((ethan.warmachines.entity.FighterJet) jv).getHealth();
                         boolean speedOk = Math.abs(v.horizontalDistance() - 1.0) < 0.15;
-                        boolean ok = miss <= 6 && speedOk && ethan.warmachines.Projectiles.lastBombExtras.size() == 3 && extraFar <= 8.01 && gone >= 15 && hp == jHp0 && gp(mc).getHealth() == 20f;
+                        boolean ok = miss <= 6 && speedOk && ethan.warmachines.Projectiles.lastBombExtras.size() == 3 && extraFar <= 8.01 && gone >= 15 && hp == jHp0 && gp(mc).getHealth() >= gp(mc).getMaxHealth() - 0.01f;
                         log((ok ? "PASS" : "FAIL") + " T-J10a: Space dropped the bomb from " + String.format("%.1f", rel.y - jR.getY()) + " blocks at " + String.format("%.2f", v.horizontalDistance()) + " blocks a tick (the jet's speed, want 1.0); it landed "
                                 + String.format("%.1f", below) + " blocks on from the release and " + String.format("%.2f", miss) + " blocks from where its speed should take it (want 6 or less), blast of 8 plus " + ethan.warmachines.Projectiles.lastBombExtras.size()
                                 + " blasts of 4 at most " + String.format("%.1f", extraFar) + " blocks out (want 3 within 8), " + gone + " runway blocks gone (want 15+), jet hp " + jHp0 + " -> " + hp + ", pilot hp " + gp(mc).getHealth());
@@ -1999,15 +2066,18 @@ public abstract class TestMixin implements ethan.bctest.Acc {
                     var np = gp(mc);
                     if (np.getVehicle() != null) np.stopRiding();
                     var inv = np.getInventory();
-                    for (int i = 0; i < inv.getContainerSize(); i++) {
-                        var st = inv.getItem(i);
+                    // phase 14: the kit puts what does not fit in his bag in his ender chest, and gives nothing he has there
+                    // already: the gear is cleared from both and counted in both
+                    var ender = np.getEnderChestInventory();
+                    for (var box : new net.minecraft.world.Container[]{inv, ender}) for (int i = 0; i < box.getContainerSize(); i++) {
+                        var st = box.getItem(i);
                         if (st.is(ethan.warmachines.ModItems.PILOT_HELMET) || st.is(ethan.warmachines.ModItems.FLIGHT_SUIT) || st.is(ethan.warmachines.ModItems.FLIGHT_SUIT_LEGS) || st.is(ethan.warmachines.ModItems.FLIGHT_BOOTS))
-                            inv.setItem(i, net.minecraft.world.item.ItemStack.EMPTY);
+                            box.setItem(i, net.minecraft.world.item.ItemStack.EMPTY);
                     }
                     ethan.warmachines.WarMachines.giveKit(np);
                     jKitGear = 0;
-                    for (int i = 0; i < inv.getContainerSize(); i++) {
-                        var st = inv.getItem(i);
+                    for (var box : new net.minecraft.world.Container[]{inv, ender}) for (int i = 0; i < box.getContainerSize(); i++) {
+                        var st = box.getItem(i);
                         if (st.is(ethan.warmachines.ModItems.PILOT_HELMET) || st.is(ethan.warmachines.ModItems.FLIGHT_SUIT) || st.is(ethan.warmachines.ModItems.FLIGHT_SUIT_LEGS) || st.is(ethan.warmachines.ModItems.FLIGHT_BOOTS)) jKitGear++;
                     }
                     np.removeAllEffects();
@@ -2602,10 +2672,11 @@ public abstract class TestMixin implements ethan.bctest.Acc {
                     np.setGameMode(net.minecraft.world.level.GameType.SURVIVAL);
                     np.getInventory().clearContent();
                     ethan.warmachines.WarMachines.giveKit(np);
-                    int inKit = count(np, ethan.warmachines.ModItems.BIG_TANK);
+                    int inKit = kitCount(np, ethan.warmachines.ModItems.BIG_TANK);   // phase 14: bag and ender chest
                     boolean recipe = server.getRecipeManager().byKey(net.minecraft.resources.ResourceKey.create(net.minecraft.core.registries.Registries.RECIPE,
                             net.minecraft.resources.Identifier.fromNamespaceAndPath("warmachines", "big_tank"))).isPresent();
-                    log((inKit == 1 && recipe ? "PASS" : "FAIL") + " T-B6a: the kit has " + inKit + " big tank (want 1), its recipe is loaded (" + recipe + ")");
+                    // Ethan, 16 Oct 2026: "give me everything except the big tank" (the kit lost it; the recipe stays)
+                    log((inKit == 0 && recipe ? "PASS" : "FAIL") + " T-B6a: the kit has " + inKit + " big tank (want 0: Ethan wants everything except the big tank), its recipe is loaded (" + recipe + ")");
                     clearCrew();
                     np.getInventory().clearContent();
                     np.teleportTo(bv.getX(), bv.getY(), bv.getZ() + 4.5);
@@ -3940,9 +4011,8 @@ public abstract class TestMixin implements ethan.bctest.Acc {
                         int t = hT - hMark;
                         if (t == 30) { hMinY = 1e9; hMaxY = -1e9; }
                         if (t >= 30) { hMinY = Math.min(hMinY, h.getY()); hMaxY = Math.max(hMaxY, h.getY()); }
-                        if (t == 70) mc.options.keyShift.setDown(true);
-                        if (t == 80) mc.options.keyShift.setDown(false);
-                        if (t == 95) hShiftHeld = hClient(mc) == h;
+                        // phase 14: no Shift here any more: since 15 Oct Shift up high gets him off on a parachute (Ethan: he
+                        // rides "ready to get off"); that is checked from a passenger seat after the landing (T-H1s)
                         if (t == 130) { hX0 = h.getX(); hZ0 = h.getZ(); hPhase = 3; hMark = hT; mc.options.keyUp.setDown(true); }
                     }
                     case 3 -> {   // forward: W until 85.5 blocks, then let it coast to a stop
@@ -3973,12 +4043,12 @@ public abstract class TestMixin implements ethan.bctest.Acc {
                             double desc = ethan.warmachines.entity.Helicopter.lastTouchdownDescent;
                             boolean up = hTUp >= 0 && hTUp <= 120, hover = hMaxY - hMinY < 0.5, fwd = hTop >= 90 && hTop <= 115, steps = h.maxStep < 5f;
                             boolean strafe = hMaxRoll >= 8, land = soft >= 1 && hard == 0 && desc <= 0.5;
-                            log(((up && hover && fwd && steps && strafe && land && hShiftHeld && hShiftOut && hFlightTicks >= 600) ? "PASS" : "FAIL")
+                            log(((up && hover && fwd && steps && strafe && land && hShiftOut && hFlightTicks >= 600) ? "PASS" : "FAIL")
                                     + " T-H1: Space took it to 30 blocks in " + hTUp + " ticks (want 120 or less); hover 5 s: height varied " + f2(hMaxY - hMinY)
                                     + " (want under 0.5); W then stop: " + f1(hTop) + " blocks (want about 100); strafe A: rolled " + f1(hMaxRoll) + " deg, moved " + hMsg
                                     + "; left Ctrl down: " + soft + " soft landing(s), " + hard + " hard, touchdown at " + f2(desc) + " blocks/tick (want 0.5 or less)"
                                     + "; the biggest change of yaw, pitch or roll in a tick " + f2(h.maxStep) + " deg over " + hFlightTicks + " ticks (want under 5, 600+ ticks)"
-                                    + "; Shift 30 up kept him in: " + hShiftHeld + ", Shift on the ground let him out: " + hShiftOut);
+                                    + "; Shift on the ground let him out: " + hShiftOut);
                             String hud = ethan.warmachines.client.WarMachinesClient.heliHudText;
                             int snd = ethan.warmachines.entity.Helicopter.sounds - hSounds0;
                             boolean hudOk = hud.contains("SPD") && hud.contains("ALT") && hud.contains("HP");
@@ -3986,7 +4056,26 @@ public abstract class TestMixin implements ethan.bctest.Acc {
                                     + " T-H HUD and sound: the pilot sees \"" + hud + "\"; control messages " + ethan.warmachines.client.WarMachinesClient.heliControlSent
                                     + "; rotor sounds " + snd + " in " + hFlightTicks + " ticks (want some, at most one per 3 ticks)");
                         }
-                        if (t == 50) { server.execute(() -> { dropVehicle(gp(mc)); hClear(gp(mc).level()); }); hNext(mc); }
+                        // T-H1s (complaint 1: he rides "ready to get off"): in a passenger seat 30 blocks up, Shift gets him off on a parachute
+                        if (t == 50) server.execute(() -> {
+                            var np = gp(mc);
+                            dropVehicle(np);
+                            var sh = hH;
+                            sh.snapTo(sh.getX(), sh.getY() + 30, sh.getZ(), sh.getYRot(), 0f);
+                            sh.displayPose(1f, 0f, 0f);   // held up there, no pilot needed
+                            sh.setOnGround(false);        // it landed just before; a held helicopter does not move, so it would keep that
+                            hShiftHeld = sh.board(np, 1);
+                        });
+                        if (t == 70) mc.options.keyShift.setDown(true);
+                        if (t == 80) mc.options.keyShift.setDown(false);
+                        if (t == 95) server.execute(() -> {
+                            var np = gp(mc);
+                            boolean off = np.getVehicle() == null || np.getVehicle() instanceof ethan.warmachines.entity.Parachute;
+                            boolean chute = np.getVehicle() instanceof ethan.warmachines.entity.Parachute;
+                            log((hShiftHeld && off && chute ? "PASS" : "FAIL") + " T-H1s: in a passenger seat 30 blocks up (boarded " + hShiftHeld + "), Shift got him off ("
+                                    + off + ") on a parachute (" + chute + ", " + f1(hH.heightAboveGround()) + " up)");
+                        });
+                        if (t == 100) { server.execute(() -> { dropVehicle(gp(mc)); hClear(gp(mc).level()); }); hNext(mc); }
                     }
                 }
             }
@@ -4120,7 +4209,22 @@ public abstract class TestMixin implements ethan.bctest.Acc {
                 });
                 if (hT > 6) { mc.player.getAbilities().flying = true; aim(mc, hv(50, 38, 15)); }
                 if (hT == 300) { ethan.warmachines.PerfStats.CLIENT.flush(); ethan.warmachines.client.HeliRenderer.drawn = 0; }
-                if (hT == 330) hShot1 = ethan.warmachines.client.HeliRenderer.lastFar;
+                if (hT == 330) {
+                    // phase 14 full run 2: the last helicopter drawn was a near one (not of the fleet), so "the last frame's
+                    // choice" said false; each of the 10 fleet helicopters is judged on its own now, and any near one is named
+                    var cam = mc.gameRenderer.mainCamera().position();
+                    java.util.Set<Integer> ids = new java.util.HashSet<>();
+                    for (var h : hFleet) ids.add(h.getId());
+                    int fleetFar = 0, fleetSeen = 0;
+                    StringBuilder near = new StringBuilder();
+                    for (var e : mc.level.entitiesForRendering()) if (e instanceof ethan.warmachines.entity.Helicopter h) {
+                        double d = h.position().distanceTo(cam);
+                        if (ids.contains(h.getId())) { fleetSeen++; if (d > ethan.warmachines.client.HeliRenderer.DISC_ONLY) fleetFar++; }
+                        else near.append(" ").append(h.getId()).append(h.isCaptain() ? " captain" : "").append(" at ").append(f1(d));
+                    }
+                    log("dbg T-H perf client: fleet " + fleetFar + " of " + fleetSeen + " beyond " + ethan.warmachines.client.HeliRenderer.DISC_ONLY + "; other helicopters:" + near + "; last drawn far " + ethan.warmachines.client.HeliRenderer.lastFar);
+                    hShot1 = fleetSeen == 10 && fleetFar == 10;
+                }
                 if (hT == 332) { hideHud(mc, true); }
                 if (hT == 336) shot(mc, "heli_fleet_far.png");
                 if (hT == 340) { hideHud(mc, false); server.execute(() -> gp(mc).teleportTo(hv(50, 42, 40).x, hv(50, 42, 40).y, hv(50, 42, 40).z)); }
@@ -4392,7 +4496,9 @@ public abstract class TestMixin implements ethan.bctest.Acc {
                 if (hPhase == 1 && hT == hMark + 40) server.execute(() -> hCap.order(ethan.warmachines.entity.Helicopter.Order.FOLLOW_PLAYER));
                 if (hPhase == 1 && hT == hMark + 240) server.execute(() -> {
                     hMsg = "FOLLOW: mode " + hCap.mode() + ", " + f1(hCap.heightAboveGround()) + " up";
-                    hBusy = hCap.mode() == ethan.warmachines.entity.Helicopter.Mode.FOLLOW && hCap.heightAboveGround() > 10;
+                    // phase 11F: with him aboard, FOLLOW holds where it is in the air (it no longer circles him at 30; he is not
+                    // the pilot); full run 2 of phase 14: 9.7 up. In the air is what counts (above the 4-block step-off height)
+                    hBusy = hCap.mode() == ethan.warmachines.entity.Helicopter.Mode.FOLLOW && hCap.heightAboveGround() > ethan.warmachines.entity.Helicopter.LOW;
                     ethan.warmachines.War.setActive(true);
                     hShots0 = ethan.warmachines.entity.Helicopter.doorShots;
                     hCap.order(ethan.warmachines.entity.Helicopter.Order.ATTACK_CITY);
@@ -5559,20 +5665,25 @@ public abstract class TestMixin implements ethan.bctest.Acc {
                     }
                     if (mFlag && mT == mL1 + 2) shot(mc, "more_hud_militia.png");
                     if (w >= 6 && mL0 < 0) { mL0 = gt; mTicks.clear(); }
-                    if ((mL0 >= 0 && gt >= mL0 + 300) || gt >= 1400) {
+                    if ((mL0 >= 0 && gt >= mL0 + 350) || gt >= 1400) {   // (+350: the HUD has the last wave before the look)
                         double[] tps = mTps(mTicks, 280);
                         java.util.List<Long> times = new java.util.ArrayList<>(ethan.warmachines.Militia.WAVE_TIMES);
                         StringBuilder gaps = new StringBuilder();
-                        boolean clock = times.size() == 6;
+                        // (the militia was made stronger on 15 Oct 2026: MAX_WAVES, CAP and the wave's size from Militia, no longer 6 / 60 / 10)
+                        int per = ethan.warmachines.Militia.SWORDS + ethan.warmachines.Militia.ARCHERS + ethan.warmachines.Militia.KNIGHTS, cap = ethan.warmachines.Militia.CAP;
+                        // (16 Oct 2026 evening, the city's guard: with him in the war each wave is CityGuard.WAVE_TIMES as big, capped at CityGuard.CAP)
+                        if (ethan.warmachines.CityGuard.withHim(mc.getSingleplayerServer())) { per *= ethan.warmachines.CityGuard.WAVE_TIMES; cap = ethan.warmachines.CityGuard.CAP; }
+                        int nw = times.size(), wantMade = Math.min(nw * per, cap), wantCapped = Math.max(0, nw * per - cap);
+                        boolean clock = nw * per > cap && nw <= ethan.warmachines.Militia.MAX_WAVES;
                         for (int i = 1; i < times.size(); i++) { long g = times.get(i) - times.get(i - 1); gaps.append(g).append(' '); if (Math.abs(g - 100) > 1) clock = false; }
                         int alive = ethan.warmachines.Militia.alive();
                         String hud = ethan.warmachines.client.WarMachinesClient.militiaHudText;
-                        boolean ok = clock && ethan.warmachines.Militia.spawned == 60 && ethan.warmachines.Militia.capped == 6 && alive == 60 && tps[0] >= 19.5 && tps[1] < 2000
-                                && "City militia: wave 6".equals(hud) && "City militia: wave 2".equals(mMsg2);
-                        log((ok ? "PASS" : "FAIL") + " T-M8b: militia waves (every 100 ticks in this check, " + ethan.warmachines.Militia.PERIOD + " in play): " + times.size() + " waves, gaps " + gaps + "(want 6, 100 apart); "
-                                + ethan.warmachines.Militia.spawned + " fighters made, " + ethan.warmachines.Militia.capped + " held back by the cap of 60, " + alive + " alive (want 60, 6, 60); "
+                        boolean ok = clock && ethan.warmachines.Militia.spawned == wantMade && ethan.warmachines.Militia.capped == wantCapped && alive == cap && tps[0] >= 19.5 && tps[1] < 2000
+                                && ("City militia: wave " + nw).equals(hud) && "City militia: wave 2".equals(mMsg2);
+                        log((ok ? "PASS" : "FAIL") + " T-M8b: militia waves (every 100 ticks in this check, " + ethan.warmachines.Militia.PERIOD + " in play): " + nw + " waves of " + per + ", gaps " + gaps + "(want enough to pass the cap, 100 apart); "
+                                + ethan.warmachines.Militia.spawned + " fighters made, " + ethan.warmachines.Militia.capped + " held back by the cap of " + cap + ", " + alive + " alive (want " + wantMade + ", " + wantCapped + ", " + cap + "); "
                                 + "with them all up the last 280 ticks ran at " + f2(tps[0]) + " a second, at most " + f1(tps[1]) + " ms behind (want 19.5+, under 2000); the HUD said \""
-                                + mMsg2 + "\" at wave 2 and \"" + hud + "\" at wave 6 (picture more_hud_militia.png)");
+                                + mMsg2 + "\" at wave 2 and \"" + hud + "\" at the last (want wave " + nw + "; picture more_hud_militia.png)");
                         log("dbg T-M8 perf: server militia avg " + String.format(java.util.Locale.ROOT, "%.3f", ethan.warmachines.PerfStats.SERVER.avgMs("militia")) + " ms, defender avg "
                                 + String.format(java.util.Locale.ROOT, "%.3f", ethan.warmachines.PerfStats.SERVER.avgMs("defender")) + " ms");
                         ethan.warmachines.War.setActive(false);

@@ -33,6 +33,8 @@ public class SoldierRenderState extends HumanoidRenderState {
     public boolean doorGunner, heliPilot, aircrew, chute, noGun;
     /** Phase 11C: sliding down a fast-rope (both hands on the rope in front of him). */
     public boolean rope;
+    /** Ethan, 16 Oct 2026: 0 no jetpack, 1 a jetpack on his back, 2 flying on it. */
+    public int jet;
     /** War spec 08: standing in a gun Humvee's hatch at the roof gun (the Humvee draws the gun), sitting on a bench facing in. */
     public boolean humveeGunner, benchSit;
     /** SPEC-04B: the big tank's crew (TankCrewPose: 0 none, 1 driver, 2 gunner, 3 loader, 4 commander, 5 medic, 6 co-driver),

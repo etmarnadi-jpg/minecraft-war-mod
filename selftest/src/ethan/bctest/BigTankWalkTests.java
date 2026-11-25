@@ -621,6 +621,8 @@ public final class BigTankWalkTests {
             moved = Math.max(moved, m);
             Entity g = sv.gunTarget();
             gunTargetId = g == null ? -1 : g.getId();
+            if (t % 20 == 0) { Entity gn = sv.occupant(BigTank.GUNNER); log("dbg T-W4 fight t " + t + ": gunner " + (gn == null ? "none" : gn.getType().toShortString()) + ", gun target " + (g == null ? "none" : g.getType().toShortString() + " " + f1(g.distanceTo(sv)))
+                    + ", turret " + f1(sv.turretRel) + ", driver " + (sv.getControllingPassenger() == null ? "AI/none" : "player") + ", husks alive " + (8 - kills)); }
         });
         float tr = c.turretRel;
         turretMoved += Math.abs(Mth.wrapDegrees(tr - (float) lastTurret));

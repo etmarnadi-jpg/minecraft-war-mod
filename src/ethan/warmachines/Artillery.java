@@ -52,6 +52,8 @@ public final class Artillery {
         public final List<Vec3> landings = new CopyOnWriteArrayList<>();
         public final List<Long> landedAt = new CopyOnWriteArrayList<>();
         public int spawned, whistles;
+        /** The army HQ's own fire mission ({@link #hq}): the shells are its (no player called it). */
+        LivingEntity stand;
         final ChunkPos chunk;
         Strike(ServerLevel level, UUID owner, Vec3 at, long t0, List<Howitzer> guns, Vec3 dir) {
             this.level = level; this.owner = owner; this.at = at; this.t0 = t0; this.guns = guns; this.dir = dir;
@@ -134,6 +136,36 @@ public final class Artillery {
         return s;
     }
 
+    /** Self-test: the army HQ's own fire missions ({@link WarPlan}'s barrage). */
+    public static int hqCalled;
+    private static final UUID HQ = new UUID(0x4851L, 0x4851L);
+
+    /** Ethan, 16 Oct 2026: the army HQ's barrage ({@link WarPlan}): a strike at this spot that no player called (no cooldown,
+     *  no message); the base's howitzers in range fire it, else the battery off the map (the shells are stand's, an army unit). */
+    public static Strike hq(ServerLevel l, Vec3 spot, LivingEntity stand) {
+        if (!War.active()) return null;
+        long now = l.getGameTime();
+        int gx = (int) Math.floor(spot.x), gz = (int) Math.floor(spot.z);
+        Vec3 top = new Vec3(spot.x, l.hasChunkAt(BlockPos.containing(spot)) ? l.getHeight(Heightmap.Types.MOTION_BLOCKING, gx, gz) : spot.y, spot.z);
+        final Vec3 at = Math.abs(top.y - spot.y) > 6 ? spot : top;
+        List<Howitzer> guns = new ArrayList<>(l.getEntitiesOfClass(Howitzer.class, new AABB(at, at).inflate(Howitzer.RANGE, 200, Howitzer.RANGE),
+                h -> h.isAlive() && h.team() == Side.Team.MILITARY && h.distanceToSqr(at) <= Howitzer.RANGE * Howitzer.RANGE));
+        guns.sort(java.util.Comparator.comparingDouble(h -> h.distanceToSqr(at)));
+        if (guns.size() > GUNS) guns = new ArrayList<>(guns.subList(0, GUNS));
+        Vec3 from = guns.isEmpty() ? Vec3.atCenterOf(WarBuild.baseCentre) : guns.get(0).position();
+        Vec3 d = new Vec3(at.x - from.x, 0, at.z - from.z);
+        Vec3 dir = d.lengthSqr() < 1 ? new Vec3(0, 0, 1) : d.normalize();
+        Strike s = new Strike(l, HQ, at, now, guns, dir);
+        s.stand = stand;
+        STRIKES.add(s);
+        lastTarget = at;   // (not last: that is the player's own call)
+        hqCalled++;
+        l.getChunkSource().addTicketWithRadius(TicketType.FORCED, s.chunk, 2);
+        l.playSound(null, at.x, at.y, at.z, SoundEvents.FIRE_EXTINGUISH, SoundSource.PLAYERS, 2f, 0.5f);
+        System.out.println("[war] artillery: the army HQ's fire mission at " + fmt(at) + ", guns " + guns.size());
+        return s;
+    }
+
     static String fmt(Vec3 v) { return String.format(java.util.Locale.ROOT, "%.1f %.1f %.1f", v.x, v.y, v.z); }
 
     /** A strike's shell landed (Projectiles). */
@@ -191,6 +223,7 @@ public final class Artillery {
             owner = null;
             for (Howitzer h : s.guns) if (h.isAlive()) { owner = h; break; }
         }
+        if (owner == null && s.stand != null && s.stand.isAlive()) owner = s.stand;
         if (owner == null) { System.out.println("[war] artillery: shell " + i + " not fired (the caller and the guns are gone)"); return; }
         var r = l.getRandom();
         double a = r.nextDouble() * Math.PI * 2, d = Math.sqrt(r.nextDouble()) * LAND_SPREAD;

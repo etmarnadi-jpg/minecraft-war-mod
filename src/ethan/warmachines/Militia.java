@@ -86,13 +86,15 @@ public final class Militia {
         BlockPos keep = War.cityCentre();
         BlockPos bar = barracks != null ? barracks : War.cityGate() != null ? War.cityGate() : keep;
         BlockPos post = War.cityGate() != null ? War.cityGate() : keep;
+        boolean him = CityGuard.withHim(server);
+        int times = him ? CityGuard.WAVE_TIMES : 1, cap = him ? CityGuard.CAP : CAP;
         List<VillageDefender.Rank> ranks = new ArrayList<>();
-        for (int i = 0; i < KNIGHTS; i++) ranks.add(VillageDefender.Rank.KNIGHT);
-        for (int i = 0; i < SWORDS; i++) ranks.add(VillageDefender.Rank.SWORDSMAN);
-        for (int i = 0; i < ARCHERS; i++) ranks.add(VillageDefender.Rank.ARCHER);
+        for (int i = 0; i < KNIGHTS * times; i++) ranks.add(VillageDefender.Rank.KNIGHT);
+        for (int i = 0; i < SWORDS * times; i++) ranks.add(VillageDefender.Rank.SWORDSMAN);
+        for (int i = 0; i < ARCHERS * times; i++) ranks.add(VillageDefender.Rank.ARCHER);
         var r = level.getRandom();
         for (int i = 0; i < ranks.size(); i++) {
-            if (alive() >= CAP) { capped += ranks.size() - i; break; }
+            if (alive() >= cap) { capped += ranks.size() - i; break; }
             BlockPos at = !SPOTS.isEmpty() ? SPOTS.get(i % SPOTS.size()) : i % 2 == 0 ? keep : bar;
             Vec3 p = standAt(level, at.offset(r.nextInt(7) - 3, 0, r.nextInt(7) - 3));
             if (p == null) p = Vec3.atBottomCenterOf(at);
@@ -103,20 +105,39 @@ public final class Militia {
             spawned++;
             level.sendParticles(net.minecraft.core.particles.ParticleTypes.POOF, p.x, p.y + 1, p.z, 6, 0.3, 0.5, 0.3, 0.02);
             // Ethan, 15 Oct 2026 (loves the ground blasting up with the reinforcements): the reinforcements arrive in a burst of earth and blocks
-            if (i % 3 == 0) {
-                var below = level.getBlockState(net.minecraft.core.BlockPos.containing(p.x, p.y - 0.5, p.z));
-                if (!below.isAir()) level.sendParticles(new net.minecraft.core.particles.BlockParticleOption(net.minecraft.core.particles.ParticleTypes.BLOCK, below), true, true, p.x, p.y + 0.3, p.z, 70, 1.6, 0.4, 1.6, 0.35);
-                level.sendParticles(net.minecraft.core.particles.ParticleTypes.EXPLOSION_EMITTER, true, true, p.x, p.y + 0.5, p.z, 1, 0.4, 0.2, 0.4, 0.0);
-                level.playSound(null, p.x, p.y, p.z, net.minecraft.sounds.SoundEvents.GENERIC_EXPLODE.value(), net.minecraft.sounds.SoundSource.HOSTILE, 1.5f, 0.8f);
-            }
+            if (i % 3 == 0) burst(level, p);
+        }
+        // Ethan, 16 Oct 2026 (more to guard the villagers, golems too): in his war each wave brings golems (CityGuard)
+        // (tagged as the guard's, and never more than the guard's golems and one war's waves' worth alive: they last from war to war)
+        int golemsUp = him ? level.getEntitiesOfClass(net.minecraft.world.entity.animal.golem.IronGolem.class, new net.minecraft.world.phys.AABB(keep).inflate(160, 80, 160),
+                g -> g.isAlive() && g.entityTags().contains(CityGuard.GUARD)).size() : 0;
+        if (him) for (int i = 0; i < CityGuard.WAVE_GOLEMS && golemsUp + i < CityGuard.GOLEMS + CityGuard.WAVE_GOLEMS * MAX_WAVES; i++) {
+            Vec3 p = standAt(level, keep.offset(r.nextInt(13) - 6, 0, r.nextInt(13) - 6));
+            if (p == null) continue;
+            var g = net.minecraft.world.entity.EntityTypes.IRON_GOLEM.create(level, net.minecraft.world.entity.EntitySpawnReason.COMMAND);
+            if (g == null) continue;
+            g.snapTo(p.x, p.y, p.z, r.nextFloat() * 360f, 0f);
+            g.setPlayerCreated(false);
+            g.setPersistenceRequired();
+            g.addTag(CityGuard.GUARD);
+            level.addFreshEntity(g);
+            burst(level, p);
         }
         level.playSound(null, keep, net.minecraft.sounds.SoundEvents.RAID_HORN.value(), net.minecraft.sounds.SoundSource.HOSTILE, 3.0f, 1.0f);
         System.out.println("[war] city militia: wave " + wave + " (" + alive() + " wave fighters alive)");
         send(server, wave);
     }
 
+    /** The ground blasting up with blocks flying where a fighter arrives. */
+    static void burst(ServerLevel level, Vec3 p) {
+        var below = level.getBlockState(net.minecraft.core.BlockPos.containing(p.x, p.y - 0.5, p.z));
+        if (!below.isAir()) level.sendParticles(new net.minecraft.core.particles.BlockParticleOption(net.minecraft.core.particles.ParticleTypes.BLOCK, below), true, true, p.x, p.y + 0.3, p.z, 70, 1.6, 0.4, 1.6, 0.35);
+        level.sendParticles(net.minecraft.core.particles.ParticleTypes.EXPLOSION_EMITTER, true, true, p.x, p.y + 0.5, p.z, 1, 0.4, 0.2, 0.4, 0.0);
+        level.playSound(null, p.x, p.y, p.z, net.minecraft.sounds.SoundEvents.GENERIC_EXPLODE.value(), net.minecraft.sounds.SoundSource.HOSTILE, 1.5f, 0.8f);
+    }
+
     /** A spot to stand near p: the first two air blocks over solid ground, from 3 below to 8 above. */
-    private static Vec3 standAt(ServerLevel level, BlockPos p) {
+    static Vec3 standAt(ServerLevel level, BlockPos p) {
         if (!level.hasChunkAt(p)) return null;
         for (int dy = -3; dy <= 8; dy++) {
             BlockPos b = p.above(dy);

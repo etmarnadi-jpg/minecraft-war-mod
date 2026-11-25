@@ -59,6 +59,8 @@ public class Soldier extends PathfinderMob implements Side.Sided {
     private static final EntityDataAccessor<Byte> DATA_MODE = SynchedEntityData.defineId(Soldier.class, EntityDataSerializers.BYTE);
     private static final EntityDataAccessor<Byte> DATA_FLAGS = SynchedEntityData.defineId(Soldier.class, EntityDataSerializers.BYTE);
     private static final EntityDataAccessor<Integer> DATA_SHOTS = SynchedEntityData.defineId(Soldier.class, EntityDataSerializers.INT);
+    /** Ethan, 16 Oct 2026: 0 no jetpack, 1 a jetpack on his back, 2 flying on it (flames). */
+    private static final EntityDataAccessor<Byte> DATA_JET = SynchedEntityData.defineId(Soldier.class, EntityDataSerializers.BYTE);
 
     public static final int AIMING = 1, FIRING = 2, RELOADING = 4, ROPING = 8;
     public static final int CAMO = 0, BLACK = 1, GOLD = 2, FACES = 6;
@@ -146,6 +148,7 @@ public class Soldier extends PathfinderMob implements Side.Sided {
         b.define(DATA_MODE, (byte) 0);
         b.define(DATA_FLAGS, (byte) 0);
         b.define(DATA_SHOTS, 0);
+        b.define(DATA_JET, (byte) 0);
     }
 
     // ------------------------------------------------------------------ the API for the base builder, war manager and radio
@@ -353,6 +356,7 @@ public class Soldier extends PathfinderMob implements Side.Sided {
     /** Falls with the normal death animation and drops nothing; the helmet pops off in a small puff. */
     @Override
     public void die(DamageSource source) {
+        if (jetFlying) { jetFlying = false; jetShotDown++; setNoGravity(false); entityData.set(DATA_JET, (byte) 1); }   // he falls, not floats
         if (level() instanceof ServerLevel l && !getItemBySlot(EquipmentSlot.HEAD).isEmpty()) {
             Vec3 h = getEyePosition().add(0, 0.3, 0);
             l.sendParticles(ParticleTypes.POOF, h.x, h.y, h.z, 6, 0.15, 0.1, 0.15, 0.02);
@@ -372,6 +376,7 @@ public class Soldier extends PathfinderMob implements Side.Sided {
         out.putInt("SoldierFace", face());
         out.putInt("SoldierMode", mode().ordinal());
         out.putFloat("SoldierHoldYaw", holdYaw);
+        if (jetpack()) out.putBoolean("SoldierJetpack", true);
         if (home != null) out.putIntArray("SoldierHome", new int[]{home.getX(), home.getY(), home.getZ()});
         if (advanceTarget != null) {
             out.putDouble("SoldierTargetX", advanceTarget.x); out.putDouble("SoldierTargetY", advanceTarget.y); out.putDouble("SoldierTargetZ", advanceTarget.z);
@@ -391,6 +396,8 @@ public class Soldier extends PathfinderMob implements Side.Sided {
         entityData.set(DATA_FACE, (byte) Mth.clamp(in.getIntOr("SoldierFace", 0), 0, FACES - 1));
         entityData.set(DATA_MODE, (byte) Mth.clamp(in.getIntOr("SoldierMode", 0), 0, Mode.values().length - 1));
         holdYaw = in.getFloatOr("SoldierHoldYaw", getYRot());
+        entityData.set(DATA_JET, (byte) (in.getBooleanOr("SoldierJetpack", false) ? 1 : 0));
+        if (jetpack()) setNoGravity(false);   // saved in flight: he comes down (no fall damage) and flies on from the ground
         in.getIntArray("SoldierHome").filter(a -> a.length == 3).ifPresent(a -> home = new BlockPos(a[0], a[1], a[2]));
         double tx = in.getDoubleOr("SoldierTargetX", Double.NaN);
         if (!Double.isNaN(tx)) advanceTarget = new Vec3(tx, in.getDoubleOr("SoldierTargetY", 0), in.getDoubleOr("SoldierTargetZ", 0));
@@ -428,6 +435,7 @@ public class Soldier extends PathfinderMob implements Side.Sided {
         recoilO = recoil;
         int s = shotsSynced();
         if (s != lastShotsSeen) { lastShotsSeen = s; recoilTicks = 2; }
+        if (jetState() == 2) jetFlames();
         recoil = recoilTicks > 0 ? 1f : recoil * 0.5f;
         if (recoilTicks > 0) recoilTicks--;
         // the barrels spin up over 6 ticks while firing and run down over 15 ticks after. Full speed is drawn at 1.15 radians a
@@ -535,7 +543,10 @@ public class Soldier extends PathfinderMob implements Side.Sided {
             else if (kind() == Kind.ENGINEER) working = engineerWork(level, now);
         }
         if (!seated && kind() == Kind.ENGINEER && mode() == Mode.ADVANCE) wallWork(level, now, engaged);
-        if (seated) {
+        if (jetFlying && (seated || ropeFrom >= 0)) jetEnd(now);
+        if (jetFlying) {
+            jetStep(level, now);   // on his jetpack: nothing else moves him
+        } else if (seated) {
             getNavigation().stop();
         } else if (tacRun) {
             tacMove(now);   // out of a shell's blast, back to the medic: even while reloading
@@ -752,6 +763,120 @@ public class Soldier extends PathfinderMob implements Side.Sided {
         advance(best != null ? best.position() : advanceTarget != null ? advanceTarget : position());
     }
 
+    // ------------------------------------------------------------------ the jetpack (Ethan, 16 Oct 2026)
+    /** A flight only for this far or more; at most this long; the next one not before this many ticks after landing. */
+    public static final double JET_MIN = 18;
+    public static final int JET_MAX_TICKS = 600, JET_REST = 100;
+    /** Cruise this high over the highest ground on the way; top speed (blocks a tick). */
+    public static final double JET_CRUISE = 9, JET_SPEED = 0.55;
+    private boolean jetFlying;
+    private long jetFrom, jetNext;
+    private Vec3 jetTo;
+    private double jetLandY;
+    private int jetBumps;
+    /** Self-test: flights started and ended, on the ground at the end, the longest one (ticks), the highest above the ground. */
+    public static int jetFlights, jetLandings, jetLandedOk, jetTimeouts, jetShotDown;
+    public static long jetLongest;
+    public static double jetHighest;
+
+    public int jetState() { return entityData.get(DATA_JET); }
+    public boolean jetpack() { return jetState() > 0; }
+    public boolean jetFlying() { return jetFlying; }
+    /** Puts a jetpack on his back (on = true) or takes it off. Server. */
+    public void setJetpack(boolean on) {
+        if (!on && jetFlying) jetEnd(level().getGameTime());
+        entityData.set(DATA_JET, (byte) (on ? 1 : 0));
+    }
+
+    /** The highest ground (or tree, or roof) at x z; Integer.MIN_VALUE where the world is not loaded (never loaded for this). */
+    private static int top(ServerLevel l, double x, double z) {
+        int bx = Mth.floor(x), bz = Mth.floor(z);
+        if (!l.hasChunkAt(bx, bz)) return Integer.MIN_VALUE;
+        return l.getHeight(net.minecraft.world.level.levelgen.Heightmap.Types.MOTION_BLOCKING, bx, bz);
+    }
+
+    /**
+     * A jetpack man on his way somewhere far (JET_MIN or more) flies there: only from open sky (nothing over his head) to
+     * open ground at the place (its top within 6 blocks of it, so never onto a roof over it or a cliff above it); not while
+     * resting after a flight, nor in water. True when he took off.
+     */
+    /** Open ground to land on at that place: the top there within 6 blocks of it (not a roof over it, nor a cliff above it). */
+    public static boolean jetLandable(ServerLevel l, Vec3 dest) {
+        if (dest == null) return false;
+        int t = top(l, dest.x, dest.z);
+        return t != Integer.MIN_VALUE && Math.abs(t - dest.y) <= 6;
+    }
+
+    /** Self-test: his own flights, and why the last try did not take off. */
+    public int jetMine;
+    public String jetWhyNot = "";
+
+    private boolean jetTry(ServerLevel l, long now, Vec3 dest, double dist) {
+        if (dest == null || dist < JET_MIN || now < jetNext || !onGround() || isInWater() || getVehicle() != null || ropeFrom >= 0) {
+            jetWhyNot = dest == null ? "no place" : dist < JET_MIN ? "near (" + (int) dist + ")" : now < jetNext ? "resting" : !onGround() ? "not on the ground" : isInWater() ? "in water" : getVehicle() != null ? "aboard" : "on a rope";
+            return false;
+        }
+        if (top(l, getX(), getZ()) > Mth.floor(getY()) + 1) { jetWhyNot = "a roof over him"; return false; }   // a roof or a tree over him
+        if (!jetLandable(l, dest)) { jetWhyNot = "the place not landable (ground " + top(l, dest.x, dest.z) + ", the place y " + (int) dest.y + ")"; return false; }
+        jetWhyNot = "";
+        jetMine++;
+        int land = top(l, dest.x, dest.z);
+        jetTo = dest; jetLandY = land; jetFlying = true; jetFrom = now; jetBumps = 0;
+        setNoGravity(true);
+        getNavigation().stop();
+        entityData.set(DATA_JET, (byte) 2);
+        jetFlights++;
+        return true;
+    }
+
+    /** One tick of flight: up to cruise over the highest ground ahead, along, then straight down onto the place. */
+    private void jetStep(ServerLevel l, long now) {
+        getNavigation().stop();
+        getMoveControl().setWantedPosition(getX(), getY(), getZ(), 0);   // the walking legs stay out of it
+        Vec3 to = new Vec3(jetTo.x - getX(), 0, jetTo.z - getZ());
+        double d = to.length();
+        double g = Math.max(top(l, getX(), getZ()), jetLandY);
+        if (d > 1) {
+            Vec3 dir = to.scale(1 / d);
+            for (int k = 4; k <= 28 && k < d + 4; k += 4) g = Math.max(g, top(l, getX() + dir.x * k, getZ() + dir.z * k));
+        }
+        boolean down = d <= 4;
+        // (going down it always sinks a little: without gravity he would hang a hair over the ground)
+        double vy = down ? Mth.clamp((jetLandY - getY()) * 0.2 - 0.08, -0.45, 0.15) : Mth.clamp((g + JET_CRUISE - getY()) * 0.15, -0.35, 0.45);
+        double sp = down ? Math.min(0.2, d * 0.1) : Math.min(JET_SPEED, 0.08 + d * 0.06);
+        double vx = d > 0.05 ? to.x / d * sp : 0, vz = d > 0.05 ? to.z / d * sp : 0;
+        if (horizontalCollision) { jetBumps++; vy = 0.45; vx *= 0.3; vz *= 0.3; }   // a wall or a tree in the way: up over it
+        setDeltaMovement(vx, vy, vz);
+        resetFallDistance();
+        if (d > 0.5 && target == null) { float yaw = (float) Math.toDegrees(Math.atan2(-to.x, to.z)); setYRot(yaw); setYBodyRot(yaw); setYHeadRot(yaw); }
+        jetHighest = Math.max(jetHighest, getY() - top(l, getX(), getZ()));
+        if (onGround() && (down || now - jetFrom > 20)) { if (down) jetLandedOk++; jetEnd(now); return; }
+        if (now - jetFrom > JET_MAX_TICKS) { jetTimeouts++; jetEnd(now); }   // never hangs in the air: he drops (no fall damage)
+    }
+
+    private void jetEnd(long now) {
+        jetLongest = Math.max(jetLongest, now - jetFrom);
+        jetFlying = false;
+        jetNext = now + JET_REST;
+        setNoGravity(false);
+        resetFallDistance();
+        jetLandings++;
+        entityData.set(DATA_JET, (byte) 1);
+        if (home == null || mode() == Mode.ADVANCE) standingSince = now;
+    }
+
+    /** Client: the two nozzles' flames and smoke while he flies. */
+    private void jetFlames() {
+        float yaw = yBodyRot * Mth.DEG_TO_RAD;
+        double bx = Mth.sin(yaw) * 0.38, bz = -Mth.cos(yaw) * 0.38, sx = Mth.cos(yaw) * 0.17, sz = Mth.sin(yaw) * 0.17;
+        for (int side = -1; side <= 1; side += 2) {
+            double x = getX() + bx + sx * side, y = getY() + 0.62, z = getZ() + bz + sz * side;
+            level().addParticle(ParticleTypes.FLAME, x, y, z, 0, -0.3, 0);
+            if (tickCount % 3 == 0) level().addParticle(ParticleTypes.SMOKE, x, y - 0.3, z, 0, -0.08, 0);
+        }
+        if (tickCount % 6 == 0) level().playLocalSound(getX(), getY(), getZ(), SoundEvents.BLAZE_BURN, SoundSource.HOSTILE, 0.3f, 1.4f, false);
+    }
+
     /** Walking by order. */
     private void move(ServerLevel level, long now, boolean engaged) {
         var nav = getNavigation();
@@ -761,6 +886,7 @@ public class Soldier extends PathfinderMob implements Side.Sided {
                 if (kind() == Kind.SNIPER) { perchMove(level, now); return; }
                 double dh = home == null ? 0 : Math.sqrt(home.distToCenterSqr(position()));
                 if (dh > GUARD_RADIUS) {
+                    if (jetpack() && jetTry(level, now, Vec3.atBottomCenterOf(home), dh)) return;
                     if ((now + getId()) % 20 == 0) nav.moveTo(home.getX() + 0.5, home.getY(), home.getZ() + 0.5, 1.0);
                 } else if (now >= nextWander && nav.isDone()) {
                     var r = getRandom();
@@ -777,6 +903,7 @@ public class Soldier extends PathfinderMob implements Side.Sided {
                 double dist = to.horizontalDistance();
                 if (engaged && (burstLeft > 0 || now < pauseUntil - 10)) { nav.stop(); standingSince = now; return; }   // stop to fire, walk again after the burst
                 if (dist < 2.0) { nav.stop(); return; }
+                if (jetpack() && !engaged && jetTry(level, now, advanceTarget, dist)) return;
                 if ((now + getId()) % 20 == 0 || (nav.isDone() && now - standingSince >= 10)) {
                     // a waypoint at most 32 blocks on, so long marches never ask for a huge path (a new path at most every 10 ticks)
                     Vec3 w = dist <= 32 ? advanceTarget : position().add(to.scale(32 / dist));
@@ -789,6 +916,7 @@ public class Soldier extends PathfinderMob implements Side.Sided {
             }
             case RETREAT -> {
                 if (home == null) return;
+                if (jetpack() && jetTry(level, now, Vec3.atBottomCenterOf(home), Math.sqrt(home.distToCenterSqr(position())))) return;
                 if (Math.sqrt(home.distToCenterSqr(position())) < 3) { nav.stop(); setMode(Mode.GUARD); return; }
                 if ((now + getId()) % 20 == 0 || nav.isDone()) nav.moveTo(home.getX() + 0.5, home.getY(), home.getZ() + 0.5, 1.2);
             }

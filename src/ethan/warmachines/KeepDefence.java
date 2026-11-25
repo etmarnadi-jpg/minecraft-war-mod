@@ -48,6 +48,9 @@ public final class KeepDefence {
     private static long threatAt = -1;
     /** Self-test and the minute line: rallies called this war, guards now, the most at once, guards sent in all. */
     public static int rallies, guardsNow, maxGuards, sent;
+    /** Ethan, 16 Oct 2026 ({@link WarPlan}): the city fell back to its keep: the hall's guard takes this many more (fair run 6: 4 more, 10 in all, and the army died at the keep door in all 3 wars, the city held all 3). */
+    public static volatile boolean fallBack;
+    public static final int FALL_BACK_MORE = 1;
 
     static void tick(ServerLevel l, long now) {
         if (now % EVERY != 7) return;
@@ -78,6 +81,7 @@ public final class KeepDefence {
         boolean alert = threatAt >= 0 && now - threatAt <= CALM;
         boolean take = Flag.progress > 0 || Flag.lastMil > 0;   // phase 11D: the army at the flag (or in the hall under it), contested or not
         int want = alert ? RALLY_MAX + (take ? RETAKE : 0) : GARRISON;
+        if (fallBack) want = Math.max(want, RALLY_MAX + FALL_BACK_MORE);   // the plan: the city fell back to its keep
         int before = GUARDS.size();
         if (GUARDS.size() > want) {
             // calm again: the farthest extra guards go back to the fight
@@ -86,7 +90,7 @@ public final class KeepDefence {
             for (int i = 0; i < g.size() - want; i++) { g.get(i).setGuardSpot(null); GUARDS.remove(g.get(i)); }
         } else if (GUARDS.size() < want) {
             AABB box = new AABB(hall.x - RALLY, hall.y - 30, hall.z - RALLY, hall.x + RALLY, hall.y + 40, hall.z + RALLY);
-            List<VillageDefender> free = l.getEntitiesOfClass(VillageDefender.class, box, d -> d.isAlive() && !d.archer() && !d.keepGuard()
+            List<VillageDefender> free = l.getEntitiesOfClass(VillageDefender.class, box, d -> d.isAlive() && !d.archer() && !d.king() && !d.keepGuard()
                     && (alert || d.getTarget() == null || !d.getTarget().isAlive() || Side.of(d.getTarget()) != Side.Team.MILITARY));
             free.removeIf(d -> { double dx = d.getX() - hall.x, dz = d.getZ() - hall.z; return dx * dx + dz * dz > RALLY * RALLY; });
             free.sort(Comparator.comparingDouble(d -> d.distanceToSqr(hall)));

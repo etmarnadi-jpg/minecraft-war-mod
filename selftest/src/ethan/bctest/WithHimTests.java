@@ -38,6 +38,7 @@ import java.util.*;
  *     inside the city while the fight waited); pictures withme-*.png from his seat.</li>
  * <li>T-WH8 the riders he sees on his screen match the server's (two looks 2 s apart at the machines within 100).</li>
  * <li>T-WH9 in the war his radio's REINFORCE sends its 6 soldiers.</li>
+ * <li>T-WH11 in his war the city calls its guard (CityGuard): 90 more soldiers and 16 golems by the villagers.</li>
  * <li>T-WH10 put at the Captain's centre gun he looks out along his gun (within 35 degrees), not into the cabin.</li>
  * </ul>
  */
@@ -52,7 +53,7 @@ public final class WithHimTests {
     private static volatile int step = 0;
     private static volatile long at = -1, launchAt = -1, frontAt = -1, awayAt = -1, boardAt = -1, sawTo = -1;
     private static volatile boolean busy, registered, doneAll;
-    private static int ct;
+    private static int ct, useAt = -1;
     private static Vec3 lookAt;
 
     // the monitor
@@ -61,6 +62,7 @@ public final class WithHimTests {
     private static volatile long heldStart = -1, lastHeldEnd = -1;
     private static int attempts0 = -1, maxHeldSecs, shots0, cityDeaths0, armyDeaths0;
     private static boolean breachedHeld;
+    private static int jf0, jl0, jt0, jd0;
     private static String why = "";
 
     private static final Set<String> riderFirst = Collections.synchronizedSet(new HashSet<>());
@@ -178,11 +180,13 @@ public final class WithHimTests {
             finally { busy = false; }
         });
         // the client half: the use key on the red button (like him)
+        // (counted in this game's own ticks: the server's clock read from here can jump past a 4-tick window in a busy full
+        // run, full run 2: the key never went down)
         if (step == 2 && at >= 0) {
-            long t = now(mc) - at;
-            if (t >= 10 && t < 14) mc.options.keyUse.setDown(true);
-            else mc.options.keyUse.setDown(false);
-        }
+            if (useAt < 0) useAt = ct;
+            long t = ct - useAt;
+            mc.options.keyUse.setDown(t >= 10 && t < 14);
+        } else if (useAt >= 0) { useAt = -1; mc.options.keyUse.setDown(false); }
         // a picture right after he got in waits until his own screen shows him aboard (1.5 s)
         if (pendingShot != null && shotNotBefore < 0) shotNotBefore = now(mc) + (pendingShot.contains("came-back") || pendingShot.contains("after-respawn") ? 30 : 0);
         if (pendingShot != null && now(mc) >= shotNotBefore) { JetViewTests.hideHud(mc, false); JetViewTests.shot(mc, pendingShot); pendingShot = null; shotNotBefore = -1; }
@@ -204,6 +208,7 @@ public final class WithHimTests {
         pt = prevT; prevT = t;
         switch (step) {
             case 0 -> {
+                jf0 = ethan.warmachines.entity.Soldier.jetFlights; jl0 = ethan.warmachines.entity.Soldier.jetLandings; jt0 = ethan.warmachines.entity.Soldier.jetTimeouts; jd0 = ethan.warmachines.entity.Soldier.jetShotDown;
                 // peace first, him at the red button, a survival player (unhurt: the test is the same every time)
                 if (WarBuild.cityCentre == null || WarBuild.redButton() == null) { pass(false, "T-WH1 no city or no red button in this world"); finish(mc); return; }
                 if (War.active()) { JetViewTests.cmd(mc, "war stop"); next(1, n); return; }
@@ -247,7 +252,8 @@ public final class WithHimTests {
                         Helicopter hc = (Helicopter) v;
                         float off = Math.abs(net.minecraft.util.Mth.wrapDegrees(p.getYRot() - hc.gunOutYaw(1)));
                         pass(off < 35f, "T-WH10 at the Captain's centre gun he looks out along his gun: " + String.format(java.util.Locale.ROOT, "%.0f", off)
-                                + " degrees off it (want under 35), turned out " + Helicopter.facedOut + " time(s)");
+                                + " degrees off it (want under 35), turned out " + Helicopter.facedOut + " time(s), again in the first 3 s " + Helicopter.refacedTimes + (Helicopter.refacedTimes > 0 ? " (" + Helicopter.lastReface + ")" : "")
+                                + "; his game's yaw " + String.format(java.util.Locale.ROOT, "%.0f", mc.player.getYRot()) + ", the server's " + String.format(java.util.Locale.ROOT, "%.0f", p.getYRot()));
                     }
                     pendingShot = "withme-1-aboard.png";
                     next(4, n);
@@ -287,6 +293,25 @@ public final class WithHimTests {
                     int shots = Shooting.shotsFired - shots0, cd = cityDeathsFight - cityDeaths0, ad = armyDeathsFight - armyDeaths0;
                     pass(War.fighting() && shots > 20 && cd + ad > 0 && droppedAt < 0, "T-WH4 with him at the front the fight is on: 60 s, shots " + shots + ", city fighters killed " + cd + ", soldiers killed " + ad + ", the fight on now " + War.fighting()
                             + "; he stayed in the Captain's helicopter the whole minute " + (droppedAt < 0) + " (it pulled back to patch up " + Helicopter.patches + " times)");
+                    // Ethan, 16 Oct 2026 ("much much much more soldiers protecting the villagers ... iron golems too"): in his war
+                    // the city's guard came, by the villagers
+                    int want = ethan.warmachines.CityGuard.SWORDS + ethan.warmachines.CityGuard.ARCHERS + ethan.warmachines.CityGuard.KNIGHTS;
+                    pass(ethan.warmachines.CityGuard.calls >= 1 && ethan.warmachines.CityGuard.madeDefenders + ethan.warmachines.CityGuard.keptDefenders >= want * 9 / 10 && ethan.warmachines.CityGuard.madeGolems + ethan.warmachines.CityGuard.keptGolems >= ethan.warmachines.CityGuard.GOLEMS * 9 / 10
+                                    && ethan.warmachines.CityGuard.madeDefenders + ethan.warmachines.CityGuard.keptDefenders <= want,
+                            "T-WH11 in his war the city called its guard to the villagers: " + ethan.warmachines.CityGuard.madeDefenders + " made and " + ethan.warmachines.CityGuard.keptDefenders + " still there of " + want + " soldiers (want 90%+, never more), "
+                                    + ethan.warmachines.CityGuard.madeGolems + " made and " + ethan.warmachines.CityGuard.keptGolems + " still there of " + ethan.warmachines.CityGuard.GOLEMS
+                                    + " golems; city fighters now " + ethan.warmachines.WarManager.cityFighters + " (most seen " + ethan.warmachines.WarManager.citySeenMax + ")");
+                    // Ethan, 16 Oct 2026: select riflemen of his army wear jetpacks and fly to the front
+                    int jf = ethan.warmachines.entity.Soldier.jetFlights - jf0, jl = ethan.warmachines.entity.Soldier.jetLandings - jl0, jt = ethan.warmachines.entity.Soldier.jetTimeouts - jt0, jd = ethan.warmachines.entity.Soldier.jetShotDown - jd0;
+                    int jetNow = 0, jetUp = 0;
+                    StringBuilder men = new StringBuilder();
+                    for (Entity e : l.getAllEntities()) if (e instanceof ethan.warmachines.entity.Soldier so && so.isAlive() && so.jetpack()) {
+                        jetNow++; if (so.jetFlying()) jetUp++;
+                        men.append(" (").append(so.blockPosition().toShortString()).append(" flights ").append(so.jetMine).append(so.jetWhyNot.isEmpty() ? "" : ", not now: " + so.jetWhyNot).append(", ").append(so.mode()).append(")");
+                    }
+                    pass(WarManager.jetMenOut == WarManager.JET_MEN && jf >= WarManager.JET_MEN && jl + jd >= jf - jetUp && jt == 0,
+                            "T-JP9: in his war " + WarManager.jetMenOut + " riflemen flew out on jetpacks (want " + WarManager.JET_MEN + "): " + jf + " flights (want " + WarManager.JET_MEN + "+), " + jl
+                            + " landings, " + jd + " shot down in the air, " + jetUp + " in the air now, timed out " + jt + " (want 0); " + jetNow + " jetpack men alive:" + men);
                     // he walks off home: on foot, at the base's spawn
                     p.stopRiding();
                     BlockPos sp = WarBuild.baseCentre;

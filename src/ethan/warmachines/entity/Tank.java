@@ -62,6 +62,9 @@ public class Tank extends Machine {
 
     private boolean own() { return !(this instanceof BigTank); }
 
+    /** Ethan, 16 Oct 2026: he drives the small tanks (never the big one). */
+    @Override public boolean playerDrives() { return own() || TEST_PLAYER_MAY_DRIVE; }
+
     @Override
     protected void defineSynchedData(SynchedEntityData.Builder b) {
         super.defineSynchedData(b);
@@ -245,7 +248,8 @@ public class Tank extends Machine {
     static boolean spared(ServerLevel level, net.minecraft.core.BlockPos p, net.minecraft.world.level.block.state.BlockState st) {
         if (st.getDestroySpeed(level, p) < 0f) return true;
         var keep = ethan.warmachines.Shooting.keepBlock;
-        return keep != null && keep.test(p);
+        var gate = ethan.warmachines.Shooting.keepGate;
+        return keep != null && keep.test(p) || gate != null && gate.test(p);
     }
 
     static int settleCrater(ServerLevel level, boolean[] before, int cx, int iy, int cz, int R, int DOWN, int UP, int STEP) {

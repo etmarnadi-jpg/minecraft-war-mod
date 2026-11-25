@@ -39,6 +39,8 @@ public final class JetView {
 
     /** Third person back: false = chase, true = wide chase. */
     public static boolean wide;
+    /** Self-test: frames the pilot's eye was pulled back out of a wall in front. */
+    public static volatile int eyePulled;
     /** Last camera mode label (self-test): "first", "chase", "wide", "front", "". */
     public static volatile String modeShown = "";
     /** Last chase camera distance actually used (self-test). */
@@ -105,6 +107,15 @@ public final class JetView {
             q.identity().rotateY((float) Math.toRadians(180f - yaw)).rotateX((float) Math.toRadians(-pitch)).rotateZ((float) Math.toRadians(-roll));
             q.transform(tmp.set((float) EYE[0], (float) (EYE[1] - FighterJet.PIVOT_Y), (float) EYE[2]));
             outPos = new Vec3(jx + tmp.x, jy + FighterJet.PIVOT_Y + tmp.y, jz + tmp.z);
+            // phase 14 (drive run 3: he rolled a hangar jet nose first into the base's wall; the eye, over the nose, went
+            // into the wall and his whole screen was black): a wall in front pulls the eye back toward the seat
+            Vec3 pivot = new Vec3(jx, jy + FighterJet.PIVOT_Y, jz);
+            var hit = mc.level.clip(new ClipContext(pivot, outPos, ClipContext.Block.VISUAL, ClipContext.Fluid.NONE, net.minecraft.world.phys.shapes.CollisionContext.empty()));
+            if (hit.getType() != HitResult.Type.MISS) {
+                Vec3 d = outPos.subtract(pivot);
+                double len = d.length(), got = Math.max(0, hit.getLocation().distanceTo(pivot) - 0.4);
+                if (len > 1e-6) { outPos = pivot.add(d.scale(got / len)); eyePulled++; }
+            }
             modeShown = "first";
             r = 1;
         } else if (type.isMirrored()) {

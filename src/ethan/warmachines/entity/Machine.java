@@ -112,7 +112,7 @@ public abstract class Machine extends Mob implements ethan.warmachines.Side.Side
      * Server only.
      */
     protected void ensureAiDriver() {
-        if (TEST_PLAYER_MAY_DRIVE) return;
+        if (playerDrives()) return;
         crewDriver();
     }
 
@@ -126,7 +126,7 @@ public abstract class Machine extends Mob implements ethan.warmachines.Side.Side
 
     /** Server, every tick: a player who ended up in the driver's or pilot's seat (any way in) moves to a passenger seat, or gets out. */
     private void keepOutOfDriverSeat() {
-        if (TEST_PLAYER_MAY_DRIVE || !(driverOccupant() instanceof Player p)) return;
+        if (playerDrives() || !(driverOccupant() instanceof Player p)) return;
         boolean moved = false;
         for (int s = 1; s < seatCount() && !moved; s++) if (seatPointMesh(s) != null && seatIsFree(s)) moved = moveSeat(p, s);
         if (!moved) p.stopRiding();
@@ -141,6 +141,13 @@ public abstract class Machine extends Mob implements ethan.warmachines.Side.Side
      */
     public static volatile boolean TEST_PLAYER_MAY_DRIVE;
 
+    /**
+     * Ethan, 16 Oct 2026 ("I should be able to drive the tanks, but that is it, the mini tanks not the big one"; "make it so I
+     * can take out and ride any of the jets in the hangars"): the small tanks he drives and the jets he flies; every other
+     * machine he rides as one of the men (the 15 Oct rule).
+     */
+    public boolean playerDrives() { return TEST_PLAYER_MAY_DRIVE; }
+
     @Override
     protected InteractionResult mobInteract(Player player, InteractionHand hand) {
         if (player.isSecondaryUseActive()) {
@@ -154,10 +161,24 @@ public abstract class Machine extends Mob implements ethan.warmachines.Side.Side
         if (seatPointMesh(0) != null) {
             if (player.getVehicle() == this) return InteractionResult.PASS;
             if (level().isClientSide()) return InteractionResult.SUCCESS;
+            // a small tank: he drives it (Ethan, 16 Oct 2026); its AI driver gets out (drive run 1: moved to the back seat,
+            // he sat right between the chase camera and Ethan and filled the third-person view)
+            if (playerDrives() && !TEST_PLAYER_MAY_DRIVE) {
+                Entity d = driverOccupant();
+                if (d != null && !(d instanceof Player)) d.stopRiding();
+                if (driverOccupant() == null && takeSeat(player, 0)) {
+                    seatPicks++; drivesTaken++;
+                    if (player instanceof net.minecraft.server.level.ServerPlayer sp)
+                        sp.sendSystemMessage(net.minecraft.network.chat.Component.literal("You drive the tank: W A S D drive, mouse aims, left-click fires the cannon, F rockets, Shift gets out"), true);
+                    return InteractionResult.SUCCESS;
+                }
+                // another player drives it: a passenger seat, as before
+            }
             ensureAiDriver();   // seat 0 is always the crew's
             int s = pickSeat(player);
             // he looked at the driver's seat: the nearest other free seat instead (phase 11F: he still gets in)
-            if (s == 0 && !TEST_PLAYER_MAY_DRIVE) { s = -1; for (int k = 1; k < seatCount() && s < 0; k++) if (seatPointMesh(k) != null && seatIsFree(k)) s = k; }
+            if (s == 0 && !playerDrives()) { s = -1; for (int k = 1; k < seatCount() && s < 0; k++) if (seatPointMesh(k) != null && seatIsFree(k)) s = k; }
+            if (s == 0 && !seatIsFree(0)) { s = -1; for (int k = 1; k < seatCount() && s < 0; k++) if (seatPointMesh(k) != null && seatIsFree(k)) s = k; }
             Vec3 e = player.getEyePosition().subtract(position()), d = player.getLookAngle();
             lastPick = String.format(java.util.Locale.ROOT, "picked %d, eye %.2f,%.2f,%.2f look %.2f,%.2f,%.2f", s, e.x, e.y, e.z, d.x, d.y, d.z);
             if (s >= 0 && takeSeat(player, s)) { seatPicks++; return InteractionResult.SUCCESS; }
@@ -183,8 +204,16 @@ public abstract class Machine extends Mob implements ethan.warmachines.Side.Side
             }
             return InteractionResult.PASS;
         }
-        if (TEST_PLAYER_MAY_DRIVE && (!isVehicle() || getPassengers().size() < seats())) {   // the self-test's old jet checks
-            if (!level().isClientSide()) player.startRiding(this);
+        // Ethan, 16 Oct 2026 ("make it so I can take out and ride any of the jets in the hangars"): the jet is the one machine
+        // he flies himself (hold W to take off); every other machine he still rides as one of the men (15 Oct rule)
+        if (playerDrives() && !TEST_PLAYER_MAY_DRIVE && !level().isClientSide() && getPassengers().size() >= seats())
+            for (Entity pe : new java.util.ArrayList<>(getPassengers())) if (!(pe instanceof Player)) { pe.stopRiding(); break; }   // its AI pilot climbs out for him
+        if (playerDrives() && (!isVehicle() || getPassengers().size() < seats())) {
+            if (!level().isClientSide() && player.startRiding(this)) {
+                jetsTaken += this instanceof FighterJet ? 1 : 0;
+                if (this instanceof FighterJet && player instanceof net.minecraft.server.level.ServerPlayer sp)
+                    sp.sendSystemMessage(net.minecraft.network.chat.Component.literal("Your jet: hold W to roll out and take off, mouse to steer, right-click guns, F missiles, Space bomb, Shift to get out"), true);
+            }
             return InteractionResult.SUCCESS;
         }
         // one seat and it is the pilot's (the jet): he never flies it
@@ -195,6 +224,8 @@ public abstract class Machine extends Mob implements ethan.warmachines.Side.Side
     // ---------------------------------------------------------------- war spec 07B: seat freedom, safe exits
     /** Self-test: seats taken by a right-click, B swaps done, safe exits found. */
     public static int seatPicks, seatSwaps, safeExits, seatsGiven;
+    /** Self-test: jets he got into to fly himself, small tanks he took the wheel of. */
+    public static int jetsTaken, drivesTaken;
     /** Self-test: the last safe exit's side (-1 left, +1 right, 0 front/back/top) of the machine. */
     public static int lastExitSide;
     /** Self-test: the last right-click seat pick (the seat, his eye from the machine, his look). */

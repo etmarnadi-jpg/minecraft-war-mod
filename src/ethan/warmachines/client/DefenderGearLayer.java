@@ -19,6 +19,8 @@ public class DefenderGearLayer extends RenderLayer<DefenderRenderState, Humanoid
     private static final RenderType KIT = RenderTypes.entityCutout(CityKit.TEXTURE);
     /** Self-test: defenders drawn with their gear. */
     public static int drawn;
+    /** Self-test: the King drawn in his armour. */
+    public static int kingsDrawn;
 
     public DefenderGearLayer(RenderLayerParent<DefenderRenderState, HumanoidModel<DefenderRenderState>> parent) { super(parent); }
 
@@ -35,6 +37,19 @@ public class DefenderGearLayer extends RenderLayer<DefenderRenderState, Humanoid
             on(pose, out, m.rightArm, s.aiming ? EngineMesh.BOW_DRAWN : EngineMesh.BOW_REST, light, overlay);
             on(pose, out, m.body, DefenderMesh.BELT, light, overlay);
             drawn++;
+            return;
+        }
+        if (s.king) {
+            on(pose, out, m.head, KingMesh.HELM, light, overlay);
+            on(pose, out, m.body, KingMesh.CAPE, light, overlay);
+            on(pose, out, m.body, KingMesh.MANTLE, light, overlay);
+            on(pose, out, m.body, KingMesh.SUN, light, overlay);
+            on(pose, out, m.body, DefenderMesh.BELT, light, overlay);
+            on(pose, out, m.rightArm, KingMesh.PAULDRON_R, light, overlay);
+            on(pose, out, m.leftArm, KingMesh.PAULDRON_L, light, overlay);
+            on(pose, out, m.rightArm, KingMesh.GREATSWORD, light, overlay);
+            drawn++;
+            kingsDrawn++;
             return;
         }
         if (s.knight) {

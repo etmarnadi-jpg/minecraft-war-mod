@@ -129,6 +129,7 @@ public final class KeepMovingTests {
                 pick.interact(np, net.minecraft.world.InteractionHand.MAIN_HAND, new Vec3(1.0, 1.0, 0.0));
                 e15Took = np.getVehicle() == pick && pick.getControllingPassenger() != np && pick.driverOccupant() == e15Ai;
                 e15Exit = pick.position();
+                e15Odo = WarManager.odometer(pick);
                 log("dbg T-E15 he got into a " + pick.getType().toShortString() + " at " + pick.blockPosition().toShortString() + ": aboard " + (np.getVehicle() == pick) + ", at the wheel " + (pick.getControllingPassenger() == np) + ", the AI driver " + (pick.driverOccupant() == e15Ai ? "still at the wheel" : e15Ai.getVehicle() == pick ? "in a rear seat" : "out"));
                 e15At = l.getGameTime();
                 e15 = 2;
@@ -140,7 +141,8 @@ public final class KeepMovingTests {
             e15 = 3;
             srv.execute(() -> {
                 ServerPlayer np = JetViewTests.gp(mc);
-                e15Rode = e15Veh.position().subtract(e15Exit).horizontalDistance();
+                // how far it got, or how far it drove in all (a truck turning round at its stop drives, not stands)
+                e15Rode = Math.max(e15Veh.position().subtract(e15Exit).horizontalDistance(), WarManager.odometer(e15Veh) - e15Odo);
                 np.stopRiding();
                 e15Exit = e15Veh.position();
                 e15Odo = WarManager.odometer(e15Veh);

@@ -137,6 +137,11 @@ public final class Medals {
         check(p, s);
     }
 
+    /** Ethan, 16 Oct 2026: he struck the last blow on the King of Stonehaven. */
+    public static void kingSlain(ServerPlayer p) {
+        award(p, stats(p), "Kingslayer", "slew the King of Stonehaven");
+    }
+
     private static void check(ServerPlayer p, Stats s) {
         if (s.kills >= 10) award(p, s, "Bronze Star", "10 kills");
         if (s.kills >= 30) award(p, s, "Silver Star", "30 kills");

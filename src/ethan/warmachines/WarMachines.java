@@ -30,10 +30,21 @@ public class WarMachines implements ModInitializer {
      *  already have. The rocket launcher is no longer part of it (rockets are only on tanks). */
     public static void giveKit(net.minecraft.server.level.ServerPlayer p) {
         sweepRocketLaunchers(p);
+        // Ethan, 16 Oct 2026 ("give me a jetpack"): first, and worn at once (what was on his chest goes into his bag, or the
+        // ender chest when the bag is full), so it works the moment he has it
+        if (!has(p, ModItems.JETPACK)) {
+            var chest = net.minecraft.world.entity.EquipmentSlot.CHEST;
+            var old = p.getItemBySlot(chest).copy();
+            p.setItemSlot(chest, new net.minecraft.world.item.ItemStack(ModItems.JETPACK));
+            if (!old.isEmpty() && !p.getInventory().add(old) && !old.isEmpty()) {
+                var rest = p.getEnderChestInventory().addItem(old);
+                if (!rest.isEmpty()) p.spawnAtLocation(p.level(), rest);   // bag and ender chest full: it drops at his feet, never lost
+            }
+        }
         for (net.minecraft.world.item.Item it : new net.minecraft.world.item.Item[]{
                 ModItems.PISTOL, ModItems.AK, ModItems.MACHINE_GUN, ModItems.MASK_OF_DOOM, ModItems.TANK, ModItems.CAR, ModItems.FIGHTER_JET,
                 ModItems.PILOT_HELMET, ModItems.FLIGHT_SUIT, ModItems.FLIGHT_SUIT_LEGS, ModItems.FLIGHT_BOOTS,
-                ModItems.BIG_TANK,   // phase 4 added last: in a nearly full bag the older items keep their place, the big tank drops beside him
+                // Ethan, 16 Oct 2026: "give me everything ... except the big tank": the big tank is no longer part of the kit
                 ModItems.COMBAT_HELMET, ModItems.TACTICAL_VEST, ModItems.COMBAT_PANTS, ModItems.COMBAT_BOOTS,
                 ModItems.HELICOPTER,   // phase 7
                 ModItems.SNIPER_RIFLE, ModItems.HUMVEE_GUN, ModItems.HUMVEE_TROOP, ModItems.TROOP_TRUCK, ModItems.HOWITZER,   // phase 8   // phase 5: the soldiers' gear, so he can wear it too
@@ -46,7 +57,9 @@ public class WarMachines implements ModInitializer {
             if (h) continue;
             int n = it == ModItems.SMOKE_GRENADE || it == ModItems.RED_SMOKE_GRENADE ? 8 : it == ModItems.BULLET ? 64 : it == ModItems.TANK_SHELL ? 16 : 1;
             var st = new net.minecraft.world.item.ItemStack(it, n);
-            if (!p.getInventory().add(st) && !st.isEmpty()) p.getEnderChestInventory().addItem(st);   // a full bag: the rest waits in his ender chest
+            // a full bag: the rest waits in his ender chest; only what the ender chest cannot take drops at his feet (full run 2,
+            // 16 Oct evening: the ender chest's copy was not taken off what dropped, so a full bag gave him every item twice)
+            if (!p.getInventory().add(st) && !st.isEmpty()) st = p.getEnderChestInventory().addItem(st);
             if (!st.isEmpty()) p.spawnAtLocation(p.level(), st);
         }
     }
@@ -239,6 +252,7 @@ public class WarMachines implements ModInitializer {
         PayloadTypeRegistry.clientboundPlay().register(MilitiaPayload.TYPE, MilitiaPayload.CODEC);
         PayloadTypeRegistry.clientboundPlay().register(WarPanelPayload.TYPE, WarPanelPayload.CODEC);   // phase 14: the war panel
         net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents.END_SERVER_TICK.register(Militia::tick);
+        net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents.END_SERVER_TICK.register(CityGuard::tick);
         net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents.END_SERVER_TICK.register(Sandbags::tick);
         net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents.DISCONNECT.register((handler, server) -> Weapons.forget(handler.getPlayer().getUUID()));
         ServerPlayNetworking.registerGlobalReceiver(ExitPayload.TYPE, (payload, context) -> {
@@ -259,6 +273,7 @@ public class WarMachines implements ModInitializer {
         net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents.END_SERVER_TICK.register(Village::tick);
         // dying ends the doom power so its armour is not dropped
         net.fabricmc.fabric.api.entity.event.v1.ServerLivingEntityEvents.ALLOW_DEATH.register((entity, source, amount) -> {
+            if (entity instanceof net.minecraft.server.level.ServerPlayer sp && closeCall(sp, source)) return false;
             if (entity instanceof net.minecraft.server.level.ServerPlayer sp) Doom.onDeath(sp);
             return true;
         });
@@ -294,7 +309,7 @@ public class WarMachines implements ModInitializer {
         tickEv.register(Medals::tick);
         // Ethan, 15 Oct 2026 (phase 11E): hunger always full, in peace and in war (every tick, and on join and respawn; once a
         // second left the saturation at 18 between top-ups: the test reads it at any moment. Two number checks a player a tick.)
-        tickEv.register(server -> { for (var p : server.getPlayerList().getPlayers()) feed(p); });
+        tickEv.register(server -> { for (var p : server.getPlayerList().getPlayers()) { feed(p); toughen(p); } });
         net.fabricmc.fabric.api.entity.event.v1.ServerLivingEntityEvents.AFTER_DEATH.register(Medals::onDeath);
         net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents.SERVER_STARTED.register(server -> { WarBuild.adoptOldSites(server); War.loadSites(); WarBuild.loadExtra(); WarBuild.regradeRoad(server); });
         // war phase 10: the builder of Stonehaven and Fort Iron, and the command centre's buttons
@@ -434,6 +449,9 @@ public class WarMachines implements ModInitializer {
             dispatcher.register(net.minecraft.commands.Commands.literal("war")
                     .then(net.minecraft.commands.Commands.literal("launch").executes(ctx -> War.launch(ctx.getSource().getServer()) ? 1 : 0))
                     .then(net.minecraft.commands.Commands.literal("stop").executes(ctx -> War.callOff(ctx.getSource().getServer()) ? 1 : 0))
+                    .then(net.minecraft.commands.Commands.literal("restart")
+                            .requires(net.minecraft.commands.Commands.hasPermission(net.minecraft.commands.Commands.LEVEL_GAMEMASTERS))
+                            .executes(ctx -> WarRestart.run(ctx.getSource().getServer())))
                     .then(net.minecraft.commands.Commands.literal("status").executes(ctx -> {
                         var src = ctx.getSource();
                         String st = War.active() ? "WAR, " + Medals.clock((src.getServer().overworld().getGameTime() - War.startedAt()) / 20)
@@ -483,6 +501,7 @@ public class WarMachines implements ModInitializer {
             out.accept(ModItems.FLIGHT_SUIT);
             out.accept(ModItems.FLIGHT_SUIT_LEGS);
             out.accept(ModItems.FLIGHT_BOOTS);
+            out.accept(ModItems.JETPACK);
             out.accept(ModItems.COMBAT_HELMET);
             out.accept(ModItems.TACTICAL_VEST);
             out.accept(ModItems.COMBAT_PANTS);
@@ -510,5 +529,39 @@ public class WarMachines implements ModInitializer {
     public static void feed(net.minecraft.server.level.ServerPlayer p) {
         var f = p.getFoodData();
         if (f.getFoodLevel() < 20 || f.getSaturationLevel() < 20f) { f.setFoodLevel(20); f.setSaturation(20f); fed++; }
+    }
+
+    // ---- Ethan, 16 Oct 2026 ("give me some more hp ... I get one shotted close up, that's not fair"): 60 health (three rows of
+    // hearts), and no single hit kills him while he is above half: he is left on a sliver with a moment to get away ----
+    public static final double PLAYER_HP = PlayerBalance.HP;   // every lever for him: PlayerBalance
+    private static final Identifier PLAYER_HP_ID = Identifier.fromNamespaceAndPath("warmachines", "player_health");
+    private static final java.util.Map<java.util.UUID, Float> HEALTH_AT_TICK = new java.util.concurrent.ConcurrentHashMap<>();
+    /** Self-test: hits that would have killed him from above half health and left him on a sliver instead. */
+    public static int closeCalls;
+
+    /** Every tick: his extra health (kept on through deaths, respawns and Doom) and his health before this tick's hits. */
+    public static void toughen(net.minecraft.server.level.ServerPlayer p) {
+        var hp = p.getAttribute(net.minecraft.world.entity.ai.attributes.Attributes.MAX_HEALTH);
+        if (hp != null && !hp.hasModifier(PLAYER_HP_ID)) {
+            boolean full = p.getHealth() >= p.getMaxHealth() - 0.01f;
+            hp.addOrUpdateTransientModifier(new net.minecraft.world.entity.ai.attributes.AttributeModifier(PLAYER_HP_ID, PLAYER_HP - 20,
+                    net.minecraft.world.entity.ai.attributes.AttributeModifier.Operation.ADD_VALUE));
+            if (full) p.setHealth(p.getMaxHealth());   // he joined or came back full: full of the new health too
+        }
+        HEALTH_AT_TICK.put(p.getUUID(), p.getHealth());
+    }
+
+    /** ALLOW_DEATH for him: a hit that would kill him while he was above half health leaves him on 15% instead. */
+    static boolean closeCall(net.minecraft.server.level.ServerPlayer p, net.minecraft.world.damagesource.DamageSource src) {
+        if (src.is(net.minecraft.tags.DamageTypeTags.BYPASSES_INVULNERABILITY) || p.isCreative() || p.isSpectator()) return false;
+        Float before = HEALTH_AT_TICK.get(p.getUUID());
+        if (before == null || before < 0.5f * p.getMaxHealth()) return false;
+        p.setHealth(Math.max(1f, 0.15f * p.getMaxHealth()));
+        p.setInvulnerableTime(30);
+        HEALTH_AT_TICK.put(p.getUUID(), p.getHealth());   // a second deadly hit in the same tick finds him low: no second save
+        closeCalls++;
+        p.sendSystemMessage(net.minecraft.network.chat.Component.literal("Close call! That hit nearly killed you: get to cover").withStyle(net.minecraft.ChatFormatting.GOLD), true);
+        p.level().playSound(null, p.getX(), p.getY(), p.getZ(), net.minecraft.sounds.SoundEvents.TOTEM_USE, net.minecraft.sounds.SoundSource.PLAYERS, 0.6f, 1.4f);
+        return true;
     }
 }

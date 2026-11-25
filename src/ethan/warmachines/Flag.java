@@ -93,6 +93,7 @@ public final class Flag {
             boolean keep = dy >= -DEPTH && dy <= 3;   // in the keep, under the flag, or up at it
             if (t == Side.Team.MILITARY && (e.distanceToSqr(c) <= TAKE * TAKE || keep && h2 <= HALL * HALL)) mil++;
             else if (t == Side.Team.CITY && !(e instanceof net.minecraft.world.entity.npc.villager.AbstractVillager)
+                    && !(e instanceof ethan.warmachines.entity.VillageDefender vd && vd.king())   // the King on his throne holds the hall's end, not the flag
                     && (e.distanceToSqr(c) <= CONTEST * CONTEST || keep && h2 <= CONTEST * CONTEST)) city++;
         }
         lastMil = mil;

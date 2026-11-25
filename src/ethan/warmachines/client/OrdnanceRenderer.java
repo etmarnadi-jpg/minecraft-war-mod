@@ -19,13 +19,15 @@ import net.minecraft.world.phys.AABB;
 public class OrdnanceRenderer extends EntityRenderer<Ordnance, OrdnanceRenderer.State> {
     private final RenderType solid = RenderTypes.entityCutout(JetRenderer.TEXTURE);
     private final RenderType fire = RenderTypes.lightning();
+    /** Doom's magic, blended so its green stays green against a bright sky (the glow round it goes in {@link #fire}). */
+    private final RenderType magic = RenderTypes.debugQuads();
     private final RenderType city = RenderTypes.entityCutout(CityKit.TEXTURE);
 
     private static final net.minecraft.client.renderer.rendertype.RenderType SHELL_KIT = net.minecraft.client.renderer.rendertype.RenderTypes.entityCutout(MotorKit.OLIVE);
 
     public static class State extends EntityRenderState {
-        public int kind;
-        public float yaw, pitchUp;
+        public int kind, life;
+        public float yaw, pitchUp, size;
     }
 
     public OrdnanceRenderer(EntityRendererProvider.Context ctx) {
@@ -34,13 +36,15 @@ public class OrdnanceRenderer extends EntityRenderer<Ordnance, OrdnanceRenderer.
     }
 
     @Override public State createRenderState() { return new State(); }
-    @Override protected AABB getBoundingBoxForCulling(Ordnance e, float partial) { return e.getBoundingBox().inflate(2.5); }
+    @Override protected AABB getBoundingBoxForCulling(Ordnance e, float partial) { return e.getBoundingBox().inflate(e.kind() >= Ordnance.DOOM_ORB ? 6 + e.size() * 1.6 : 2.5); }
     @Override protected Component getNameTag(Ordnance e) { return null; }
 
     @Override
     public void extractRenderState(Ordnance e, State s, float partial) {
         super.extractRenderState(e, s, partial);
         s.kind = e.kind();
+        s.size = e.size();
+        s.life = e.life();
         s.yaw = Mth.rotLerp(partial, e.yRotO, e.getYRot());
         s.pitchUp = -Mth.lerp(partial, e.xRotO, e.getXRot());
     }
@@ -49,9 +53,20 @@ public class OrdnanceRenderer extends EntityRenderer<Ordnance, OrdnanceRenderer.
     public void submit(State s, PoseStack pose, SubmitNodeCollector out, CameraRenderState camera) {
         final int light = s.lightCoords, overlay = OverlayTexture.NO_OVERLAY;
         pose.pushPose();
+        if (s.kind == Ordnance.DOOM_RING) {
+            // the shockwave lies flat on the ground whichever way it was made
+            out.submitCustomGeometry(pose, magic, (p, vc) -> DoomFx.draw(s.kind, s.size, s.life, s.ageInTicks, p, vc, 0));
+            out.submitCustomGeometry(pose, fire, (p, vc) -> DoomFx.draw(s.kind, s.size, s.life, s.ageInTicks, p, vc, 1));
+            pose.popPose();
+            super.submit(s, pose, out, camera);
+            return;
+        }
         pose.rotateDegrees(Axis.YP, 180f - s.yaw);
         pose.rotateDegrees(Axis.XP, s.pitchUp);
-        if (s.kind == Ordnance.CANNONBALL || s.kind == Ordnance.BOULDER) {
+        if (s.kind >= Ordnance.DOOM_ORB) {
+            out.submitCustomGeometry(pose, magic, (p, vc) -> DoomFx.draw(s.kind, s.size, s.life, s.ageInTicks, p, vc, 0));
+            out.submitCustomGeometry(pose, fire, (p, vc) -> DoomFx.draw(s.kind, s.size, s.life, s.ageInTicks, p, vc, 1));
+        } else if (s.kind == Ordnance.CANNONBALL || s.kind == Ordnance.BOULDER) {
             // a cannonball, or the catapult's burning stone tumbling as it flies
             pose.rotateDegrees(Axis.XP, s.ageInTicks * 23f);
             pose.rotateDegrees(Axis.ZP, s.ageInTicks * 11f);

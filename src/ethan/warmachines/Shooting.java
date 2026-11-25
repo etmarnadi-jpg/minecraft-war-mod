@@ -27,6 +27,9 @@ public final class Shooting {
     /** An explosion that never hurts the one who fired it. */
     /** Blocks no blast may break (phase 11: while the war runs, nothing deeper than 6 under the ground around the city). */
     public static java.util.function.Predicate<net.minecraft.core.BlockPos> keepBlock;
+    /** Phase 14 (the battle plan): the gatehouse while the army holds it for the assault; spared by the AI's blasts only,
+     *  never by his own (he may blow the gate whenever he likes). */
+    public static java.util.function.Predicate<net.minecraft.core.BlockPos> keepGate;
 
     /** Phase 14: the most an army blast hurts the city's fighters in a war, as a blast of this power (see NoSelfHarm). */
     public static final float CITY_BLAST_CAP = 7f;
@@ -51,6 +54,7 @@ public final class Shooting {
         public boolean shouldBlockExplode(Explosion ex, net.minecraft.world.level.BlockGetter g, net.minecraft.core.BlockPos pos,
                                           net.minecraft.world.level.block.state.BlockState st, float power) {
             if (keepBlock != null && keepBlock.test(pos)) return false;
+            if (keepGate != null && !(owner instanceof net.minecraft.world.entity.player.Player) && keepGate.test(pos)) return false;
             return super.shouldBlockExplode(ex, g, pos, st, power);
         }
         @Override
@@ -278,6 +282,7 @@ public final class Shooting {
         ServerLevel level = (ServerLevel) shooter.level();
         shotsFired++;
         var rnd = shooter.getRandom();
+        if (shooter instanceof net.minecraft.world.entity.player.Player pl && PlayerBalance.flying(pl)) spreadDeg += PlayerBalance.JET_SPREAD;   // Ethan, 16 Oct 2026 (the jetpack)
         if (spreadDeg > 0) {
             double s = Math.tan(Math.toRadians(spreadDeg));
             Vec3 up = Math.abs(dir.y) > 0.95 ? new Vec3(1, 0, 0) : new Vec3(0, 1, 0);
@@ -307,6 +312,7 @@ public final class Shooting {
                 // war spec 05 T-S2 balance: a soldier's rounds do x0.15 to an iron golem (10 soldiers must not kill a 500 HP golem in 60 s)
                 float dmg = shooter instanceof ethan.warmachines.entity.Soldier && target instanceof net.minecraft.world.entity.animal.golem.IronGolem
                         ? damage * ModItems.SOLDIER_VS_GOLEM : damage;
+                if (shooter instanceof net.minecraft.world.entity.player.Player pl) dmg = PlayerBalance.dealt(pl, target, dmg);   // Ethan, 16 Oct 2026 (the sweet spot)
                 if (headshotMult > 1f && target instanceof LivingEntity && impact.y >= target.getY() + target.getBbHeight() * 0.8) { dmg *= headshotMult; headshots++; }
                 lastBulletDamage = dmg;
                 SHOOTING = true;

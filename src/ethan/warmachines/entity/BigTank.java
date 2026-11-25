@@ -520,7 +520,7 @@ public class BigTank extends Tank implements GunMount {
     @Override
     public boolean takeSeat(Entity e, int s) {
         if (s < 0) return e.startRiding(this);
-        if (e instanceof Player && s == DRIVER) return false;   // Ethan, 15 Oct: he never drives
+        if (e instanceof Player && s == DRIVER && !TEST_PLAYER_MAY_DRIVE) return false;   // Ethan, 15 Oct: he never drives (the self-test's old big tank checks excepted)
         if (!seats.free(s)) return false;
         boolean was = Inside.serverTank(e) == this;
         seats.pending = s;
@@ -1182,7 +1182,7 @@ public class BigTank extends Tank implements GunMount {
         treadL += (float) fwd + turn;
         treadR += (float) fwd - turn;
         LivingEntity rider = getControllingPassenger();
-        if (rider != null && rider == net.minecraft.client.Minecraft.getInstance().player) {
+        if (rider != null && rider == ethan.warmachines.client.LocalView.player()) {
             turretRel = Mth.wrapDegrees(rider.getYRot() - getYRot());
             gunElev = Mth.clamp(-rider.getXRot(), MIN_ELEV, MAX_ELEV);
         } else {

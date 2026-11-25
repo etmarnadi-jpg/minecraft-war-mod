@@ -440,7 +440,7 @@ public final class Tactics {
         long t0 = System.nanoTime();
         ctx = "suppressing fire";
         int n = 0;
-        for (VillageDefender d : l.getEntitiesOfClass(VillageDefender.class, new AABB(at, at).inflate(4, 3, 4), x -> x.isAlive() && !x.keepGuard())) {
+        for (VillageDefender d : l.getEntitiesOfClass(VillageDefender.class, new AABB(at, at).inflate(4, 3, 4), x -> x.isAlive() && !x.keepGuard() && !x.king())) {
             if (d.suppressedUntil < now) n++;
             d.suppress(gunner, now);
         }
@@ -541,7 +541,7 @@ public final class Tactics {
     // ------------------------------------------------------------------ sortie and plug (also called by the self-test)
     /** The swordsmen and golems nearest `from`: up to n swordsmen (no knights, archers or keep guards) and g golems. */
     static List<VillageDefender> swordsmen(ServerLevel l, Vec3 from, double r, int n, boolean knights) {
-        List<VillageDefender> out = l.getEntitiesOfClass(VillageDefender.class, new AABB(from, from).inflate(r, 20, r), d -> d.isAlive() && !d.archer() && (knights || !d.knight())
+        List<VillageDefender> out = l.getEntitiesOfClass(VillageDefender.class, new AABB(from, from).inflate(r, 20, r), d -> d.isAlive() && !d.archer() && !d.king() && (knights || !d.knight())
                 && !d.keepGuard() && d.sortieUntil < 0 && d.plugUntil < 0);
         out.sort(Comparator.comparingDouble(d -> d.distanceToSqr(from)));
         return out.size() > n ? new ArrayList<>(out.subList(0, n)) : out;

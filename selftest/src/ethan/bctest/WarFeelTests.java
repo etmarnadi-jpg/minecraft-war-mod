@@ -142,7 +142,7 @@ public final class WarFeelTests {
     }
 
     static void removeSoldiers(ServerLevel l) {
-        for (Entity e : l.getEntities((Entity) null, new AABB(o).inflate(180, 80, 180), e -> e instanceof Soldier)) { if (e.getVehicle() != null) e.stopRiding(); e.discard(); }
+        for (Entity e : l.getEntities((Entity) null, new AABB(o).inflate(180, 80, 180), e -> e instanceof Soldier && !(War.active() && e.entityTags().contains("war_unit")))) { if (e.getVehicle() != null) e.stopRiding(); e.discard(); }
     }
 
     static <T extends Mob> T still(T m) { if (m != null) { m.setNoAi(true); made.add(m); } return m; }
@@ -355,7 +355,11 @@ public final class WarFeelTests {
         if (t == 60) {
             String last;
             synchronized (Radio.log) { last = Radio.log.isEmpty() ? "" : Radio.log.get(Radio.log.size() - 1); }
-            pass(last.contains("captain order FOLLOW"), "T-W9a: the radio again gave the Captain the next order (\"" + last + "\")");
+            // (Ethan, 15 Oct 2026: a second press while it is still on its way only says so; it never stops it there)
+            Helicopter hc = Helicopter.captainOf(gp(mc));
+            boolean coming = last.contains("captain already coming") && hc != null && hc.mode() == Helicopter.Mode.CALL;
+            // (phase 14: in a war the Captain may already be up, so the first press gave FOLLOW and this one the next order)
+            pass(last.contains("captain order") || coming, "T-W9a: the radio again gave the Captain the next order, or said it is still on its way and kept coming (\"" + last + "\", mode " + (hc == null ? "none" : hc.mode()) + ")");
             run(mc, () -> {
                 Helicopter h = Helicopter.captainOf(gp(mc));
                 if (h != null) { for (Entity p : new ArrayList<>(h.getPassengers())) { p.stopRiding(); if (!(p instanceof ServerPlayer)) p.discard(); } h.discard(); }
@@ -465,6 +469,9 @@ public final class WarFeelTests {
             cut0 = Smoke.cut;
             log("dbg T-W9d a rifleman 20 blocks from a golem, a smoke cloud between them (war on)");
         });
+        if (t == 150 || t == 400) run(mc, () -> log("dbg T-W9d t " + t + ": shooter alive " + shooter.isAlive() + " at " + f1(shooter.getX() - at(0, 0, 0).x) + "," + f1(shooter.getZ() - at(0, 0, 0).z)
+                + " target " + (shooter.getTarget() == null ? "none" : shooter.getTarget().getType().getDescriptionId() + " " + f1(shooter.distanceTo(shooter.getTarget())))
+                + ", golem alive " + target.isAlive() + " " + f1(shooter.distanceTo(target)) + " off, war on " + War.active()));
         if (t == 200) {
             int shots = shooter.shotsSynced() - shots0;
             pass(shots == 0 && target.getHealth() >= gh0 && Smoke.cut > cut0, "T-W9d: through the smoke the soldier did not fire at the golem in 10 s (" + shots + " shots, golem health "
